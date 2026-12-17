@@ -22,6 +22,7 @@ The SSOT that centrally defines all error-code constants. Provides per-category 
   - Unified: `ERROR_CODES` (spread of all categories)
   - Types: `ErrorCode`, `JsonApiErrorCode`, `CrudErrorCode`, `PrismaErrorCode`, `HttpErrorCode`, `MiddlewareErrorCode`, `BusinessErrorCode`
   - `isHttpErrorStatus(value): value is number` — the single check for "usable as an error response status": an integer in 400–599. Express 5's `res.status()` throws on non-integer / out-of-range codes, so every error path that sends a status taken from an error object goes through it (`globalErrorMiddleware`'s `errorStatusOf`, `RequestHandler.sendRejection`, `crudRouteBuilder.sendMappedCrudError`, the `HttpRejection` constructor).
+  - `MULTER_ERROR_STATUS` (multer code → status SSOT: `LIMIT_FILE_SIZE` 413, every other `LIMIT_*` / `MISSING_FIELD_NAME` 400) and `multerErrorStatus(err)` → `{ status, code } | undefined` (matches `err.name === 'MulterError'` with a code in the table). Consumed by `globalErrorMiddleware`.
   - Mappings: `ERROR_STATUS_MAP` (code → HTTP status, default 500), `getHttpStatusForErrorCode(code)`, `PRISMA_CANONICAL_ERROR_MAP` (Prisma `P2xxx` → `{ errorCode, httpStatus }` canonical map — unifies the duplicate maps in errorHandler/crudHelpers. P2030/P2031 are intentionally excluded and overridden per consumer)
 - **Depends on**: nothing — a pure constant/mapping module. The innermost leaf of the errors tier.
 

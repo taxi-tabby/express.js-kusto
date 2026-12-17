@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
-import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
+import { isHttpErrorStatus, multerErrorStatus } from '@lib/http/errors/errorCodes';
 import '@lib/types/express-extensions';
 import { kustoManager } from '@lib/data/di/kustoManager';
 import { ErrorHandler, ErrorResponseFormat } from '@lib/http/errors/errorHandler';
@@ -66,10 +66,20 @@ export function globalErrorMiddleware(
         res.status(isHttpErrorStatus(err.status) ? err.status : 500).json(rejectionToBody(err));
         return;
     }
-    const status = errorStatusOf(err);
+    // `*_FILE` 의 multer 오류(크기·개수·필드 한도 초과 등)는 클라이언트의 요청 문제다 — 표
+    // (`MULTER_ERROR_STATUS`)대로 413/400 과 multer 코드로 답한다. 문장은 multer 가 고정 표에서
+    // 지은 일반 문장("File too large")이라 운영에서도 노출해도 안전하고 유용하므로, CRUD 와 같은
+    // `authoredDetail` 경로로 4xx 에 한해 유지한다(별도 우회 없음).
+    const multerInfo = multerErrorStatus(err);
+    const status = multerInfo?.status ?? errorStatusOf(err);
     const body = ErrorHandler.handleError(err, {
         format: ErrorResponseFormat.JSON_API,
-        context: { path: req.originalUrl, method: req.method, status },
+        context: {
+            path: req.originalUrl,
+            method: req.method,
+            status,
+            ...(multerInfo && { code: multerInfo.code, authoredDetail: true }),
+        },
         // security 생략 → applySecurity 가 NODE_ENV 기준으로 stack/connection-string 등 redaction
     });
     // 운영의 5xx 본문은 고정 문장과 id 뿐이다(`errorHandler.ts#formatJsonApiError`) — 원인은

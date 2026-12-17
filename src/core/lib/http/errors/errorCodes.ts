@@ -397,3 +397,28 @@ export const PRISMA_CANONICAL_ERROR_MAP: Record<string, { errorCode: string; htt
         }
         return map;
     })();
+
+/**
+ * Multer(`*_FILE` 업로드) 오류 코드 → HTTP 상태 (SSOT).
+ * 크기 초과만 413, 나머지 `LIMIT_*`/`MISSING_FIELD_NAME` 는 클라이언트의 잘못된 요청이므로 400.
+ * 표에 없는 코드는 호출부가 일반 오류로 처리한다.
+ */
+export const MULTER_ERROR_STATUS: Record<string, number> = {
+    LIMIT_FILE_SIZE: 413,
+    LIMIT_PART_COUNT: 400,
+    LIMIT_FILE_COUNT: 400,
+    LIMIT_FIELD_KEY: 400,
+    LIMIT_FIELD_VALUE: 400,
+    LIMIT_FIELD_COUNT: 400,
+    LIMIT_FIELD_NESTING: 400,
+    LIMIT_UNEXPECTED_FILE: 400,
+    MISSING_FIELD_NAME: 400,
+};
+
+/** 표에 있는 Multer 오류인가(`err.name === 'MulterError'` 이고 코드가 표에 존재). */
+export function multerErrorStatus(err: unknown): { status: number; code: string } | undefined {
+    const e = err as { name?: unknown; code?: unknown } | null | undefined;
+    if (e?.name !== 'MulterError' || typeof e.code !== 'string') return undefined;
+    if (!Object.prototype.hasOwnProperty.call(MULTER_ERROR_STATUS, e.code)) return undefined;
+    return { status: MULTER_ERROR_STATUS[e.code], code: e.code };
+}

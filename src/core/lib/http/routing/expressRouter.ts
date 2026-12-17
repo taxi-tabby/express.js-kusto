@@ -226,6 +226,20 @@ import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
  */
 const MULTIPART_PARAM_CHARSET = 'utf8';
 
+/** multer `limits` 옵션 값. */
+export type FileUploadLimits = NonNullable<multer.Options['limits']>;
+
+/**
+ * 여덟 개의 `*_FILE` 메서드가 공유하는 업로드 옵션.
+ *  - `limits`: multer 의 limits 전체(`fileSize`/`files`/`fields`/`parts` …). 객체이면 등록 시점에 한 번,
+ *    함수 `(req) => limits` 이면 **요청마다** 해석한다(요청별 한도 — 인증 등급·쿼리에 따른 크기 제한 등).
+ *  - `fileSize`: 레거시 단축 옵션. `limits.fileSize` 가 없을 때만 적용된다.
+ */
+export interface FileUploadOptions {
+    fileSize?: number;
+    limits?: FileUploadLimits | ((req: Request) => FileUploadLimits | undefined);
+}
+
 /**
  * Express 5(path-to-regexp v8) 경로 문법. v8 은 이름 없는 `*` 와 문자열 경로 안의 `?`·`(`·`)` 를
  * 거부한다 — 와일드카드에는 반드시 이름이 있어야 하고, 그 값은 세그먼트 배열(`string[]`)이다.
@@ -547,6 +561,42 @@ export class ExpressRouter {
     // CrudRouteBuilder(CRUD 엔진)가 컨텍스트로 접근하므로 public.
     public wrapMiddleware(handler: MiddlewareHandlerFunction): RequestHandler {
         return wrapMiddleware(handler);
+    }
+
+    /**
+     * `*_FILE` 메서드 공통: limits 를 해석해 multer 미들웨어를 만든다(여덟 곳의 복사를 막는 단일 출처).
+     *
+     * 정적 limits 는 multer 인스턴스를 한 번만 만든다. 함수형 limits 는 요청마다 인스턴스를 만들고,
+     * 함수가 던지면 `next(error)` 로 넘겨 핸들러는 실행되지 않는다. 저장소(`storage`)와
+     * `defParamCharset` 은 두 형태에서 동일하다. 레거시 `fileSize` 는 `limits.fileSize` 가 없을 때만 적용한다.
+     */
+    private fileUploadMiddleware(
+        storage: multer.StorageEngine,
+        options: FileUploadOptions | undefined,
+        pick: (upload: multer.Multer) => RequestHandler,
+    ): RequestHandler {
+        const build = (limits: FileUploadLimits | undefined): RequestHandler => {
+            const fileSize = limits?.fileSize ?? options?.fileSize;
+            return pick(
+                multer({
+                    storage,
+                    limits: fileSize === undefined ? limits : { ...limits, fileSize },
+                    defParamCharset: MULTIPART_PARAM_CHARSET,
+                }),
+            );
+        };
+        const limitsOption = options?.limits;
+        if (typeof limitsOption !== 'function') return build(limitsOption);
+        return (req: Request, res: Response, next: NextFunction) => {
+            let middleware: RequestHandler;
+            try {
+                middleware = build(limitsOption(req));
+            } catch (error) {
+                next(error);
+                return;
+            }
+            middleware(req, res, next);
+        };
     }
 
     /**
@@ -987,17 +1037,11 @@ export class ExpressRouter {
         multerStorageEngine: multer.StorageEngine,
         keyName: string,
         handler: HandlerFunction,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.single(keyName);
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.single(keyName),
+        );
         this.router.post(
             '/',
             ...this.consumeWith('POST', '/'),
@@ -1034,17 +1078,11 @@ export class ExpressRouter {
         keyName: string,
         handler: HandlerFunction,
         maxFileCount?: number,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.array(keyName, maxFileCount);
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.array(keyName, maxFileCount),
+        );
         this.router.post(
             '/',
             ...this.consumeWith('POST', '/'),
@@ -1080,17 +1118,11 @@ export class ExpressRouter {
         multerStorageEngine: multer.StorageEngine,
         fields: readonly multer.Field[],
         handler: HandlerFunction,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.fields(fields);
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.fields(fields),
+        );
         this.router.post(
             '/',
             ...this.consumeWith('POST', '/'),
@@ -1125,17 +1157,11 @@ export class ExpressRouter {
     public POST_ANY_FILE(
         multerStorageEngine: multer.StorageEngine,
         handler: HandlerFunction,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.any();
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.any(),
+        );
         this.router.post(
             '/',
             ...this.consumeWith('POST', '/'),
@@ -1213,17 +1239,11 @@ export class ExpressRouter {
         multerStorageEngine: multer.StorageEngine,
         keyName: string,
         handler: HandlerFunction,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.single(keyName);
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.single(keyName),
+        );
         this.router.put(
             '/',
             ...this.consumeWith('PUT', '/'),
@@ -1260,17 +1280,11 @@ export class ExpressRouter {
         keyName: string,
         handler: HandlerFunction,
         maxFileCount?: number,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.array(keyName, maxFileCount);
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.array(keyName, maxFileCount),
+        );
         this.router.put(
             '/',
             ...this.consumeWith('PUT', '/'),
@@ -1306,17 +1320,11 @@ export class ExpressRouter {
         multerStorageEngine: multer.StorageEngine,
         fields: readonly multer.Field[],
         handler: HandlerFunction,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.fields(fields);
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.fields(fields),
+        );
         this.router.put(
             '/',
             ...this.consumeWith('PUT', '/'),
@@ -1351,17 +1359,11 @@ export class ExpressRouter {
     public PUT_ANY_FILE(
         multerStorageEngine: multer.StorageEngine,
         handler: HandlerFunction,
-        options?: {
-            fileSize?: number;
-        } & RouteDocOptions,
+        options?: FileUploadOptions & RouteDocOptions,
     ): ExpressRouter {
-        const fileSize = options?.fileSize ?? undefined;
-        const upload = multer({
-            storage: multerStorageEngine,
-            limits: { fileSize: fileSize },
-            defParamCharset: MULTIPART_PARAM_CHARSET,
-        });
-        const accpetFileType = upload.any();
+        const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
+            upload.any(),
+        );
         this.router.put(
             '/',
             ...this.consumeWith('PUT', '/'),

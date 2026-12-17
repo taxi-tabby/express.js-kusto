@@ -1036,6 +1036,26 @@ router.POST_FIELD_FILE(storage, [
 - **`PUT_FIELD_FILE`** - PUT 방식 필드별 파일 업로드를 처리합니다.
 - **`PUT_ANY_FILE`** - PUT 방식 모든 형태의 파일 업로드를 처리합니다.
 
+#### 업로드 한도(`limits`)와 오류 응답
+
+모든 `*_FILE` 메서드의 마지막 옵션 인자에 multer `limits` 전체(`fileSize` · `files` · `fields` · `parts` …)를 줄 수 있습니다. 객체이면 등록 시점에 한 번, 함수 `(req) => limits` 이면 **요청마다** 해석합니다(요청별 한도 — 인증 등급이나 쿼리에 따른 크기 제한). 함수형은 요청마다 multer 인스턴스를 만들며, 저장소와 UTF-8 파일명 처리는 정적 형태와 같습니다. 레거시 `fileSize` 옵션은 유지되며 `limits.fileSize` 가 없을 때만 적용됩니다.
+
+```typescript
+router.POST_ARRAY_FILE(storage, 'photos', handler, 5, {
+    limits: (req) => ({ fileSize: req.user?.premium ? 50_000_000 : 5_000_000, files: 5 }),
+});
+router.POST_SINGLE_FILE(storage, 'avatar', handler, { limits: { fileSize: 1_000_000 } });
+```
+
+한도를 넘으면 핸들러 실행 전에 multer 오류가 전역 에러 핸들러로 가서 JSON:API 본문으로 응답합니다. `errors[0].code` 는 multer 코드입니다.
+
+| multer 코드 | 상태 |
+|-------------|------|
+| `LIMIT_FILE_SIZE` | 413 |
+| `LIMIT_PART_COUNT` · `LIMIT_FILE_COUNT` · `LIMIT_FIELD_KEY` · `LIMIT_FIELD_VALUE` · `LIMIT_FIELD_COUNT` · `LIMIT_FIELD_NESTING` · `LIMIT_UNEXPECTED_FILE` · `MISSING_FIELD_NAME` | 400 |
+
+`detail` 은 multer 의 고정 일반 문장(`File too large`, `Too many files` 등)이며 운영에서도 그대로 노출됩니다. `limits` 함수가 던지면 500 이고 핸들러는 실행되지 않습니다.
+
 ### 미들웨어 메서드
 ```typescript
 import { ExpressRouter } from '@lib/http/routing/expressRouter'

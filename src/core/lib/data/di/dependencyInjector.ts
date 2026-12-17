@@ -276,8 +276,9 @@ export class DependencyInjector {
                 (key) => typeof moduleExports[key] === 'function',
             );
 
-            if (functionKeys.length === 1) {
-                return moduleExports[functionKeys[0]];
+            const onlyKey = functionKeys[0];
+            if (functionKeys.length === 1 && onlyKey !== undefined) {
+                return moduleExports[onlyKey];
             }
 
             // If multiple functions, prefer class-like names

@@ -281,13 +281,13 @@ export class ExpressRouter {
     // CrudRouteBuilder(CRUD 엔진)가 컨텍스트로 접근하므로 public.
     public basePath: string = '';
     /** 생성자에서 지정한 파일 기본 태그(라우트가 tags 를 안 주면 적용). */
-    private defaultTag?: string;
+    private defaultTag?: string | undefined;
     private pendingDocumentation: Array<{
         method: string;
         path: string;
-        requestConfig?: RequestConfig;
-        responseConfig?: ResponseConfig;
-        contentType?: 'json' | 'jsonapi' | 'html';
+        requestConfig?: RequestConfig | undefined;
+        responseConfig?: ResponseConfig | undefined;
+        contentType?: 'json' | 'jsonapi' | 'html' | undefined;
         summary?: string;
         description?: string;
         tags?: string[];
@@ -382,7 +382,9 @@ export class ExpressRouter {
      * 큐가 조용히 빠지므로, 큐가 있는 동안에는 대신 던진다.
      */
     private runWithQueueInjected<T>(queued: RequestHandler[], label: string, fn: () => T): T {
-        const router = this.router as unknown as Record<string, (...args: any[]) => any>;
+        const router = this.router as unknown as Record<string, (...args: any[]) => any> & {
+            route: (...args: any[]) => any;
+        };
         const verbs = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'all', 'use'];
         const patched = [...verbs, 'route'];
         // 패치 전에 own property 였는지 기록 — 복원 시 prototype 메서드를 own 으로 굳히지 않는다.
@@ -541,10 +543,16 @@ export class ExpressRouter {
             registerJsonApiErrorSchema();
 
             // 첫 번째 사용 가능한 데이터베이스를 기본 분석기로 설정
+            // (위에서 length === 0 이면 반환했으므로 항상 정의됨 — 가드는 타입 좁히기용)
             const firstDatabase = availableDatabases[0];
-            const firstClient = await prismaManager.getClient(firstDatabase);
-            if (firstClient && !this.schemaAnalyzer) {
-                this.schemaAnalyzer = PrismaSchemaAnalyzer.getInstance(firstClient, firstDatabase);
+            if (firstDatabase !== undefined) {
+                const firstClient = await prismaManager.getClient(firstDatabase);
+                if (firstClient && !this.schemaAnalyzer) {
+                    this.schemaAnalyzer = PrismaSchemaAnalyzer.getInstance(
+                        firstClient,
+                        firstDatabase,
+                    );
+                }
             }
         } catch (error) {
             log.Warn(
@@ -644,7 +652,7 @@ export class ExpressRouter {
      * 스택 트레이스를 이용하여 호출자의 파일 위치 정보를 추출하는 헬퍼 메서드
      * @returns 파일 경로와 라인 번호 정보가 포함된 객체
      */
-    private getCallerSourceInfo(): { filePath: string; lineNumber?: number } {
+    private getCallerSourceInfo(): { filePath: string; lineNumber?: number | undefined } {
         const stack = new Error().stack;
         let filePath = 'Unknown';
         let lineNumber: number | undefined;
@@ -660,7 +668,8 @@ export class ExpressRouter {
                 callerLine.match(/\(([a-zA-Z]:\\[^:]+|\/?[^:]+):(\d+):(\d+)\)/) ||
                 callerLine.match(/at\s+([a-zA-Z]:\\[^:]+|\/?[^:]+):(\d+):(\d+)/);
 
-            if (fileMatch) {
+            // 두 캡처 그룹은 매치 시 항상 채워진다 — 가드는 타입 좁히기용.
+            if (fileMatch && fileMatch[1] !== undefined && fileMatch[2] !== undefined) {
                 filePath = fileMatch[1];
                 lineNumber = parseInt(fileMatch[2], 10);
             }

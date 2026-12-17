@@ -4,9 +4,9 @@ const FALLBACK_TITLE = 'kusto-api';
 const FALLBACK_VERSION = '0.0.0';
 
 interface PackageJsonLike {
-    name?: string;
-    version?: string;
-    description?: string;
+    name?: string | undefined;
+    version?: string | undefined;
+    description?: string | undefined;
 }
 
 function pickNonEmpty(...candidates: Array<string | undefined>): string | undefined {

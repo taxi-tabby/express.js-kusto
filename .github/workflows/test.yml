@@ -49,6 +49,11 @@ jobs:
               run: test -f src/app/db/default/client/index.d.ts || { echo "::error::Prisma client(default) was not generated"; exit 1; }
             - name: TypeScript check
               run: npx tsc --noEmit -p tsconfig.test.json
+            # core 는 소비 프로젝트가 켤 수 있는 엄격 옵션(exactOptionalPropertyTypes ·
+            # noUncheckedIndexedAccess)에서도 에러가 없어야 한다. generated-db-types 가 Prisma client 를
+            # import 하므로(client 는 gitignore) generate 가 있는 이 잡에서 돌린다(lint 잡엔 client 가 없다).
+            - name: TypeScript check (core strict)
+              run: npm run typecheck:core-strict
             - name: Run tests
               run: npm run test:ci
             - name: Upload coverage artifact

@@ -28,25 +28,31 @@ const DEFAULT_CONTENT_TYPE_MODE: ContentTypeMode = 'json';
 export interface RouteDocumentationLike {
     method: string;
     path: string;
-    summary?: string;
-    description?: string;
-    operationId?: string;
-    deprecated?: boolean;
-    parameters?: {
-        query?: Schema;
-        params?: Schema;
-        body?: Schema | OpenApiSchemaOrRef;
-    };
-    responses?: Record<string | number, Schema | OpenApiSchemaOrRef>;
-    tags?: string[];
-    contentType?: ContentTypeMode;
+    summary?: string | undefined;
+    description?: string | undefined;
+    operationId?: string | undefined;
+    deprecated?: boolean | undefined;
+    parameters?:
+        | {
+              query?: Schema | undefined;
+              params?: Schema | undefined;
+              body?: Schema | OpenApiSchemaOrRef | undefined;
+          }
+        | undefined;
+    responses?: Record<string | number, Schema | OpenApiSchemaOrRef> | undefined;
+    tags?: string[] | undefined;
+    contentType?: ContentTypeMode | undefined;
 }
 
 export interface BuildOpenApiInput {
     routes: RouteDocumentationLike[];
     schemas: Record<string, OpenApiSchemaOrRef>;
     env: NodeJS.ProcessEnv;
-    packageJson: { name?: string; version?: string; description?: string };
+    packageJson: {
+        name?: string | undefined;
+        version?: string | undefined;
+        description?: string | undefined;
+    };
     /** 태그명 → 설명. 문서 레벨 tags[] 의 description 으로 사용. */
     tagDescriptions?: Record<string, string>;
 }

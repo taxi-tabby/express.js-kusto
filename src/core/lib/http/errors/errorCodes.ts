@@ -422,7 +422,9 @@ export function multerErrorStatus(code: unknown): { status: number; detail: stri
         typeof code === 'string' &&
         Object.prototype.hasOwnProperty.call(MULTER_ERROR_TABLE, code)
     ) {
-        return MULTER_ERROR_TABLE[code];
+        // own 키면 값은 항상 객체 — undefined 검사는 타입 좁히기용.
+        const entry = MULTER_ERROR_TABLE[code];
+        if (entry !== undefined) return entry;
     }
     return { status: 400, detail: 'Invalid file upload' };
 }

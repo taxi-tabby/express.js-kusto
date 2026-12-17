@@ -39,6 +39,15 @@ core/
 
 `bootstrap` → tiers. Within `lib`, higher tiers depend inward on lower tiers. `external` and `config` are leaves. Reverse edges (e.g. `data` importing `http`) are prohibited. `devtools` is dev-only and may depend on runtime tiers, but never the reverse. `extensions` depends inward on `http/routing` (for `RouterContext` / `ExpressRouter.registerMethod`) and must not depend on `bootstrap`.
 
+## Strict Type Check (required: core must pass `typecheck:core-strict`)
+
+Consumers may compile with stricter compiler options than this repo's base `tsconfig.json`, so **all of `src/core/**` must pass `npm run typecheck:core-strict` with zero errors** (`tsconfig.core-strict.json`: extends the base config + `noEmit`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`; CI runs it in the `test-sqlite` job because `generated-db-types.ts` imports the gitignored Prisma client).
+
+- Fixes for these flags are **type-only — no runtime behavior change**.
+- Optional property that may receive `undefined`: widen the declaration to `prop?: T | undefined` (keeps the key-present-with-`undefined` runtime shape, which matters when an object is spread over defaults — e.g. `ErrorHandler.applySecurity` overrides `stack: undefined`). Use a conditional spread (`...(x !== undefined && { x })`) only where key absence is already the intended shape.
+- Indexed access: prefer an explicit guard (`if (m && m[1] !== undefined)`, `arr[i] ?? fallback` where the fallback is unreachable) over a non-null `!`; comment the guard as type-narrowing only.
+- `src/core/lib/types/generated-*.ts` are excluded from the root file set (do-not-edit codegen output). They are still type-checked transitively through imports and currently pass; if a generator ever emits code that fails, fix the generator first.
+
 ## AGENTS.md Convention (required: reference + sync)
 
 - **Always reference before working**: before reading/editing any file in `src/core/`, first read that folder's `AGENTS.md` (and the parent tier's `AGENTS.md`). It is the single source of truth for each file's role, exports, and dependency direction — do not start from the code alone.

@@ -20,6 +20,10 @@ npm run serve            # Run production build (dist/server.js)
 npm run build            # Production build (db generate → type generate → webpack → clean)
 npm run build:dev        # Development webpack build
 
+# Type check
+npm run typecheck              # tsc on src/** (tsconfig.webpack.json)
+npm run typecheck:core-strict  # src/core/** under exactOptionalPropertyTypes + noUncheckedIndexedAccess (must be 0 errors)
+
 # Type generation (auto-runs in dev mode via nodemon on file changes)
 npm run generate         # Generate types for injectable/repository/db
 

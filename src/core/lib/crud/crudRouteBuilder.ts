@@ -1515,7 +1515,11 @@ export class CrudRouteBuilder {
                 for (const { pattern, split } of knownPatterns) {
                     const match = resourceType.match(pattern);
                     if (match) {
-                        parts = split.map((s) => (s.startsWith('$') ? match[parseInt(s[1])] : s));
+                        // charAt: 범위 밖이면 '' → parseInt NaN (s[1] 이 undefined 일 때와 동일).
+                        // 패턴의 캡처 그룹은 모두 필수라 ?? '' 는 도달하지 않는 타입 좁히기용.
+                        parts = split.map((s) =>
+                            s.startsWith('$') ? (match[parseInt(s.charAt(1))] ?? '') : s,
+                        );
                         break;
                     }
                 }
@@ -2734,8 +2738,9 @@ export class CrudRouteBuilder {
             identifier = req.params.id;
         } else {
             const paramKeys = Object.keys(req.params);
-            if (paramKeys.length > 0) {
-                identifier = req.params[paramKeys[0]];
+            const firstParamKey = paramKeys[0]; // length > 0 와 동치
+            if (firstParamKey !== undefined) {
+                identifier = req.params[firstParamKey];
             } else {
                 const errorResponse = this.formatJsonApiError(
                     new CrudClientError(

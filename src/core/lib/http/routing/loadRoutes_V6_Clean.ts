@@ -629,15 +629,17 @@ function collectMiddlewares(
 
         // 깊은 경로부터 상위 경로로 역방향 미들웨어 수집
         let currentPath = '/';
-        if (!excludeGlobal && virtualFS.middlewares[currentPath]) {
-            middlewares.push(...virtualFS.middlewares[currentPath]);
+        const globalMiddlewares = virtualFS.middlewares[currentPath];
+        if (!excludeGlobal && globalMiddlewares) {
+            middlewares.push(...globalMiddlewares);
         }
 
         for (let i = 0; i < pathParts.length; i++) {
             currentPath =
                 currentPath === '/' ? `/${pathParts[i]}` : `${currentPath}/${pathParts[i]}`;
-            if (virtualFS.middlewares[currentPath]) {
-                middlewares.push(...virtualFS.middlewares[currentPath]);
+            const levelMiddlewares = virtualFS.middlewares[currentPath];
+            if (levelMiddlewares) {
+                middlewares.push(...levelMiddlewares);
             }
         }
 

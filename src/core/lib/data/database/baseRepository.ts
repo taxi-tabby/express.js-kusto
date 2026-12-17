@@ -20,16 +20,16 @@ export interface DistributedTransactionOperation<
 > {
     database: TDatabase;
     operation: (prisma: DatabaseClientMap[TDatabase]) => Promise<any>;
-    timeout?: number;
+    timeout?: number | undefined;
 
     /** 트랜잭션 우선순위 (높을수록 먼저 커밋) */
-    priority?: number;
+    priority?: number | undefined;
 
     /** 특정 리소스에 대한 락 요구사항 */
-    requiredLocks?: string[];
+    requiredLocks?: string[] | undefined;
 
     /** 보상 트랜잭션 - 실패 시 되돌리기 위한 작업 */
-    rollbackOperation?: (prisma: DatabaseClientMap[TDatabase]) => Promise<void>;
+    rollbackOperation?: ((prisma: DatabaseClientMap[TDatabase]) => Promise<void>) | undefined;
 }
 
 /**
@@ -334,7 +334,8 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
         };
 
         const matchedKey = Object.keys(errorMap).find((key) => message.includes(key));
-        return matchedKey ? errorMap[matchedKey] : 'database_error';
+        // matchedKey 는 errorMap 의 키이므로 값이 항상 있다 — ?? 는 타입 좁히기용.
+        return matchedKey ? (errorMap[matchedKey] ?? 'database_error') : 'database_error';
     }
     /**
      * Saga Pattern 분산 트랜잭션 실행 (내부 메서드)

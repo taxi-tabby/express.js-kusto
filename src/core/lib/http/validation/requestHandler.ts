@@ -54,12 +54,12 @@ interface ResponseConfigEntryMeta {
 }
 
 export interface HandlerConfig {
-    request?: RequestConfig;
-    response?: ResponseConfig;
-    serialize?: ResponseSerializer<any>;
+    request?: RequestConfig | undefined;
+    response?: ResponseConfig | undefined;
+    serialize?: ResponseSerializer<any> | undefined;
     sourceInfo?: {
         filePath: string;
-        lineNumber?: number;
+        lineNumber?: number | undefined;
     };
 }
 
@@ -331,7 +331,7 @@ export class RequestHandler {
     static validateHandlerImplementation(
         responseConfig: ResponseConfig | undefined,
         handlerSource: string,
-        sourceInfo?: { filePath: string; lineNumber?: number },
+        sourceInfo?: { filePath: string; lineNumber?: number | undefined },
     ): string[] {
         if (!responseConfig) return [];
 

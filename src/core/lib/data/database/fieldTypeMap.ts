@@ -53,7 +53,8 @@ export function buildFieldTypeMapFromSchema(
             'm',
         );
         const block = schemaContent.match(blockRe);
-        if (!block) return null;
+        // 캡처 그룹은 매치 시 항상 문자열 — 두 번째 조건은 타입 좁히기용.
+        if (!block || block[1] === undefined) return null;
 
         const map = new Map<string, FieldTypeInfo>();
         for (const rawLine of block[1].split('\n')) {
@@ -62,7 +63,7 @@ export function buildFieldTypeMapFromSchema(
             if (!line || line.startsWith('@@')) continue; // 빈 줄 / 블록 속성 스킵
             // field 형태: <name> <Type>[]? ?  @attrs...
             const m = line.match(/^(\w+)\s+(\w+)(\[\])?/);
-            if (!m) continue;
+            if (!m || m[1] === undefined || m[2] === undefined) continue; // 그룹 1·2 는 필수
             const name = m[1];
             const baseType = m[2];
             const isList = !!m[3];

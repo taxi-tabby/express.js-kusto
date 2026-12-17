@@ -20,7 +20,7 @@ export interface MonitorContext {
     host: string;
     port: number;
     /** Core.getReadiness 를 모니터 형태로 adapt 한 값(상세 타입 결합 회피). */
-    getReadiness: () => { ready: boolean; degraded?: string };
+    getReadiness: () => { ready: boolean; degraded?: string | undefined };
     getRouteCount: () => number;
 }
 
@@ -99,7 +99,7 @@ export function buildSnapshot(ctx: MonitorContext): MonitorSnapshot {
 
     const readiness = safe(() => ctx.getReadiness(), { ready: false } as {
         ready: boolean;
-        degraded?: string;
+        degraded?: string | undefined;
     });
     const repoCount = safe(() => RepositoryManager.getInstance().getStatus().repositoryCount, 0);
     const injCount = safe(

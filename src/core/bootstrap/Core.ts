@@ -49,7 +49,7 @@ export function resolveServerDefaults(): { port: number; host: string } {
 export class Core {
     private static instance: Core;
     private _app: Express;
-    private _server?: Server;
+    private _server?: Server | undefined;
     private _config: Required<CoreConfig>;
     private _isInitialized = false;
     // P0-1: DB 연결 실패는 서버리스 lazy-reconnect 를 위해 부팅을 막지 않되(non-fatal),
@@ -389,8 +389,8 @@ export class Core {
     /** `drain()` 이 시작됐는가 — 그 뒤에 도착한 요청의 응답은 `Connection: close` 를 단다. */
     private _draining = false;
     /** 드레인 중 `_inFlight` 가 0 이 되면 부를 콜백. */
-    private _onInFlightZero?: () => void;
-    private _drainPromise?: Promise<boolean>;
+    private _onInFlightZero?: (() => void) | undefined;
+    private _drainPromise?: Promise<boolean> | undefined;
 
     /**
      * 진행 중 응답을 센다. **서버 수준 리스너이고 Express 보다 앞이다**(`prependListener`) —
@@ -620,7 +620,12 @@ export class Core {
     public getReadiness(): {
         ready: boolean;
         status: 'healthy' | 'degraded';
-        prisma: { connected: number; total: number; unconnected: string[]; error?: string };
+        prisma: {
+            connected: number;
+            total: number;
+            unconnected: string[];
+            error?: string | undefined;
+        };
     } {
         const prismaStatus = prismaManager.getStatus();
         const generated = (prismaStatus.databases ?? []).filter((d) => d.generated);

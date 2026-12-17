@@ -71,7 +71,7 @@ export interface AppMetrics {
     host: string;
     port: number;
     ready: boolean;
-    degraded?: string;
+    degraded?: string | undefined;
     routeCount: number;
     repositoryCount: number;
     injectableCount: number;

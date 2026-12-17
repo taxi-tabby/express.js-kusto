@@ -56,7 +56,8 @@ const isAddress = (ip?: string): string | undefined => {
 const normalizeIp = (ip: string): string => {
     if (!ip) return '';
     const mappedIpv4Match = ip.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i);
-    if (mappedIpv4Match) {
+    // 캡처 그룹은 매치 시 항상 채워진다 — 두 번째 조건은 타입 좁히기용.
+    if (mappedIpv4Match && mappedIpv4Match[1] !== undefined) {
         return mappedIpv4Match[1];
     }
     return ip;

@@ -40,13 +40,13 @@ const IMPLEMENTATION = getImplementationString();
  */
 export interface NormalizedError {
     message: string;
-    name?: string;
-    code?: string;
-    stack?: string | string[];
+    name?: string | undefined;
+    code?: string | undefined;
+    stack?: string | string[] | undefined;
     meta?: any;
-    parameter?: string;
-    header?: string;
-    method?: string;
+    parameter?: string | undefined;
+    header?: string | undefined;
+    method?: string | undefined;
     originalError?: any;
 }
 
@@ -70,24 +70,26 @@ export class ErrorHandler {
         options: {
             format: ErrorResponseFormat;
             context?: {
-                operation?: string;
-                path?: string;
-                code?: string;
-                status?: number;
-                title?: string;
+                operation?: string | undefined;
+                path?: string | undefined;
+                code?: string | undefined;
+                status?: number | undefined;
+                title?: string | undefined;
                 /**
                  * 이 오류의 문장을 프레임워크가 직접 지었는가(라이브러리/Prisma 문장이 아닌가).
                  * 참이면 운영에서도 4xx 에 한해 문장을 유지한다. 5xx 에서는 무시된다.
                  */
-                authoredDetail?: boolean;
-                method?: string;
-                source?: {
-                    pointer?: string;
-                    parameter?: string;
-                    header?: string;
-                };
+                authoredDetail?: boolean | undefined;
+                method?: string | undefined;
+                source?:
+                    | {
+                          pointer?: string | undefined;
+                          parameter?: string | undefined;
+                          header?: string | undefined;
+                      }
+                    | undefined;
             };
-            security?: ErrorSecurityOptions;
+            security?: ErrorSecurityOptions | undefined;
         },
     ): any {
         // 1. 에러 정규화

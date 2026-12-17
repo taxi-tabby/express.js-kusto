@@ -45,5 +45,6 @@ export class BootFailure extends Error {
 /** 예외 메시지의 첫 줄. ts-node 컴파일 실패는 메시지가 수십 줄이라 목록이 읽히지 않는다. */
 function firstLine(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
-    return message.split(/\r?\n/, 1)[0].trim().slice(0, 200);
+    // split 은 항상 요소 하나 이상을 돌려준다 — ?? '' 는 타입 좁히기용.
+    return (message.split(/\r?\n/, 1)[0] ?? '').trim().slice(0, 200);
 }

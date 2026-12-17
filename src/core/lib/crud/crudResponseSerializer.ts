@@ -75,6 +75,8 @@ async function applyAtPath(
 ): Promise<any> {
     if (record === null || record === undefined || typeof record !== 'object') return record;
     const [head, ...rest] = segments;
+    // include 경로는 비어 있지 않다(빈 세그먼트 배열은 호출되지 않음) — 타입 좁히기용 가드.
+    if (head === undefined) return record;
     const child = record[head];
     if (child === null || child === undefined) return record; // relation not loaded → no-op
     if (rest.length === 0) {

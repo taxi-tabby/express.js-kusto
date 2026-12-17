@@ -170,7 +170,7 @@ interface SafeJsonOptions {
     /** 민감키 매처. 매칭되는 키의 값은 [REDACTED] 로 치환. */
     isSensitive?: ((key: string) => boolean) | null;
     /** 중첩 깊이 한계(초과 시 [Object]/[Array] 로 절단). 기본 8. */
-    maxDepth?: number;
+    maxDepth?: number | undefined;
 }
 
 /**

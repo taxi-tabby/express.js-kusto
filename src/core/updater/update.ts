@@ -145,10 +145,11 @@ function loadPackageFileMap(extractedPath: string): FileMap {
         .readdirSync(fileMapDir)
         .filter((f) => f.endsWith('.json'))
         .sort();
-    if (mapFiles.length === 0) {
+    const firstMap = mapFiles[0];
+    if (firstMap === undefined) {
         throw new Error('No file map found in update package');
     }
-    return JSON.parse(fs.readFileSync(path.join(fileMapDir, mapFiles[0]), 'utf8')) as FileMap;
+    return JSON.parse(fs.readFileSync(path.join(fileMapDir, firstMap), 'utf8')) as FileMap;
 }
 
 /**
@@ -502,6 +503,7 @@ function parseArgs(argv: string[]): UpdateOptions {
     const opts: UpdateOptions = {};
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
+        if (a === undefined) continue; // i < length 이므로 도달하지 않음 — 타입 좁히기용
         if (a === '--dry-run') opts.dryRun = true;
         else if (a === '--yes' || a === '-y') opts.yes = true;
         else if (a === '--keep-backup') opts.keepBackup = true;

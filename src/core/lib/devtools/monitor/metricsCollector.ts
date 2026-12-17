@@ -24,7 +24,8 @@ function nowSec(): number {
 function percentile(sorted: number[], p: number): number {
     if (sorted.length === 0) return 0;
     const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
-    return sorted[idx];
+    // idx 는 [0, length-1] 범위 — ?? 0 은 타입 좁히기용.
+    return sorted[idx] ?? 0;
 }
 
 export class MetricsCollector {
@@ -72,7 +73,8 @@ export class MetricsCollector {
             this.bucketSec[i] = sec;
             this.buckets[i] = 0;
         }
-        this.buckets[i]++;
+        // buckets 는 fill(0) 으로 채워져 있어 항상 number — ?? 0 은 타입 좁히기용.
+        this.buckets[i] = (this.buckets[i] ?? 0) + 1;
 
         // 지연 표본(링) + 합계/최대
         this.latencies.push(durationMs);
@@ -116,7 +118,7 @@ export class MetricsCollector {
         for (let age = PER_SECOND_WINDOW - 1; age >= 0; age--) {
             const s = sec - age;
             const i = ((s % PER_SECOND_WINDOW) + PER_SECOND_WINDOW) % PER_SECOND_WINDOW;
-            series.push(this.bucketSec[i] === s ? this.buckets[i] : 0);
+            series.push(this.bucketSec[i] === s ? (this.buckets[i] ?? 0) : 0);
         }
         // perSecond = 직전 완료 초(현재 초는 아직 진행 중이라 과소집계)
         const perSecond = series[series.length - 2] ?? 0;

@@ -10,7 +10,7 @@
 export interface PackageInfo {
     name: string;
     version: string;
-    description?: string;
+    description?: string | undefined;
 }
 
 const FALLBACK: PackageInfo = { name: 'kusto-server', version: '0.0.0' };

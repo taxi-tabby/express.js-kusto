@@ -290,10 +290,35 @@ export class Core {
 
         return new Promise<Server>((resolve, reject) => {
             this._server = this._app.listen(serverPort, serverHost, () => {
+                // **Node's 5s keep-alive default is wrong behind a reverse proxy.**
+                //
+                // Almost every deployment of this framework sits behind one (a load balancer, a
+                // PaaS edge, nginx). Those proxies pool connections to the app and reuse them.
+                // If the app closes an idle connection first, there is a window where the proxy
+                // writes a request onto a socket the app has already decided to close: the client
+                // sees a transport-level failure, not an HTTP status. Browsers do not retry a
+                // POST, so it surfaces to the user as "the request was not sent".
+                //
+                // The remedy is the one AWS documents for ALB and every proxy vendor repeats:
+                // **the app's keep-alive must outlive the proxy's idle timeout**, so the proxy is
+                // always the side that closes. 65s clears the common 60s proxy defaults.
+                // `headersTimeout` must stay above `keepAliveTimeout` or Node ends connections
+                // while headers are still arriving on a reused socket.
+                //
+                // Both are overridable per deployment; the point of the defaults is that a
+                // consumer who configures nothing does not inherit a race.
+                this._server!.keepAliveTimeout = Number(
+                    process.env.KEEP_ALIVE_TIMEOUT_MS ?? 65_000,
+                );
+                this._server!.headersTimeout = Number(
+                    process.env.HEADERS_TIMEOUT_MS ?? this._server!.keepAliveTimeout + 5_000,
+                );
                 log.Info('Server started successfully', {
                     port: serverPort,
                     host: serverHost,
                     environment: process.env.NODE_ENV || 'development',
+                    keepAliveTimeout: this._server!.keepAliveTimeout,
+                    headersTimeout: this._server!.headersTimeout,
                 });
                 resolve(this._server!);
             });
@@ -302,6 +327,9 @@ export class Core {
                 log.Error('Server failed to start', { error, port: serverPort, host: serverHost });
                 reject(error);
             });
+
+            // 진행 중 응답을 센다 — `drain()` 이 기다리는 대상이다(그 메서드 주석).
+            this.trackInFlight(this._server);
         });
     }
 
@@ -330,6 +358,124 @@ export class Core {
                 resolve();
             });
         });
+    }
+
+    // ── 종료 드레인 ─────────────────────────────────────────────────
+    //
+    // 아래 필드들은 `drain()` 전용 상태라 그 메서드 곁에 둔다. 클래스 머리로 올리지 않는다 —
+    // 이 파일의 `initialize()` · `setupExpress()` 위쪽 줄 번호를 인용하는 주석이 있을 수 있어,
+    // 클래스 머리에 줄을 더하면 그 인용이 조용히 틀린다(core/bootstrap/AGENTS.md 「Shutdown drain」).
+
+    /** 응답이 아직 `close` 되지 않은 요청 수. `start()` 가 서버에 건 `request` 리스너가 센다. */
+    private _inFlight = 0;
+    /** `drain()` 이 시작됐는가 — 그 뒤에 도착한 요청의 응답은 `Connection: close` 를 단다. */
+    private _draining = false;
+    /** 드레인 중 `_inFlight` 가 0 이 되면 부를 콜백. */
+    private _onInFlightZero?: () => void;
+    private _drainPromise?: Promise<boolean>;
+
+    /**
+     * 진행 중 응답을 센다. **서버 수준 리스너이고 Express 보다 앞이다**(`prependListener`) —
+     * `express.static` 처럼 라우트보다 먼저 답하는 응답도 세어야 하고, 드레인 중에 도착한 요청에는
+     * 응답이 시작되기 전에 `Connection: close` 를 달아야 하기 때문이다.
+     */
+    private trackInFlight(server: Server): void {
+        // 새 서버는 새 드레인을 받는다(`restart()` 뒤에 `drain()` 을 부르는 경우).
+        this._draining = false;
+        this._drainPromise = undefined;
+        server.prependListener('request', (_req, res) => {
+            this._inFlight += 1;
+            if (this._draining && !res.headersSent) res.setHeader('Connection', 'close');
+            res.once('close', () => {
+                this._inFlight -= 1;
+                if (this._inFlight === 0) this._onInFlightZero?.();
+            });
+        });
+    }
+
+    /**
+     * **종료 드레인.** 새 연결을 받지 않고, 진행 중 응답이 끝나기를 `graceMs` 까지 기다린다
+     * (기본 `resolveShutdownDrainMs()` — `SHUTDOWN_DRAIN_MS`, 25초). 다 끝나면 `true`, 유예가
+     * 지나 남은 연결을 끊었으면 `false` 로 풀린다. 서버가 없으면 바로 `true` 다. 두 번 불러도
+     * 드레인은 하나다(같은 Promise).
+     *
+     * **풀리는 시점은 마지막 응답의 `close` 리스너가 전부 돈 뒤다** — 이 메서드의 계약이다.
+     * `res.on('close')` 리스너 안에서 일하는 코드(예: 응답 바이트 계량)가 있을 수 있고,
+     * 호출자는 풀린 뒤에 그 결과를 밀어 낸다(예: 버퍼 flush). 유예가 지나
+     * 끊은 경우도 같다: 연결을 끊으면 진행 중이던 응답의 `close` 가 불리고(그래서 이미 나간
+     * 바이트까지는 계량된다), 그것이 다 돈 뒤에 `false` 로 풀린다.
+     *
+     * **`stop()` 을 쓰지 않는 이유 셋.** ① 그것은 Prisma 를 **먼저** 끊는다 — 진행 중 응답과
+     * 드레인 뒤의 마지막 적재가 DB 를 써야 한다. ② `server.close()` 콜백만 기다리고 상한이 없다.
+     * ③ 그 콜백은 이 계약의 신호로 쓸 수 없다. keep-alive 연결은 응답이 끝나도 남아서
+     * `keepAliveTimeout`(65초)까지 콜백이 오지 않고 — `close()` 뒤에 끝난 응답에도 Node 는
+     * `Connection: keep-alive` 를 붙여 보낸다 — 연결을 강제로 끊으면 반대로 콜백이 **응답의
+     * `close` 보다 먼저** 온다. 둘 다 Node 24 로 실측했다. 그래서 응답을 직접 센다.
+     *
+     * 수렴시키는 장치 둘: 드레인 중 도착한 요청의 응답은 `Connection: close` 를 달고(프록시가
+     * 풀링해 둔 연결로 계속 보내도 응답 하나 뒤에 닫힌다), 진행 중이 0 이 되면 남은 유휴 연결을
+     * 닫는다.
+     *
+     * **유예는 the platform's SIGTERM→SIGKILL window 보다 짧아야 한다.** 이 메서드의
+     * 상한은 유예 + `FORCED_CLOSE_SETTLE_MS`(1초)이고, 창 안에는 그 뒤 호출자의 마무리(계량
+     * flush)까지 들어야 한다. 창을 아는 배포 환경이라면 `SHUTDOWN_DRAIN_MS` 를 그 창에서 유도해 넣는다.
+     */
+    public drain(graceMs: number = resolveShutdownDrainMs()): Promise<boolean> {
+        if (this._drainPromise) return this._drainPromise;
+        const server = this._server;
+        if (!server) return Promise.resolve(true);
+
+        this._draining = true;
+        const startedAt = Date.now();
+        log.Info('Draining HTTP server: no new connections, waiting for in-flight responses', {
+            inFlight: this._inFlight,
+            graceMs,
+        });
+
+        this._drainPromise = new Promise<boolean>((resolve) => {
+            let forced = false;
+            let settled = false;
+            const timers: NodeJS.Timeout[] = [];
+            const settle = (): void => {
+                if (settled) return;
+                settled = true;
+                timers.forEach(clearTimeout);
+                this._onInFlightZero = undefined;
+                // 남은 것은 응답이 없는 keep-alive 연결뿐이다. 닫아야 `server.close()` 가 끝난다.
+                server.closeIdleConnections();
+                const elapsedMs = Date.now() - startedAt;
+                if (forced) {
+                    log.Warn('Drain grace expired; cut the remaining connections', {
+                        graceMs,
+                        elapsedMs,
+                        stillInFlight: this._inFlight,
+                    });
+                } else {
+                    log.Info('HTTP server drained', { elapsedMs });
+                }
+                // 한 틱 미룬다 — 마지막 `close` 에 걸린 나머지 리스너가 다 돈 뒤에 풀리게.
+                setImmediate(() => resolve(!forced));
+            };
+
+            this._onInFlightZero = settle;
+            timers.push(
+                setTimeout(() => {
+                    forced = true;
+                    // 남은 연결을 끊는다 → 진행 중 응답마다 `close` 가 불린다 → 0 이 되면 settle.
+                    server.closeAllConnections();
+                    // 소켓에 아직 붙지 않은 응답(파이프라인으로 줄 선 것)은 `close` 가 오지 않을 수
+                    // 있다. 그래도 매달리지 않게 한 번 더 기다린 뒤 놓는다.
+                    timers.push(setTimeout(settle, FORCED_CLOSE_SETTLE_MS));
+                }, graceMs),
+            );
+
+            // 새 연결을 받지 않는다. 콜백은 마지막 연결이 닫힐 때 온다 — 이 Promise 의 신호가 아니다(위 ③).
+            server.close(() => {
+                if (this._server === server) this._server = undefined;
+            });
+            if (this._inFlight === 0) settle();
+        });
+        return this._drainPromise;
     }
 
     /**
@@ -536,6 +682,33 @@ export class Core {
         if (!Array.isArray(stack)) return 0;
         return stack.filter((l) => l.route).length;
     }
+}
+
+// ── 종료 드레인의 유예 ───────────────────────────────────────────
+
+/** `SHUTDOWN_DRAIN_MS` 가 없거나 읽을 수 없을 때의 유예. */
+const DEFAULT_SHUTDOWN_DRAIN_MS = 25_000;
+/** 유예가 지나 연결을 끊은 뒤, 끊긴 응답의 `close` 를 기다리는 상한(`Core.drain()`). */
+const FORCED_CLOSE_SETTLE_MS = 1_000;
+
+/**
+ * 종료 드레인의 유예(ms)를 `process.env.SHUTDOWN_DRAIN_MS` 에서 해석한다.
+ *
+ * 0 이상의 정수가 아니면 기본값(25초)이다 — 오타가 유예를 0 으로 만들어 진행 중 응답을 바로
+ * 끊는 것보다, 기본값만큼 기다리는 쪽이 덜 나쁘다. 0 은 유효하다(기다리지 않고 바로 끊는다).
+ *
+ * 정책 값이 아니라 환경값이다: 상한을 정하는 것은 우리 판단이 아니라 플랫폼이 SIGTERM 뒤
+ * SIGKILL 을 보내기까지의 창이라는 **배포 환경의 사실**이고, 그 창보다 길게 잡으면 SIGKILL 이
+ * 먼저 와서 드레인 뒤의 일까지 통째로 잃는다. `KEEP_ALIVE_TIMEOUT_MS` 와 같은 부류다.
+ *
+ * 기본값 25초는 **그 창을 아무도 알려 주지 않은 실행**의 값이다. 창을 아는 배포 환경(엔트리포인트
+ * 스크립트 등)은 그 창에서 유도한 값을 `SHUTDOWN_DRAIN_MS` 로 넣어 이 기본값을 대체한다.
+ */
+export function resolveShutdownDrainMs(): number {
+    const raw = process.env.SHUTDOWN_DRAIN_MS;
+    if (raw === undefined || raw.trim() === '') return DEFAULT_SHUTDOWN_DRAIN_MS;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : DEFAULT_SHUTDOWN_DRAIN_MS;
 }
 
 // Export singleton instance

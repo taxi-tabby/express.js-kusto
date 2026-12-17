@@ -57,6 +57,15 @@ export class Application {
     }
 
     /**
+     * 종료 드레인 — 새 연결을 받지 않고 진행 중 응답을 `graceMs` 까지 기다린다(`Core.drain()`,
+     * 기본은 `SHUTDOWN_DRAIN_MS` · 25초). 다 끝나면 `true`, 남은 연결을 끊었으면 `false`.
+     * `stop()` 과 달리 DB 연결을 건드리지 않는다 — 드레인 뒤의 마무리가 DB 를 쓸 수 있다.
+     */
+    public drain(graceMs?: number): Promise<boolean> {
+        return this.core.drain(graceMs);
+    }
+
+    /**
      * Restart the application
      */
     public async restart(): Promise<Server> {

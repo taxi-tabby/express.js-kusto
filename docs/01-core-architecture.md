@@ -189,6 +189,28 @@ app/repos/
 >
 > **`GET /healthz`**: readiness 엔드포인트. 정상이면 `200 { status: "ok", ready: true }`, DB 미연결 등으로 degraded 면 `503 { status: "degraded", ready: false }` 를 반환합니다. readiness 는 **생성된(generated) DB** 만 집계하며(미생성 폴더는 제외), 설정된 생성 DB 가 0개면 healthy 로 간주합니다. (`Core.setupHealthCheck`/`getReadiness`, `Application.getHealthStatus`)
 
+### 서버 수명: keep-alive 와 종료 드레인
+
+**keep-alive 기본값 (프록시 뒤).** Node 의 기본 `keepAliveTimeout`(5초)은 리버스 프록시/로드밸런서 뒤에서 틀린 값입니다. 프록시는 앱으로의 연결을 풀링해 재사용하는데, 앱이 먼저 유휴 연결을 닫으면 프록시가 이미 닫힌 소켓에 요청을 써 클라이언트가 전송 계층 오류(재시도되지 않는 POST 실패)를 겪습니다. 그래서 Core 는 `server.keepAliveTimeout = 65000`, `server.headersTimeout = keepAliveTimeout + 5000` 을 기본으로 설정합니다(일반적인 60초 프록시 idle 보다 길게 — 연결을 닫는 쪽이 항상 프록시가 되도록).
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `KEEP_ALIVE_TIMEOUT_MS` | `65000` | 프록시 idle timeout 보다 길게 |
+| `HEADERS_TIMEOUT_MS` | keepAlive + `5000` | 반드시 keepAlive 보다 커야 함 |
+| `SHUTDOWN_DRAIN_MS` | `25000` | 종료 드레인 유예. 0 이상의 정수가 아니면 기본값 |
+
+**종료 드레인.** `Application.drain(graceMs?)` / `Core.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답이 끝나기를 유예까지 기다립니다. 모두 끝나면 `true`, 유예를 넘겨 남은 연결을 끊었으면 `false` 로 풀립니다(두 번 불러도 같은 Promise). 풀리는 시점에는 마지막 응답의 `res.on('close')` 리스너가 이미 돌았으므로, 그 안에서 일하는 코드(예: 응답 바이트 계량)의 결과를 호출자가 안전하게 밀어 낼 수 있습니다. 드레인 중 도착한 요청의 응답은 `Connection: close` 를 달아 풀링 프록시 앞에서도 수렴합니다. `stop()` 과 달리 **DB 연결을 건드리지 않습니다**. 유예는 플랫폼의 SIGTERM→SIGKILL 창보다 짧게 두세요.
+
+프레임워크 진입점(`src/index.ts`)은 SIGTERM 처리기를 설치하지 않습니다(앱 정책). 필요하면 앱이 직접 연결합니다.
+
+```ts
+process.on('SIGTERM', async () => {
+    await app.drain(); // 진행 중 응답 대기 (유예: SHUTDOWN_DRAIN_MS)
+    await app.stop(); // 그 뒤 DB 연결 종료와 서버 정리
+    process.exit(0);
+});
+```
+
 ## 핵심 특징
 
 ### 1. Convention over Configuration (CoC) 패러다임

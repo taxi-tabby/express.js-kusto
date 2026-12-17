@@ -49,7 +49,7 @@ npm run updater:update   # Apply update; supports -- --dry-run / --yes / --packa
 npm run updater:generate # Build a release update package  (= kusto update build)
 ```
 
-No test runner is configured in this project.
+Tests run with Jest: `npm test` (all), `npm run test:ci` (CI mode with coverage), `npm run test:unit` / `test:integration` / `test:cli`, `npm run test:watch`. Static checks: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run typecheck:core-strict`.
 
 ## Architecture
 

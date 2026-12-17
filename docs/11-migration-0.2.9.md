@@ -69,6 +69,10 @@ router.POST(create);            // 의도적으로 공개
 
 첫 보호 라우트 **앞**의 무보호 라우트, `USE()` / `MIDDLEWARE()` / `USE_HANDLER()` 는 가드 대상이 아닙니다. `CRUD()` / 확장 호출은 1건으로 셉니다.
 
+**`WITH()` 와 라우트 사이의 `USE()` / `MIDDLEWARE()` / `USE_HANDLER()` 는 거부됩니다.** `WITH('auth').MIDDLEWARE(loadX).GET(h)` 는 `loadX` 가 라우터 수준에 먼저 등록되어 `auth` 보다 먼저 돌기 때문에, 0.2.9 에서는 그 호출 시점에 `[kusto] WITH() 와 그 라우트 사이에 MIDDLEWARE() 를 호출했습니다 ...` 로 던집니다(라우트 로드 실패 → 부팅 거부). `USE()`/`MIDDLEWARE()` 를 `WITH()` 앞으로 옮기거나 그 미들웨어를 `WITH()` 로 거세요.
+
+**async `WITH()` 미들웨어**: `WITH()` 로 건 일반 Express 미들웨어가 promise 를 돌려주고 거절하면 이제 전역 에러 핸들러로 넘어갑니다(`HttpRejection` 은 그 상태로, 그 밖의 오류는 500). 이전에는 unhandled rejection 이 되고 요청이 응답 없이 매달렸습니다.
+
 ## 3. 클라이언트 IP: 기본 불신
 
 `CF-Connecting-IP` / `True-Client-IP` / `X-Real-IP` / `X-Forwarded-For` 체인은 **더 이상 기본으로 읽지 않습니다**(요청자가 위조할 수 있음). `req.ip` 는 다음 순서로 정해지며 세 후보 모두 `net.isIP` 를 통과한 값만 씁니다.

@@ -282,6 +282,8 @@ router
 - `WITH()` 가 큐에 쌓은 미들웨어는 다음 라우트 등록(동사 · `*_SLUG` · `*_VALIDATED` · `*_FILE` · `NOTFOUND` · `STATIC*` · `MIDDLE_PROXY_ROUTE*` · 확장 메서드)이 통째로 소비합니다.
 - `CRUD()` 와 확장 메서드(예: `GET_REACT`)는 한 번의 호출로 여러 라우트를 만들므로, 앞선 `WITH()` 는 **생성되는 라우트 전체**에 붙습니다. CRUD 의 특정 액션만 거르려면 `options.middleware.{index,show,...}` 를 씁니다.
 - 어떤 라우트에도 소비되지 않은 `WITH()` 가 남은 채 `build()` 하면 `[kusto] WITH() ...` 에러를 던집니다(조용히 사라지는 가드를 부팅 실패로 바꿈).
+- **`WITH()` 와 그 라우트 사이에 `USE()` / `MIDDLEWARE()` / `USE_HANDLER()` 를 부르면 즉시 던집니다.** 이 셋은 라우터 수준에 바로 등록되므로 `WITH('auth').MIDDLEWARE(loadX).GET(h)` 는 `loadX` 가 `auth` 보다 **먼저** 돌게 됩니다(가드 순서 역전). `USE()`/`MIDDLEWARE()` 를 `WITH()` 앞에 두거나, 그 미들웨어를 `WITH()` 로 적용하세요.
+- `WITH()` 로 건 일반 Express 미들웨어가 `async` 이면 그 거절(`throw`)은 전역 에러 핸들러로 갑니다 — `throw new HttpRejection(401, ...)` 은 401 로 답하고, 그 밖의 오류는 500(운영에서는 가린 문장)입니다.
 - **보호된 라우트 뒤의 무보호 라우트는 `build()` 에서 거부됩니다(fail closed).** 0.2.8 까지 쓰인 `router.WITH('authJwtRequired').GET(a).POST(b)` 같은 파일은 업데이트 후 `b` 가 조용히 인증을 잃게 되므로, 한 라우터에서 `WITH()` 를 소비한 라우트 등록 **뒤에** `WITH()` 없이 등록된 라우트가 있으면 `build()` 가 `[kusto] ...` 에러로 그 라우트들(`POST /` 처럼 `METHOD 경로`, CRUD 는 `CRUD <모델>`, 확장은 메서드 이름)을 나열합니다. 해결은 둘 중 하나입니다.
   - 파일 전체를 보호하려던 것이면 → `USE()`/`MIDDLEWARE()` 또는 폴더 `middleware.ts` 로 옮깁니다(아래 4-1).
   - 정말 라우트 단위가 의도라면 → `new ExpressRouter({ withScope: 'route' })` 로 명시해 검사를 끕니다.

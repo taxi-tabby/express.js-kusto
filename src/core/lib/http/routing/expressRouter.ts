@@ -271,6 +271,23 @@ export interface RouteDocOptions {
     path?: string;
 }
 
+/**
+ * `WITH()` 의 일반 Express 미들웨어 래퍼용: 미들웨어가 promise 를 돌려주면(async 함수) 그 거절을
+ * `next(err)` 로 넘긴다. 래퍼는 동기 try/catch 로만 감싸므로, 이게 없으면 async 가드의 거절이
+ * unhandled rejection 이 되고 요청은 응답 없이 매달린다. 성공 값은 무시한다(미들웨어는 next 로 진행).
+ */
+function forwardRejection(result: unknown, next: NextFunction): void {
+    if (
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof (result as PromiseLike<unknown>).then === 'function'
+    ) {
+        (result as PromiseLike<unknown>).then(undefined, (error: unknown) => {
+            next(error ?? new Error('WITH() middleware rejected without a reason'));
+        });
+    }
+}
+
 export class ExpressRouter {
     // mergeParams: true — 부모 마운트 경로의 파라미터(예: 폴더 컨벤션 `[parentId]` 의
     // `:parentId`)가 이 Router 내부 라우트에도 흘러들게 한다. 이전에는 false(Express 기본값)라,
@@ -449,6 +466,23 @@ export class ExpressRouter {
      * 단위가 아니라 파일 전체였을 가능성이 높다 — `USE()` 또는 디렉터리 `middleware.ts`
      * 로 옮겨야 한다(`WITH()` 문서 주석 참고).
      */
+    /**
+     * `WITH()` 큐가 비어 있지 않은 동안 `USE()`/`MIDDLEWARE()`/`USE_HANDLER()` 를 부르면 던진다.
+     * `WITH('auth').MIDDLEWARE(loadX).GET(h)` 는 `loadX` 가 라우터 수준(`router.use`)에 먼저
+     * 등록되고 `auth` 는 GET 에 붙으므로, 요청 시 `loadX` 가 가드보다 **먼저** 돈다 — 순서가
+     * 조용히 뒤집히는 대신 등록 시점에 실패시킨다(fail closed, build() 의 미소비 큐 검사와 같은 취지).
+     * `CRUD()`/확장 등록은 큐를 먼저 비운 뒤(`withQueueAppliedDuring`) 내부 등록을 하므로 영향이 없다.
+     */
+    private assertNoPendingWithBefore(method: 'USE' | 'MIDDLEWARE' | 'USE_HANDLER'): void {
+        if (this.pendingWith.length > 0) {
+            throw new Error(
+                `[kusto] WITH() 와 그 라우트 사이에 ${method}() 를 호출했습니다. ` +
+                    `${method}() 는 라우터 수준에 즉시 등록되므로 WITH() 미들웨어보다 먼저 실행됩니다(가드 순서 역전). ` +
+                    'USE()/MIDDLEWARE() 를 WITH() 앞에 두거나, 그 미들웨어를 WITH() 로 적용하세요.',
+            );
+        }
+    }
+
     private assertNoPendingWith(): void {
         if (this.pendingWith.length > 0) {
             throw new Error(
@@ -1645,6 +1679,7 @@ export class ExpressRouter {
      * @returns ExpressRouter 인스턴스
      */
     public USE(middleware: RequestHandler | RequestHandler[]): ExpressRouter {
+        this.assertNoPendingWithBefore('USE');
         if (Array.isArray(middleware)) {
             middleware.forEach((mw) => this.router.use(mw));
         } else {
@@ -1660,6 +1695,7 @@ export class ExpressRouter {
      * @deprecated 보통의 경우 `MIDDLEWARE` 또는 `USE` 를 사용한다. 이 메서드는 거의 쓸 일이 없다 (미들웨어에서는 next 함수가 없으므로 다음으로 넘어가지 못한다).
      */
     public USE_HANDLER(middleware: HandlerFunction | HandlerFunction[]): ExpressRouter {
+        this.assertNoPendingWithBefore('USE_HANDLER');
         if (Array.isArray(middleware)) {
             middleware.forEach((mw) => this.router.use(this.wrapHandler(mw)));
         } else {
@@ -1700,6 +1736,7 @@ export class ExpressRouter {
     public MIDDLEWARE(
         middleware: MiddlewareHandlerFunction | MiddlewareHandlerFunction[],
     ): ExpressRouter {
+        this.assertNoPendingWithBefore('MIDDLEWARE');
         if (Array.isArray(middleware)) {
             middleware.forEach((mw) => this.router.use(this.wrapMiddleware(mw)));
         } else {
@@ -1790,7 +1827,7 @@ export class ExpressRouter {
                                                 [parameterKey]: params,
                                             };
                                         }
-                                        method(req, res, next);
+                                        forwardRejection(method(req, res, next), next);
                                     } catch (error) {
                                         next(error);
                                     }
@@ -1827,7 +1864,7 @@ export class ExpressRouter {
                                     [parameterKey]: params,
                                 };
                             }
-                            (middlewareInstance as any)(req, res, next);
+                            forwardRejection((middlewareInstance as any)(req, res, next), next);
                         } catch (error) {
                             next(error);
                         }

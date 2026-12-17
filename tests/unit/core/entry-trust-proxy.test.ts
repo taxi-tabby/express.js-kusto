@@ -23,7 +23,9 @@ describe('src/index.ts — trustProxy 는 TRUST_PROXY 를 따른다', () => {
         const captured: { config?: { trustProxy?: boolean } } = {};
         const noopLog = { Debug: jest.fn(), Info: jest.fn(), Error: jest.fn(), Warn: jest.fn() };
 
-        jest.doMock('module-alias/register', () => ({}), { virtual: true });
+        jest.doMock('../../../src/core/external/moduleAliases', () => ({
+            registerModuleAliases: jest.fn(),
+        }));
         jest.doMock('../../../src/core/lib/config/environmentLoader', () => ({
             EnvironmentLoader: {
                 load: jest.fn(),

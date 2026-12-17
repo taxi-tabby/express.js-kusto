@@ -59,5 +59,5 @@ Generated artifacts (`map/`, `packages/`, `temp-update/`, `.installed-map.json`)
 ## Dependency / Trust Model
 
 - The standard import path is `@core/updater/<file>`. `@core` (src/core) is the single root.
-- The runtime core (`src/index.ts`/`src/app`/`src/core/lib`) does **not** import the updater (not included in the server bundle). Conversely, the updater enables aliases via `module-alias/register` in `compare`/`update`.
+- The runtime core (`src/index.ts`/`src/app`/`src/core/lib`) does **not** import the updater (not included in the server bundle). Conversely, the updater enables aliases via `registerModuleAliases(PROJECT_ROOT)` (from `@ext`'s `external/moduleAliases`, imported by relative path) in `compare`/`generate`/`update`, using the `paths.ts` `PROJECT_ROOT` as the explicit module-alias base.
 - The trust basis is **HTTPS (github.com) + release ownership**. Integrity verification only detects corruption/partial transfers; since there is no code signing, it does not guarantee cryptographic authenticity against release forgery. For details, see `docs/07-update-system.md`.

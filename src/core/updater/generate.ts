@@ -1,9 +1,12 @@
-import 'module-alias/register';
+import { registerModuleAliases } from '../external/moduleAliases';
+
 import * as fs from 'fs';
 import * as path from 'path';
 import archiver = require('archiver');
 import { generateFileMap } from './analy';
 import { PROJECT_ROOT, PACKAGES_DIR, MAP_DIR } from './paths';
+
+registerModuleAliases(PROJECT_ROOT);
 
 interface FileMapEntry {
     checksum: string;

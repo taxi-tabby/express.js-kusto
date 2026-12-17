@@ -2,10 +2,13 @@
 // filepath: r:\project\express.js-kusto\src\core\scripts\kusto-db-cli.ts
 
 // 경로 별칭(@lib 등)을 ts-node 런타임에서 해석할 수 있도록 등록. (앱 진입점 src/index.ts 와 동일)
-import 'module-alias/register';
+import * as path from 'path';
+import { registerModuleAliases } from '../external/moduleAliases';
+
+registerModuleAliases(path.resolve(__dirname, '../../..'));
+
 import { Command } from 'commander';
 import * as fs from 'fs';
-import * as path from 'path';
 import { exec, spawn } from 'child_process';
 import * as util from 'util';
 import * as dotenv from 'dotenv';

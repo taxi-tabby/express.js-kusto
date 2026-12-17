@@ -21,7 +21,7 @@ core/
 ├── index.ts        # public API barrel (curated re-exports)
 ├── AGENTS.md       # (this file) core root index + do-not-modify principle
 ├── bootstrap/      # lifecycle: Application, Core, expressAppSingleton(@deprecated) — AGENTS.md
-├── external/       # 3rd-party wrappers (leaf, zero intra-core imports): winston, util — AGENTS.md
+├── external/       # 3rd-party wrappers (leaf, zero intra-core imports): winston, util, moduleAliases — AGENTS.md
 ├── cli/            # unified `kusto` CLI (commander) over db/update/generate
 ├── scripts/        # standalone build/codegen CLI tooling (operator-facing)
 ├── updater/        # framework self-update (excluded from its own deploy map) — AGENTS.md

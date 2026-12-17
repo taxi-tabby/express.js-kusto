@@ -1,4 +1,8 @@
-import 'module-alias/register';
+import { registerModuleAliases } from '../external/moduleAliases';
+import { PROJECT_ROOT } from './paths';
+
+registerModuleAliases(PROJECT_ROOT);
+
 import * as fs from 'fs';
 import * as https from 'https';
 import { PACKAGE_JSON_PATH } from './paths';

@@ -1,5 +1,9 @@
 ﻿// Module alias 등록 (다른 import보다 먼저 실행되어야 함)
-import 'module-alias/register';
+import * as path from 'path';
+import { registerModuleAliases } from './core/external/moduleAliases';
+
+// dist/server.js(webpack) 와 src/index.ts(ts-node) 모두 루트의 직속 하위 폴더에 있다.
+registerModuleAliases(path.resolve(__dirname, '..'));
 
 import { EnvironmentLoader } from './core/lib/config/environmentLoader';
 import { Application, BootFailure, log } from './core';

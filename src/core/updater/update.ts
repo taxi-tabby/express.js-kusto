@@ -1,10 +1,13 @@
-import 'module-alias/register';
+import { registerModuleAliases } from '../external/moduleAliases';
+
 import * as fs from 'fs';
 import * as path from 'path';
 import * as https from 'https';
 import * as readline from 'readline';
 import { checkForUpdates } from './compare';
 import { PROJECT_ROOT, PACKAGE_JSON_PATH, UPDATER_DIR } from './paths';
+
+registerModuleAliases(PROJECT_ROOT);
 import { FileMap, matchesEntry, checksumFile, entryAlgo } from './checksum';
 import { extractZipSafe, isEntryInsideRoot } from './archive';
 

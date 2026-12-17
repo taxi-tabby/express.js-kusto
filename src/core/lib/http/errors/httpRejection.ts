@@ -1,3 +1,5 @@
+import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
+
 /**
  * 핸들러가 던지는 "의도된 HTTP 거절" — 상태 코드와 기계가 읽는 코드, 사람이 읽는 메시지를
  * 하나로 묶어 던진다.
@@ -61,6 +63,16 @@ export class HttpRejection extends Error {
         message: string,
         details?: Readonly<Record<string, unknown>>,
     ) {
+        // **거절은 에러 상태(400–599 정수)만 갖는다.** 다른 값은 라우트 코드의 버그라 만드는
+        // 자리에서 TypeError 로 드러낸다 — 응답 시점에 500 으로 조용히 바꾸면 라우트가 지은
+        // 사용자 문장이 엉뚱한 상태로 나간다. (TypeError 는 일반 예외라 createHandler/전역 에러
+        // 핸들러가 500 + Error 로그로 답하므로 원인이 로그에 남는다. Express 5 의 res.status() 가
+        // 범위 밖 값에 던지는 것도 이 검증이 앞에서 막는다.)
+        if (!isHttpErrorStatus(status)) {
+            throw new TypeError(
+                `HttpRejection status must be an integer in 400-599, got ${String(status)}`,
+            );
+        }
         super(message);
         this.name = 'HttpRejection';
         this.status = status;

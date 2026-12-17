@@ -293,6 +293,17 @@ export function getHttpStatusForErrorCode(errorCode: string): number {
 }
 
 /**
+ * 에러 응답으로 쓸 수 있는 HTTP 상태인가 — 400–599 의 정수. (SSOT)
+ *
+ * Express 5 의 `res.status()` 는 100–999 정수가 아니면 던진다. 에러 객체에 실린 `status` ·
+ * `statusCode`(라이브러리가 붙인 문자열, 범위 밖 값)나 `HttpRejection.status` 를 응답에 쓰기
+ * 전에 이 판정을 거친다 — 통과하지 못하면 호출부는 500 으로 답한다.
+ */
+export function isHttpErrorStatus(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599;
+}
+
+/**
  * HTTP 상태 코드 → 표준 reason phrase 단일 출처 (SSOT).
  * 과거 openApiBuilder(STATUS_TEXT)·errorHandler(getErrorTitle)·proxyMiddleware 가
  * 동일 문구를 각자 들고 있던 것을 한 곳으로 모은다.

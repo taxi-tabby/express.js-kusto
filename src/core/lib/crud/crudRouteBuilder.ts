@@ -26,7 +26,7 @@ import {
     DEFAULT_PAGE_SIZE,
     CRUD_ACTIONS_WITH_RECOVER,
 } from '@lib/crud/crudConstants';
-import { ERROR_CODES } from '@lib/http/errors/errorCodes';
+import { ERROR_CODES, isHttpErrorStatus } from '@lib/http/errors/errorCodes';
 import { PrismaSchemaAnalyzer } from '@lib/devtools/schema-api/prismaSchemaAnalyzer';
 import {
     jsonApiCollectionResponse,
@@ -2573,7 +2573,7 @@ export class CrudRouteBuilder {
         // 명시적으로 statusCode 를 단 에러(예: 필터 연산자 적용 불가 → INVALID_FILTER 400)는
         // 그 상태코드를 존중한다 (Prisma 매핑의 500 fallback 으로 빠지지 않도록).
         const explicitStatus = error?.statusCode;
-        if (typeof explicitStatus === 'number' && explicitStatus >= 400 && explicitStatus < 600) {
+        if (isHttpErrorStatus(explicitStatus)) {
             const explicitCode = error?.code || ERROR_CODES.VALIDATION_ERROR;
             const errorResponse = this.formatJsonApiError(
                 error,

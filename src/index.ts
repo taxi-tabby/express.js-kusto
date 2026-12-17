@@ -39,7 +39,7 @@ app.start()
     })
     .catch((error: any) => {
         if (error instanceof BootFailure) {
-            // Boot loaders (repository/module/middleware) collect every failed item, then refuse boot.
+            // Boot loaders (repository/module/middleware/route) collect every failed item, then refuse boot.
             log.Error('BOOT REFUSED', {
                 failures: error.failures.map((f) => ({ stage: f.stage, name: f.name })),
             });

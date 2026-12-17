@@ -7,6 +7,7 @@ import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
 import { ResponseSerializer, applyResponseSerializer } from '@lib/http/serialization/serializer';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
+import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
 import { GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
 
 export interface RequestConfig {
@@ -319,7 +320,9 @@ export class RequestHandler {
     static sendRejection(res: Response, rejection: HttpRejection): void {
         // 봉투 모양은 `rejectionToBody` 한 곳에만 있다 — `globalErrorMiddleware` 도 같은
         // 함수를 쓰므로, 같은 거절이 라우트 등록 방식에 따라 다르게 보일 수 없다.
-        res.status(rejection.status).json(rejectionToBody(rejection) as unknown as ApiResponse);
+        // 생성자가 상태를 검증하지만, 생성 뒤 망가진 값으로 Express 5 의 res.status() 가 던지지 않게.
+        const status = isHttpErrorStatus(rejection.status) ? rejection.status : 500;
+        res.status(status).json(rejectionToBody(rejection) as unknown as ApiResponse);
     }
 
     /**

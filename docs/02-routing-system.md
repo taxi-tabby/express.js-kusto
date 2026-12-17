@@ -38,6 +38,7 @@ Express.js-Kusto 프레임워크는 **계층적 라우팅 시스템**을 구현�
 > - 슬러그 `'*'` (`GET_SLUG(['id', '*'])`)는 `/:id/*wildcard` 가 되어 `req.params.wildcard` 가 `string[]` 이다. `NOTFOUND` 는 `/{*notFound}` 로 등록되어 마운트 루트와 모든 하위 경로를 잡는다.
 > - query 는 Express 4 와 같이 `'extended'`(qs) 로 파싱된다(Core 가 설정 — Express 5 기본값 `'simple'` 이 아님). `filter[name]=a` → `{ filter: { name: 'a' } }`.
 > - body-parser 2: 본문이 없거나 Content-Type 이 맞지 않으면 `req.body` 는 `{}` 가 아니라 **`undefined`** 다. 핸들러에서 `req.body.x` 를 바로 읽지 말고 `req.body?.x` 로 읽는다(`*_VALIDATED` 는 빈 본문으로 보고 422 를 준다).
+> - **깨진 라우트 파일은 부팅을 멈춘다.** 위 문법을 어긴 `route.ts`(또는 던지는 폴더 `middleware.ts`)가 하나라도 있으면 서버는 뜨지 않고 `BOOT REFUSED` 로 실패한 파일을 모두 나열한다(그 라우트만 조용히 404 가 되지 않는다). `docs/01-core-architecture.md` 의 부팅 정책 참고.
 > - 핸들러가 reject 한 Promise 는 Express 5 가 에러 미들웨어로 넘긴다. `req.query` 는 읽기 전용 getter 이며 `res.status()` 는 100–999 정수가 아니면 던진다.
 
 **예시 구조:**

@@ -21,6 +21,7 @@ The SSOT that centrally defines all error-code constants. Provides per-category 
   - Category constants: `JSON_API_ERROR_CODES`, `CRUD_ERROR_CODES`, `PRISMA_ERROR_CODES`, `HTTP_ERROR_CODES`, `MIDDLEWARE_ERROR_CODES`, `BUSINESS_ERROR_CODES`
   - Unified: `ERROR_CODES` (spread of all categories)
   - Types: `ErrorCode`, `JsonApiErrorCode`, `CrudErrorCode`, `PrismaErrorCode`, `HttpErrorCode`, `MiddlewareErrorCode`, `BusinessErrorCode`
+  - `isHttpErrorStatus(value): value is number` — the single check for "usable as an error response status": an integer in 400–599. Express 5's `res.status()` throws on non-integer / out-of-range codes, so every error path that sends a status taken from an error object goes through it (`globalErrorMiddleware`'s `errorStatusOf`, `RequestHandler.sendRejection`, `crudRouteBuilder.sendMappedCrudError`, the `HttpRejection` constructor).
   - Mappings: `ERROR_STATUS_MAP` (code → HTTP status, default 500), `getHttpStatusForErrorCode(code)`, `PRISMA_CANONICAL_ERROR_MAP` (Prisma `P2xxx` → `{ errorCode, httpStatus }` canonical map — unifies the duplicate maps in errorHandler/crudHelpers. P2030/P2031 are intentionally excluded and overridden per consumer)
 - **Depends on**: nothing — a pure constant/mapping module. The innermost leaf of the errors tier.
 
@@ -45,9 +46,9 @@ The entry point for all error handling. Normalizes arbitrary errors into a `Norm
 The "intended HTTP rejection" a handler throws: status + machine-readable code + user-facing message (+ optional structured `details`). Exists so failures get the same automatic envelope that successes get from `createHandler` — a handler writes `throw new HttpRejection(409, 'NOT_OPEN', 'closed', { field: 'x' })` instead of hand-writing `res.status(...).json(...)`.
 
 - **Main exports**:
-  - `class HttpRejection extends Error` — constructor `(status, code, message, details?)`; readonly `status`, `code`, `details?: Readonly<Record<string, unknown>>`. `details` is a **product contract** merged into `error` and sent in **every environment** (unlike `sendError`'s dev-only `details`). Its message is never sanitized in production — it was written for the user. Keep internal identifiers/stacks out of it (caller's responsibility).
+  - `class HttpRejection extends Error` — constructor `(status, code, message, details?)`; **throws `TypeError` at construction unless `status` passes `isHttpErrorStatus`** (a rejection is by contract a 4xx/5xx; a bad status is a route bug and surfaces as a generic 500 + Error log instead of sending the route's user-facing sentence under a wrong status); readonly `status`, `code`, `details?: Readonly<Record<string, unknown>>`. `details` is a **product contract** merged into `error` and sent in **every environment** (unlike `sendError`'s dev-only `details`). Its message is never sanitized in production — it was written for the user. Keep internal identifiers/stacks out of it (caller's responsibility).
   - `rejectionToBody(rejection)` → `{ success: false, error: { message, code, ...details }, timestamp }`. **The only place the rejection envelope shape lives**; both `RequestHandler.sendRejection` (`*_VALIDATED` path) and `globalErrorMiddleware` (verb-method path) use it, so the same throw answers with the same body regardless of how the route was registered.
-- **Depends on**: nothing (pure leaf; takes no `res`, which is what lets both `validation` and `routing` depend on it).
+- **Depends on**: `@lib/http/errors/errorCodes` (`isHttpErrorStatus`, same tier) only; takes no `res`, which is what lets both `validation` and `routing` depend on it.
 - **Re-exported** from `@core` (`HttpRejection`, `rejectionToBody`).
 
 ## Import conventions

@@ -187,6 +187,8 @@ app/repos/
 
 > **부팅 정책(P0-1)**: DB(Prisma) 연결 실패는 **non-fatal** 입니다. 서버리스 lazy-reconnect 전제로 서버는 *degraded* 상태로 부팅을 계속합니다. 반면 **RepositoryManager / DependencyInjector 초기화의 top-level 실패는 fail-fast** 로 처리되어 부팅이 중단되고 서버가 listen 하지 않습니다.
 >
+> **라우트 모듈 실패도 부팅 실패입니다(0.2.9).** `route.ts` 나 라우트 폴더의 `middleware.ts`(루트 정책 `middleware.ts` 포함)가 싣는 중에 던지거나, Express 5 가 폴더에서 만든 경로를 거부하면, 로더는 나머지를 끝까지 싣고 실패한 파일을 모두 모아 `BootFailure`(stage `'route'`)로 던집니다 — 진입점은 `BOOT REFUSED` 와 파일 목록을 찍고 `exit(1)` 합니다. 빌드(webpack) 모드에서 라우트 맵 import 가 실패해도(모듈 하나의 최상위 throw 가 맵 전체를 실패시킨다) 빈 맵으로 이어 가지 않고 같은 방식으로 멈춥니다. 전에는 깨진 파일의 라우트만 조용히 404 가 되거나(빌드 모드는 **모든** 라우트), 가드 `middleware.ts` 실패는 가드 없이 열렸고, `/healthz` 는 200 이었습니다. 흔한 원인: Express 4 경로 문법(`'/:id?'`, `'*'`, `'(re)'`), 소비되지 않았거나 보호 없는 라우트가 뒤따르는 `WITH()`(build() 가 던짐).
+>
 > **`GET /healthz`**: readiness 엔드포인트. 정상이면 `200 { status: "ok", ready: true }`, DB 미연결 등으로 degraded 면 `503 { status: "degraded", ready: false }` 를 반환합니다. readiness 는 **생성된(generated) DB** 만 집계하며(미생성 폴더는 제외), 설정된 생성 DB 가 0개면 healthy 로 간주합니다. (`Core.setupHealthCheck`/`getReadiness`, `Application.getHealthStatus`)
 
 ### 서버 수명: keep-alive 와 종료 드레인

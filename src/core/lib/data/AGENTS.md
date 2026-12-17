@@ -19,9 +19,9 @@ data/
 ## Files
 
 ### `bootFailure.ts`
-- **Responsibility**: The error thrown when a boot loader (repository / injectable module / injectable middleware) fails to load one or more items. Loaders keep loading the remaining items, collect every failure, and throw a single `BootFailure` at the end (instead of only logging per-item errors and booting with the item missing, which made its routes return 500 at request time). `Core.initialize()` rethrows it and `src/index.ts` logs `BOOT REFUSED` then exits with code 1. Extends `Error` (not `AggregateError`, since tsconfig `lib` is es6); the causes are in `failures[].error`. Leaf module: no imports.
-- **Main exports**: `type BootFailureStage` (`'repository' | 'module' | 'middleware'`), `interface BootFailureItem` (`{ stage, name, error }`), `class BootFailure` (`failures: readonly BootFailureItem[]`). Re-exported from `@core` (`src/core/index.ts`).
-- **Consumers**: `database/repositoryManager`, `di/dependencyInjector`; handled in `src/index.ts`.
+- **Responsibility**: The error thrown when a boot loader (repository / injectable module / injectable middleware / route module) fails to load one or more items. Loaders keep loading the remaining items, collect every failure, and throw a single `BootFailure` at the end (instead of only logging per-item errors and booting with the item missing, which made its routes return 500 at request time). `Core.initialize()` rethrows it and `src/index.ts` logs `BOOT REFUSED` then exits with code 1. Extends `Error` (not `AggregateError`, since tsconfig `lib` is es6); the causes are in `failures[].error`. Leaf module: no imports.
+- **Main exports**: `type BootFailureStage` (`'repository' | 'module' | 'middleware' | 'route'` — `'route'` names a failing `route.ts` / route-folder `middleware.ts` path, or in build mode the route module found in the routes-map import error's stack, else `@core/tmp/routes-map`), `interface BootFailureItem` (`{ stage, name, error }`), `class BootFailure` (`failures: readonly BootFailureItem[]`). Re-exported from `@core` (`src/core/index.ts`).
+- **Consumers**: `database/repositoryManager`, `di/dependencyInjector`, `@lib/http/routing/loadRoutes_V6_Clean` (stage `'route'`; an inward http → data edge, allowed); handled in `src/index.ts`.
 
 ## Layering
 

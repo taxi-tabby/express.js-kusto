@@ -1,5 +1,6 @@
 // 운영에서 CRUD 가 **직접 지은** 4xx 문장(페이지네이션 누락, 잘못된 필터, ID 불일치, not found …)은
 // `errors[0].detail` 에 그대로 남는다 — 클라이언트가 무엇을 고쳐야 하는지 알려 주는 공개 문장이다.
+// 판별은 명시적 표식(`CrudClientError`)으로만 한다 — 순수 `Error` 나 duck-typed `statusCode` 는 가린다.
 // 반면 Prisma/라이브러리 예외에서 온 4xx(P2002 → 409, PrismaClientValidationError → 400)와 모든 5xx 는
 // 운영에서 고정 문장으로 가린다. 전역 에러 핸들러를 지나는 라이브러리 4xx(잘못된 JSON 본문)도 가린다.
 import express from 'express';
@@ -11,6 +12,8 @@ jest.mock('@lib/data/database/prismaManager', () => {
 });
 
 import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
+import { CrudQueryParser } from '@lib/crud/crudHelpers';
+import { CrudClientError } from '@lib/crud/crudClientError';
 import { globalErrorMiddleware } from '@lib/http/routing/frameworkMiddleware';
 
 function fakeRes() {
@@ -91,17 +94,55 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
         expect(out.body.errors[0].detail).toBe('Resource id "a" does not match URL id "b"');
     });
 
-    it('statusCode 를 단 프레임워크 예외(잘못된 필터 → 400)는 그 문장 그대로', () => {
+    it('CrudQueryParser 가 지은 잘못된 필터(INVALID_FILTER → 400)는 그 문장 그대로', () => {
         const { res, out } = fakeRes();
-        const err: any = new Error(
+        const err = (CrudQueryParser as any).invalidFilterError('age', 'gt');
+        builder.sendMappedCrudError(res, err, req);
+        expect(out.status).toBe(400);
+        expect(out.body.errors[0].detail).toBe(
             'Invalid filter value for field "age" (operator "gt"): value failed validation',
         );
-        err.code = 'INVALID_FILTER';
+        expect(out.body.errors[0].code).toBe('INVALID_FILTER');
+    });
+
+    it('include 정책 위반(INCLUDE_NOT_ALLOWED → 400)은 그 문장 그대로', () => {
+        let thrown: unknown;
+        try {
+            CrudQueryParser.validateIncludes(['secret'], { allowed: ['author'] });
+        } catch (e) {
+            thrown = e;
+        }
+        const { res, out } = fakeRes();
+        builder.sendMappedCrudError(res, thrown, req);
+        expect(out.status).toBe(400);
+        expect(out.body.errors[0].detail).toBe('Include path not allowed: "secret"');
+    });
+
+    it('statusCode 만 단 순수 Error(예: 사용자 훅)는 모양이 같아도 가린다 — 명시적 표식만 인정한다', () => {
+        const { res, out } = fakeRes();
+        const err: any = new Error('internal host db-1:5432 unreachable');
         err.statusCode = 400;
         builder.sendMappedCrudError(res, err, req);
         expect(out.status).toBe(400);
-        expect(out.body.errors[0].detail).toBe(err.message);
-        expect(out.body.errors[0].code).toBe('INVALID_FILTER');
+        expect(out.body.errors[0].detail).toBe('Bad Request');
+        expect(JSON.stringify(out.body)).not.toMatch(/db-1|5432|unreachable/);
+    });
+
+    it('statusCode 없는 순수 Error 가 CRUD 4xx 경로(관계 처리 422)에 닿아도 가린다', () => {
+        const err = new Error('relation lookup failed on host db-1:5432');
+        const body = builder.formatJsonApiError(err, 'INVALID_RELATIONSHIP', 422, '/items');
+        expect(body.errors[0].detail).toBe('Unprocessable Entity');
+        expect(JSON.stringify(body)).not.toMatch(/db-1|5432/);
+    });
+
+    it('대조군: 같은 422 경로라도 CRUD 가 지은 관계 오류(CrudClientError)는 문장을 남긴다', () => {
+        const err = new CrudClientError(
+            'Invalid relationship data: missing id in author',
+            422,
+            'INVALID_RELATIONSHIP',
+        );
+        const body = builder.formatJsonApiError(err, 'INVALID_RELATIONSHIP', 422, '/items');
+        expect(body.errors[0].detail).toBe('Invalid relationship data: missing id in author');
     });
 
     it('Prisma 예외에서 온 4xx(P2002 → 409)는 가린다 — 제약/필드 이름이 문장에 있다', () => {

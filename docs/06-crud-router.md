@@ -689,7 +689,7 @@ CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`
 }
 ```
 
-`errors[].status` 는 JSON:API 스펙대로 **문자열**이다. 위 예시는 개발 환경의 본문이다. **프로덕션에서는 내부를 싣지 않는다**: `detail` 은 5xx 면 `Internal server error` 고정이다. 4xx 중 CRUD 가 직접 지은 문장(페이지네이션 · 필터 · include · UUID · ID 불일치 · not found 등)은 그대로 유지되고, Prisma/라이브러리 예외에서 온 4xx(예: 유니크 제약 위반 409)는 상태 텍스트(예: `Conflict`)로 가려진다. `errors[].meta` 는 `timestamp` 하나, `jsonapi.meta.implementation` 도 빠진다. 공개 `code` 와 `errors[].id` 는 남으며, 5xx 의 원인은 서버 로그에서 같은 id 로 찾는다. (`HttpRejection` 으로 던진 의도된 거절은 이 처리를 거치지 않고 그 메시지·코드 그대로 나간다.)
+`errors[].status` 는 JSON:API 스펙대로 **문자열**이다. 위 예시는 개발 환경의 본문이다. **프로덕션에서는 내부를 싣지 않는다**: `detail` 은 5xx 면 `Internal server error` 고정이다. 4xx 중 CRUD 엔진이 직접 지은 문장(페이지네이션 · 필터 · include · ID 불일치 · not found 등 — 내부적으로 `CrudClientError` 로 표시된 것)만 그대로 유지되고, 그 밖의 4xx — Prisma/라이브러리 예외(예: 유니크 제약 위반 409), 훅 등 사용자 코드가 던진 순수 `Error`(`statusCode` 를 달았더라도) — 는 상태 텍스트(예: `Conflict`, `Bad Request`)로 가려진다. 운영에서도 보여 줄 4xx 문장은 `HttpRejection` 으로 던진다. `errors[].meta` 는 `timestamp` 하나, `jsonapi.meta.implementation` 도 빠진다. 공개 `code` 와 `errors[].id` 는 남으며, 5xx 의 원인은 서버 로그에서 같은 id 로 찾는다. (`HttpRejection` 으로 던진 의도된 거절은 이 처리를 거치지 않고 그 메시지·코드 그대로 나간다.)
 
 ### 자주 사용되는 에러 코드 (`errorCodes.ts`)
 

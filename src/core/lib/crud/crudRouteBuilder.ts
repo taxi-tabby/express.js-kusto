@@ -10,6 +10,7 @@ import {
     JsonApiRelationship,
     JsonApiErrorResponse,
 } from '@lib/crud/crudHelpers';
+import { CrudClientError, isCrudClientError } from '@lib/crud/crudClientError';
 import { ErrorFormatter } from '@lib/http/errors/errorFormatter';
 import { serialize } from '@lib/http/serialization/serializer';
 import { applyCrudSerializers } from '@lib/crud/crudResponseSerializer';
@@ -484,7 +485,11 @@ export class CrudRouteBuilder {
                         if (deletedItem && deletedItem[softDeleteField]) {
                             // Soft delete된 경우에는 410 Gone 응답 (JSON:API 확장)
                             const errorResponse = this.formatJsonApiError(
-                                new Error(`${modelName} has been deleted`),
+                                new CrudClientError(
+                                    `${modelName} has been deleted`,
+                                    410,
+                                    ERROR_CODES.RESOURCE_DELETED,
+                                ),
                                 ERROR_CODES.RESOURCE_DELETED,
                                 410,
                                 req.path,
@@ -495,7 +500,7 @@ export class CrudRouteBuilder {
                     }
 
                     const errorResponse = this.formatJsonApiError(
-                        new Error(`${modelName} not found`),
+                        new CrudClientError(`${modelName} not found`, 404, ERROR_CODES.NOT_FOUND),
                         ERROR_CODES.NOT_FOUND,
                         404,
                         req.path,
@@ -657,7 +662,11 @@ export class CrudRouteBuilder {
                 // JSON:API 요청 형식 검증
                 if (!req.body || !req.body.data) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error('Request must contain a data object'),
+                        new CrudClientError(
+                            'Request must contain a data object',
+                            400,
+                            ERROR_CODES.INVALID_REQUEST,
+                        ),
                         ERROR_CODES.INVALID_REQUEST,
                         400,
                         req.path,
@@ -860,7 +869,11 @@ export class CrudRouteBuilder {
                 // 요청 구조 검증
                 if (!req.body || !req.body['atomic:operations']) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error('Request must contain atomic:operations'),
+                        new CrudClientError(
+                            'Request must contain atomic:operations',
+                            400,
+                            ERROR_CODES.INVALID_REQUEST,
+                        ),
                         ERROR_CODES.INVALID_REQUEST,
                         400,
                         req.path,
@@ -998,7 +1011,11 @@ export class CrudRouteBuilder {
         // 리소스 객체 구조 검증
         if (!data || typeof data !== 'object') {
             const errorResponse = this.formatJsonApiError(
-                new Error('Resource must be an object'),
+                new CrudClientError(
+                    'Resource must be an object',
+                    400,
+                    'INVALID_RESOURCE_STRUCTURE',
+                ),
                 'INVALID_RESOURCE_STRUCTURE',
                 400,
                 req.path,
@@ -1035,7 +1052,11 @@ export class CrudRouteBuilder {
         if (isUpdate) {
             if (!data.id) {
                 const errorResponse = this.formatJsonApiError(
-                    new Error('Resource must have an id field for updates'),
+                    new CrudClientError(
+                        'Resource must have an id field for updates',
+                        400,
+                        'MISSING_RESOURCE_ID',
+                    ),
                     'MISSING_RESOURCE_ID',
                     400,
                     req.path,
@@ -1048,7 +1069,11 @@ export class CrudRouteBuilder {
             const urlId = req.params.id || req.params.identifier;
             if (urlId && data.id !== urlId) {
                 const errorResponse = this.formatJsonApiError(
-                    new Error(`Resource id "${data.id}" does not match URL id "${urlId}"`),
+                    new CrudClientError(
+                        `Resource id "${data.id}" does not match URL id "${urlId}"`,
+                        400,
+                        'ID_MISMATCH',
+                    ),
                     'ID_MISMATCH',
                     400,
                     req.path,
@@ -1061,7 +1086,11 @@ export class CrudRouteBuilder {
         // attributes와 relationships 검증
         if (data.attributes && typeof data.attributes !== 'object') {
             const errorResponse = this.formatJsonApiError(
-                new Error('Resource attributes must be an object'),
+                new CrudClientError(
+                    'Resource attributes must be an object',
+                    400,
+                    'INVALID_ATTRIBUTES',
+                ),
                 'INVALID_ATTRIBUTES',
                 400,
                 req.path,
@@ -1072,7 +1101,11 @@ export class CrudRouteBuilder {
 
         if (data.relationships && typeof data.relationships !== 'object') {
             const errorResponse = this.formatJsonApiError(
-                new Error('Resource relationships must be an object'),
+                new CrudClientError(
+                    'Resource relationships must be an object',
+                    400,
+                    'INVALID_RELATIONSHIPS',
+                ),
                 'INVALID_RELATIONSHIPS',
                 400,
                 req.path,
@@ -1206,8 +1239,10 @@ export class CrudRouteBuilder {
 
                         for (const item of relationshipData.data) {
                             if (!item.type) {
-                                throw new Error(
+                                throw new CrudClientError(
                                     `Invalid relationship data: missing type in ${relationName}`,
+                                    422,
+                                    ERROR_CODES.INVALID_RELATIONSHIP,
                                 );
                             }
 
@@ -1218,8 +1253,10 @@ export class CrudRouteBuilder {
 
                             // JSON:API 표준: id가 반드시 있어야 함
                             if (!item.id) {
-                                throw new Error(
+                                throw new CrudClientError(
                                     `Invalid relationship data: missing id in ${relationName}. JSON:API requires resource identifier objects to have both type and id.`,
+                                    422,
+                                    ERROR_CODES.INVALID_RELATIONSHIP,
                                 );
                             }
 
@@ -1266,15 +1303,19 @@ export class CrudRouteBuilder {
                 // 단일 객체인 경우 - 일대일 관계
                 else if (typeof relationshipData.data === 'object') {
                     if (!relationshipData.data.type) {
-                        throw new Error(
+                        throw new CrudClientError(
                             `Invalid relationship data: missing type in ${relationName}`,
+                            422,
+                            ERROR_CODES.INVALID_RELATIONSHIP,
                         );
                     }
 
                     // JSON:API 표준: id가 반드시 있어야 함
                     if (!relationshipData.data.id) {
-                        throw new Error(
+                        throw new CrudClientError(
                             `Invalid relationship data: missing id in ${relationName}. JSON:API requires resource identifier objects to have both type and id.`,
+                            422,
+                            ERROR_CODES.INVALID_RELATIONSHIP,
                         );
                     }
 
@@ -1547,7 +1588,7 @@ export class CrudRouteBuilder {
 
                     const errorDetail = `Request must contain a data object following JSON:API specification. Expected format: ${JSON.stringify(exampleRequest, null, 2)}`;
                     const errorResponse = this.formatJsonApiError(
-                        new Error(errorDetail),
+                        new CrudClientError(errorDetail, 400, ERROR_CODES.INVALID_REQUEST),
                         ERROR_CODES.INVALID_REQUEST,
                         400,
                         req.path,
@@ -1789,7 +1830,11 @@ export class CrudRouteBuilder {
 
                     if (!existingItem) {
                         const errorResponse = this.formatJsonApiError(
-                            new Error(`${modelName} not found`),
+                            new CrudClientError(
+                                `${modelName} not found`,
+                                404,
+                                ERROR_CODES.NOT_FOUND,
+                            ),
                             ERROR_CODES.NOT_FOUND,
                             404,
                             req.path,
@@ -1918,7 +1963,11 @@ export class CrudRouteBuilder {
 
                     if (activeItem) {
                         const errorResponse = this.formatJsonApiError(
-                            new Error(`${modelName} is already active (not deleted)`),
+                            new CrudClientError(
+                                `${modelName} is already active (not deleted)`,
+                                409,
+                                'CONFLICT',
+                            ),
                             'CONFLICT',
                             409,
                             req.path,
@@ -1926,7 +1975,11 @@ export class CrudRouteBuilder {
                         return res.status(409).json(errorResponse);
                     } else {
                         const errorResponse = this.formatJsonApiError(
-                            new Error(`${modelName} not found`),
+                            new CrudClientError(
+                                `${modelName} not found`,
+                                404,
+                                ERROR_CODES.NOT_FOUND,
+                            ),
                             ERROR_CODES.NOT_FOUND,
                             404,
                             req.path,
@@ -2170,8 +2223,10 @@ export class CrudRouteBuilder {
         // 페이지네이션 방식 검증 - 반드시 지정되어야 함
         if (!queryParams.page) {
             const errorResponse = this.formatJsonApiError(
-                new Error(
+                new CrudClientError(
                     'Pagination is required. You must specify either page-based pagination (page[number] & page[size]) or cursor-based pagination (page[cursor] & page[size])',
+                    400,
+                    ERROR_CODES.PAGINATION_REQUIRED,
                 ),
                 ERROR_CODES.PAGINATION_REQUIRED,
                 400,
@@ -2185,8 +2240,10 @@ export class CrudRouteBuilder {
         // 페이지네이션 파라미터 세부 검증
         if (!queryParams.page.number && !queryParams.page.cursor) {
             const errorResponse = this.formatJsonApiError(
-                new Error(
+                new CrudClientError(
                     'Invalid pagination parameters. Specify either page[number] for offset-based pagination or page[cursor] for cursor-based pagination',
+                    400,
+                    ERROR_CODES.INVALID_PAGINATION_PARAMS,
                 ),
                 ERROR_CODES.INVALID_PAGINATION_PARAMS,
                 400,
@@ -2200,7 +2257,11 @@ export class CrudRouteBuilder {
         // 페이지 크기 검증
         if (!queryParams.page.size || queryParams.page.size <= 0) {
             const errorResponse = this.formatJsonApiError(
-                new Error('page[size] parameter is required and must be greater than 0'),
+                new CrudClientError(
+                    'page[size] parameter is required and must be greater than 0',
+                    400,
+                    ERROR_CODES.INVALID_PAGE_SIZE,
+                ),
                 ERROR_CODES.INVALID_PAGE_SIZE,
                 400,
                 req.path,
@@ -2439,26 +2500,12 @@ export class CrudRouteBuilder {
     }
 
     /**
-     * 이 오류의 문장을 프레임워크(CRUD)가 직접 지었는가.
-     *
-     * 운영에서도 4xx 문장을 유지해도 되는 것은 클라이언트에게 무엇을 고칠지 알려 주려고 지은 문장뿐이다:
-     * ① `new Error('...')` 로 이 빌더 · `CrudQueryParser` 가 지은 **순수 `Error`**(프로토타입이 정확히
-     *    `Error.prototype` — `TypeError` 같은 버그나 Prisma 예외 클래스는 제외), ② 프레임워크가
-     *    `statusCode` 를 달아 던진 예외(INVALID_FILTER, INCLUDE_* 등).
-     * Prisma 예외(P2002 → 409, PrismaClientValidationError → 400)는 생성자가 하위 클래스라 여기서
-     * 빠지고, 그 문장(제약 · 컬럼 · 스키마 이름)은 운영에서 가려진다.
-     */
-    private static isAuthoredError(error: unknown): boolean {
-        if (!(error instanceof Error)) return false;
-        if (typeof (error as { statusCode?: unknown }).statusCode === 'number') return true;
-        return Object.getPrototypeOf(error) === Error.prototype;
-    }
-
-    /**
      * JSON:API 에러 형식으로 포맷하는 헬퍼 메서드 (통합 ErrorHandler 사용)
      *
-     * 프레임워크가 직접 지은 4xx 는 `authoredDetail` 로 표시해 운영에서도 문장을 유지한다
-     * (`ErrorHandler` 가 5xx 에서는 이 표시를 무시하고, 문장은 여전히 `applySecurity` 를 거친다).
+     * CRUD 엔진이 직접 지은 4xx(`CrudClientError` — 명시적 표식)만 `authoredDetail` 로 표시해
+     * 운영에서도 문장을 유지한다. 모양(순수 `Error`, duck-typed `statusCode`)으로는 판별하지 않는다 —
+     * 사용자 훅 · 라이브러리 · Prisma 예외의 문장은 운영에서 가려진다. `ErrorHandler` 는 5xx 에서
+     * 이 표시를 무시하고, 문장은 여전히 `applySecurity` 를 거친다(`@lib/crud/crudClientError`).
      */
     private formatJsonApiError(
         error: Error | unknown,
@@ -2477,7 +2524,7 @@ export class CrudRouteBuilder {
                 source: {
                     pointer: path,
                 },
-                authoredDetail: status < 500 && CrudRouteBuilder.isAuthoredError(error),
+                authoredDetail: status < 500 && isCrudClientError(error),
             },
             security: {
                 isDevelopment: process.env.NODE_ENV === 'development',
@@ -2541,7 +2588,11 @@ export class CrudRouteBuilder {
         const contentType = req.get('Content-Type');
         if (contentType && !contentType.includes(JSON_API_CONTENT_TYPE)) {
             const errorResponse = this.formatJsonApiError(
-                new Error(`Content-Type must be ${JSON_API_CONTENT_TYPE}`),
+                new CrudClientError(
+                    `Content-Type must be ${JSON_API_CONTENT_TYPE}`,
+                    415,
+                    'INVALID_CONTENT_TYPE',
+                ),
                 'INVALID_CONTENT_TYPE',
                 415,
                 req.path,
@@ -2674,7 +2725,11 @@ export class CrudRouteBuilder {
                 identifier = req.params[paramKeys[0]];
             } else {
                 const errorResponse = this.formatJsonApiError(
-                    new Error(`Missing ${primaryKey} parameter`),
+                    new CrudClientError(
+                        `Missing ${primaryKey} parameter`,
+                        400,
+                        ERROR_CODES.VALIDATION_ERROR,
+                    ),
                     ERROR_CODES.VALIDATION_ERROR,
                     400,
                     req.path,
@@ -2687,7 +2742,11 @@ export class CrudRouteBuilder {
         // 파라미터 유효성 검사
         if (!identifier || identifier.trim() === '') {
             const errorResponse = this.formatJsonApiError(
-                new Error(`Invalid ${primaryKey} parameter`),
+                new CrudClientError(
+                    `Invalid ${primaryKey} parameter`,
+                    400,
+                    ERROR_CODES.VALIDATION_ERROR,
+                ),
                 ERROR_CODES.VALIDATION_ERROR,
                 400,
                 req.path,
@@ -2757,7 +2816,7 @@ export class CrudRouteBuilder {
 
                 if (!item) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error(`${modelName} not found`),
+                        new CrudClientError(`${modelName} not found`, 404, ERROR_CODES.NOT_FOUND),
                         ERROR_CODES.NOT_FOUND,
                         404,
                         req.path,
@@ -2769,7 +2828,11 @@ export class CrudRouteBuilder {
 
                 if (!relationData) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error(`Relationship '${relationName}' not found`),
+                        new CrudClientError(
+                            `Relationship '${relationName}' not found`,
+                            404,
+                            ERROR_CODES.RELATIONSHIP_NOT_FOUND,
+                        ),
                         ERROR_CODES.RELATIONSHIP_NOT_FOUND,
                         404,
                         req.path,
@@ -2848,7 +2911,7 @@ export class CrudRouteBuilder {
 
                 if (!item) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error(`${modelName} not found`),
+                        new CrudClientError(`${modelName} not found`, 404, ERROR_CODES.NOT_FOUND),
                         ERROR_CODES.NOT_FOUND,
                         404,
                         req.path,
@@ -2922,7 +2985,11 @@ export class CrudRouteBuilder {
 
                 if (!req.body || !req.body.data) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error('Request must contain data field with relationship identifiers'),
+                        new CrudClientError(
+                            'Request must contain data field with relationship identifiers',
+                            400,
+                            ERROR_CODES.INVALID_REQUEST,
+                        ),
                         ERROR_CODES.INVALID_REQUEST,
                         400,
                         req.path,
@@ -2976,7 +3043,11 @@ export class CrudRouteBuilder {
 
                 if (!req.body || req.body.data === undefined) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error('Request must contain data field'),
+                        new CrudClientError(
+                            'Request must contain data field',
+                            400,
+                            ERROR_CODES.INVALID_REQUEST,
+                        ),
                         ERROR_CODES.INVALID_REQUEST,
                         400,
                         req.path,
@@ -3035,8 +3106,10 @@ export class CrudRouteBuilder {
 
                 if (!req.body || !req.body.data) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error(
+                        new CrudClientError(
                             'Request must contain data field with relationship identifiers to remove',
+                            400,
+                            ERROR_CODES.INVALID_REQUEST,
                         ),
                         ERROR_CODES.INVALID_REQUEST,
                         400,
@@ -3101,7 +3174,7 @@ export class CrudRouteBuilder {
 
                 if (!item) {
                     const errorResponse = this.formatJsonApiError(
-                        new Error(`${modelName} not found`),
+                        new CrudClientError(`${modelName} not found`, 404, ERROR_CODES.NOT_FOUND),
                         ERROR_CODES.NOT_FOUND,
                         404,
                         req.path,

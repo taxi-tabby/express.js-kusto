@@ -6,6 +6,7 @@ import { ERROR_CODES, PRISMA_CANONICAL_ERROR_MAP } from '@lib/http/errors/errorC
 import { JSON_API_VERSION } from '@lib/crud/jsonApiConstants';
 import { removeSensitiveInformation, sanitizePrismaMessage } from '@lib/http/errors/errorSanitizer';
 import { isUuid } from '@lib/crud/primaryKeyParsers';
+import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_PRIMARY_KEY, DEFAULT_PAGE_SIZE } from '@lib/crud/crudConstants';
 import { getImplementationString } from '@lib/config/packageInfo';
 
@@ -267,32 +268,31 @@ export class CrudQueryParser {
         const { maxDepth, maxCount, allowed } = policy;
 
         if (maxCount !== undefined && includes.length > maxCount) {
-            const error: any = new Error(
+            throw new CrudClientError(
                 `Too many include parameters: ${includes.length} (maximum: ${maxCount})`,
+                400,
+                ERROR_CODES.INCLUDE_LIMIT_EXCEEDED,
             );
-            error.code = ERROR_CODES.INCLUDE_LIMIT_EXCEEDED;
-            error.statusCode = 400;
-            throw error;
         }
 
         for (const path of includes) {
             if (maxDepth !== undefined) {
                 const depth = path.split('.').length;
                 if (depth > maxDepth) {
-                    const error: any = new Error(
+                    throw new CrudClientError(
                         `Include depth exceeded for "${path}": ${depth} (maximum: ${maxDepth})`,
+                        400,
+                        ERROR_CODES.INCLUDE_DEPTH_EXCEEDED,
                     );
-                    error.code = ERROR_CODES.INCLUDE_DEPTH_EXCEEDED;
-                    error.statusCode = 400;
-                    throw error;
                 }
             }
 
             if (allowed !== undefined && !this.isIncludePathAllowed(path, allowed)) {
-                const error: any = new Error(`Include path not allowed: "${path}"`);
-                error.code = ERROR_CODES.INCLUDE_NOT_ALLOWED;
-                error.statusCode = 400;
-                throw error;
+                throw new CrudClientError(
+                    `Include path not allowed: "${path}"`,
+                    400,
+                    ERROR_CODES.INCLUDE_NOT_ALLOWED,
+                );
             }
         }
     }
@@ -595,12 +595,11 @@ export class CrudQueryParser {
      * (index 핸들러의 parseQuery try/catch 가 statusCode 를 그대로 사용한다.)
      */
     private static invalidFilterError(field: string, operator: string): Error {
-        const error: any = new Error(
+        return new CrudClientError(
             `Invalid filter value for field "${field}" (operator "${operator}"): value failed validation`,
+            400,
+            ERROR_CODES.INVALID_FILTER,
         );
-        error.code = ERROR_CODES.INVALID_FILTER;
-        error.statusCode = 400;
-        return error;
     }
 
     /**
@@ -1616,12 +1615,11 @@ export class PrismaQueryBuilder {
         operator: string,
         reason: string,
     ): Error {
-        const error: any = new Error(
+        return new CrudClientError(
             `Filter operator "${operator}" is not applicable to field "${fieldName ?? '?'}": ${reason}`,
+            400,
+            ERROR_CODES.INVALID_FILTER,
         );
-        error.code = ERROR_CODES.INVALID_FILTER;
-        error.statusCode = 400;
-        return error;
     }
 }
 

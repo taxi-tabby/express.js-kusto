@@ -152,6 +152,14 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
             retryAttempts?: number;
             retryDelay?: number;
             enableLogging?: boolean;
+            /**
+             * 콜백이 던진 에러가 "예상된 업무 거절" 인지 판정한다. `true` 면 실패 로그를
+             * `log.Debug` 로 낮춘다 — 콜백 안에서 던지는 409 성격의 도메인 에러가 인프라
+             * 장애와 같은 `log.Error` 로 찍히면, 그 잦음이 그대로 로그 소음이 된다.
+             * 인프라 실패(연결 끊김·타임아웃 등)는 이 콜백이 없거나 `false` 를 돌려주는 한
+             * 여전히 `log.Error` 로 남는다.
+             */
+            isExpectedError?: (e: unknown) => boolean;
         },
     ): Promise<R> {
         const config = {
@@ -161,6 +169,7 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
             retryAttempts: options?.retryAttempts || 1,
             retryDelay: options?.retryDelay || 1000,
             enableLogging: options?.enableLogging ?? true,
+            isExpectedError: options?.isExpectedError,
         };
 
         const txId = this.generateTransactionId();
@@ -196,12 +205,20 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
 
                 if (!isRetryable || isLastAttempt) {
                     const duration = Number(process.hrtime.bigint() - startTime) / 1_000_000;
-                    log.Error(`Transaction ${txId} failed`, {
+                    const logDetails = {
                         duration: `${duration.toFixed(2)}ms`,
                         attempts: attempt,
                         error: error instanceof Error ? error.message : String(error),
-                    });
-                    throw this.enhanceError(error, txId, attempt);
+                    };
+                    // 예상된 업무 거절(예: 409 성격의 도메인 에러)은 인프라 실패와 소리를 달리한다.
+                    // 판정은 호출부가 `isExpectedError` 로 옵트인한 경우에만 적용된다 —
+                    // 프레임워크가 에러 메시지를 훑어 추측하지 않는다.
+                    if (config.isExpectedError?.(error)) {
+                        log.Debug(`Transaction ${txId} rejected (expected)`, logDetails);
+                    } else {
+                        log.Error(`Transaction ${txId} failed`, logDetails);
+                    }
+                    throw this.attachTransactionContext(error, txId, attempt);
                 }
 
                 if (config.enableLogging) {
@@ -244,19 +261,35 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
     }
 
     /**
-     * 에러 정보 강화
+     * 트랜잭션 실패를 호출부로 넘긴다. **원본 에러 객체를 그대로 던진다** —
+     * 콜백 안에서 던진 도메인 에러 클래스의 호출부 `instanceof` 판정이 여기서 깨지면
+     * 안 되기 때문이다. 새 `Error` 로 감싸 던지던 예전 동작은 클래스 정체성을 지웠다 —
+     * 그 결과는 로그로만 남기고(바로 위 로그 호출), 던지는 값 자체는 건드리지 않는다.
+     * 원시값(예: `throw 'x'`)은 속성을 붙일 대상이 없으므로 예전처럼 감싼다.
      */
-    private enhanceError(error: unknown, transactionId: string, attempts: number): Error {
-        const baseMessage = `Transaction ${transactionId} failed after ${attempts} attempts`;
-
+    private attachTransactionContext(
+        error: unknown,
+        transactionId: string,
+        attempts: number,
+    ): unknown {
         if (!(error instanceof Error)) {
-            return new Error(`${baseMessage}: ${String(error)}`);
+            return new Error(
+                `Transaction ${transactionId} failed after ${attempts} attempts: ${String(error)}`,
+            );
         }
 
-        const enhanced = new Error(`${baseMessage}: ${error.message}`);
-        enhanced.stack = error.stack;
-        enhanced.name = `TransactionError_${this.getErrorType(error)}`;
-        return enhanced;
+        // 붙이는 것은 어디까지나 부가 정보다 — 얼려진(Object.freeze) 도메인 에러라면
+        // strict mode 대입이 TypeError 를 던지고, 그 TypeError 가 원본 에러를 밀어내며
+        // 호출부의 `instanceof` 판정을 깨버린다. 붙이기는 best-effort 로 두고,
+        // 실패해도 원본 에러는 그대로 던진다.
+        try {
+            (error as Error & { transactionId?: string; attempts?: number }).transactionId =
+                transactionId;
+            (error as Error & { transactionId?: string; attempts?: number }).attempts = attempts;
+        } catch {
+            // 얼려진 에러 등 — 컨텍스트를 못 붙여도 원본 정체성은 지킨다.
+        }
+        return error;
     }
 
     /**

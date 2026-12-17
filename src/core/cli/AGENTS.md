@@ -1,0 +1,45 @@
+# cli/ - Unified `kusto` CLI
+
+The single operator-facing command-line entry for the framework. `kusto.ts` mounts the existing tools (db CLI, updater, type generation, extension build hooks, dev monitor) under one `commander` tree. Exposed as the `kusto` bin (`bin/kusto.js` registers `ts-node` and requires `src/core/cli/kusto.ts`) and as `npm run kusto -- <...>`.
+
+Because it is operator-facing terminal output, it is **exempt** from the runtime log conventions: `console.*`, emoji and Korean are allowed here (do not normalize them).
+
+## Structure
+
+```
+cli/
+├── kusto.ts            # commander root: db / update / monitor (top) / generate / extensions
+└── monitor/            # `kusto monitor` htop-style TUI (zero runtime deps)
+    ├── monitorTui.ts   # I/O: polls GET /__kusto/metrics, handles resize/keys/cleanup
+    ├── render.ts       # pure frame renderer (snapshot + terminal size -> string)
+    └── ansi.ts         # pure ANSI helpers (colors, bars, sparklines, width-aware pad/truncate)
+```
+
+## Files
+
+### kusto.ts
+- **Responsibility**: process entry point. Calls `registerModuleAliases(projectRoot)` (`@ext/moduleAliases`) before any `@`-alias import, then builds the command tree and runs `parseAsync(process.argv)` (an uncaught error prints its message and exits 1).
+- **Commands**:
+  - `kusto db <...>` — mounts the `program` exported by `@core/scripts/kusto-db-cli` (renamed `db`).
+  - `kusto update check | apply [--dry-run] [-y|--yes] [--package <zip>] [--keep-backup] | build` — `runUpdateCheck` (`@core/updater/compare`), `runUpdate` (`@core/updater/update`), `generateAndCompress` (`@core/updater/generate`).
+  - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — `runMonitor` (`./monitor/monitorTui`).
+  - `kusto generate [--build]` — spawns `node src/core/scripts/generate.js` (child process, inherits stdio, exits with its status).
+  - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook.
+- **Exports**: none (side-effecting entry module).
+
+### monitor/monitorTui.ts
+- **Responsibility**: the TUI runner — polls the dev server's metrics endpoint (`MONITOR_PATH` from `@lib/devtools/monitor/monitorTypes`) on an interval, redraws via `renderFrame`, reacts to terminal resize and `q`/Ctrl-C, restores the screen on exit.
+- **Exports**: `interface MonitorRunOptions` (`url?`, `host?`, `port?`, `interval?`), `runMonitor(opts)`.
+
+### monitor/render.ts
+- **Responsibility**: pure renderer — `MonitorSnapshot | null` + `{ cols, rows, ... }` -> one frame string (btop-style boxes for process / requests / DB / routing). No I/O.
+- **Exports**: `interface RenderOptions`, `renderFrame(snap, opts)`.
+
+### monitor/ansi.ts
+- **Responsibility**: dependency-free ANSI primitives, all pure.
+- **Exports**: color helpers (`bold`, `dim`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `border`), `screen` control sequences, `visibleLength`, `truncate`, `padEnd`, `padStart`, `bar`, `meter`, `boxLines`, `sideBySide`, `sparkline`, `humanBytes`, `humanDuration`, `commafy`.
+
+## Dependency direction
+
+- **Outbound**: `cli` is a top-level operator entry like `bootstrap`; it depends on `@core/scripts/kusto-db-cli`, `@core/updater/*`, `@lib/extensions/*` (lazy), `@lib/devtools/monitor/monitorTypes` (types + path constant only — the `MonitorSnapshot` contract shared with the server), `@ext/moduleAliases`, `@ext/winston` (passed to extension build hooks), `commander`.
+- **Inbound**: only `bin/kusto.js` and the `kusto` npm script. No runtime module (`bootstrap`, `lib/*`) imports `cli` — it is not part of the server bundle.

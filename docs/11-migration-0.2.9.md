@@ -20,6 +20,7 @@
   - 와일드카드는 **1개 이상의 세그먼트**에 매칭합니다(0 세그먼트는 더 이상 매칭하지 않음).
   - `req.params.param` 은 **`string[]`** 입니다(`*_VALIDATED` 의 params 스키마도 배열로 검증).
 - `NOTFOUND` 는 내부적으로 `/{*notFound}`, 슬러그 `'*'` 는 `/*wildcard` 로 등록됩니다.
+  - **0.2.8 의 `GET_SLUG([..., '*'], h)` 핸들러가 `req.params[0]`(문자열)을 읽고 있었다면 `req.params.wildcard`(**`string[]`**, 세그먼트 배열)로 고쳐야 합니다.** `req.params[0]` 은 이제 `undefined` 입니다. 예전 문자열이 필요하면 `req.params.wildcard.join('/')` 로 만드세요.
 - **`req.body`**: 본문이 없으면 `undefined` 입니다(`{}` 아님). `*_VALIDATED` 는 본문 없음을 빈 본문으로 검증해 422 를 냅니다. 핸들러에서 `req.body.x` 로 바로 접근하던 코드는 `req.body?.x` 로 고치세요.
 - **`req.query`**: 읽기 전용 getter 입니다. 미들웨어에서 `req.query = ...` 로 대입하면 안 됩니다. 쿼리 파서는 `extended`(중첩 `filter[a][b]`)를 유지합니다.
 - body-parser 2, `res.status()` 는 400–599 정수가 아니면 던집니다(전역 에러 핸들러는 그런 status 를 가진 오류를 **500** 으로 답합니다).
@@ -164,4 +165,4 @@ npm install @expressjs-kusto/react@^0.9.0
 그 밖의 변경:
 
 - **module-alias**: 각 진입점이 `registerModuleAliases(projectRoot)` 로 기준 경로를 명시합니다(워크스페이스 호이스팅 대응). `tsconfig.json` 의 `typeRoots` 고정은 제거되었습니다.
-- **`npm run typecheck:core-strict`**: `exactOptionalPropertyTypes` / `noUncheckedIndexedAccess` 를 켠 상태에서도 core 가 통과하는지 검사합니다.
+- **`npm run typecheck:core-strict`** (**프레임워크 저장소 전용**): `exactOptionalPropertyTypes` / `noUncheckedIndexedAccess` 를 켠 상태에서도 core 가 통과하는지 검사합니다. `kusto update` 는 `package.json` 스크립트와 `tsconfig.*` 를 배포하지 않으므로 소비 프로젝트에는 이 스크립트·`tsconfig.core-strict.json` 이 없습니다 — 소비 프로젝트가 할 일은 없고, 자기 tsconfig 에 이 플래그들을 켜도 core 가 컴파일된다는 보장만 받습니다.

@@ -9,6 +9,7 @@ errors/
 ├── errorCodes.ts     # Error-code constant SSOT + status mappings + Prisma canonical mapping
 ├── errorFormatter.ts # Prisma error → { code, status }
 ├── errorHandler.ts   # Error normalization + sanitization + CRUD/JSON:API formatting
+├── errorSanitizer.ts # Sensitive-information redaction SSOT (shared by errorHandler and crudHelpers)
 └── httpRejection.ts  # HttpRejection (thrown intended HTTP rejection) + rejectionToBody (its one envelope)
 ```
 
@@ -43,6 +44,14 @@ The entry point for all error handling. Normalizes arbitrary errors into a `Norm
   - `class ErrorHandler` — `static handleError(error, options)` (the entry point that runs normalize → applySecurity → format dispatch), `normalizeError`, `applySecurity`, `isSanitizing(securityOptions?)` (same production/`sanitizeDetails` decision as `applySecurity`). Internals: Prisma message/code mapping (uses `PRISMA_CANONICAL_ERROR_MAP`, with P2030/P2031 override), message/stack sanitization, `formatCrudError` / `formatJsonApiError` (`meta.implementation` is derived from the package.json name/version). **When sanitizing (production)** neither format leaks internals: JSON:API `detail` = `publicDetail(status)`, `errors[0].meta` = `{ timestamp }` only, no `jsonapi.meta.implementation`; CRUD `message` = `publicDetail(status)` and no `details`. The public `code` and `errors[0].id` remain (the id correlates with the server-side log). **Exception — framework-authored 4xx**: when the caller sets `context.authoredDetail: true` (CRUD does so only for its explicitly branded `CrudClientError`, never by guessing from an error's shape) and the status is < 500, the (`applySecurity`-sanitized) message is kept as `detail`/`message`; for 5xx the flag is ignored. Library 4xx reaching `globalErrorMiddleware` (body-parser JSON errors, param parsing, ad-hoc `.status` errors) never set it and stay masked.
 - **Depends on**: `@lib/http/errors/errorCodes` (`ERROR_CODES`/`PRISMA_ERROR_CODES`/`HTTP_ERROR_CODES`/`PRISMA_CANONICAL_ERROR_MAP`), `@lib/crud/crudHelpers` (`JsonApiError`/`JsonApiErrorResponse`/`ErrorSecurityOptions` types), package.json (runtime require — the implementation version string).
 
+### errorSanitizer.ts
+The single source of truth for message redaction. `errorHandler` and `crudHelpers` used to carry byte-identical copies of the same regex tables; a pattern added to only one would leak secrets through the other path, so both now delegate here.
+
+- **Main exports**:
+  - `sanitizePrismaMessage(message)` — only when the message mentions Prisma: replaces Prisma error class names and common Prisma phrases (invalid invocation, missing/unknown argument, unique/foreign-key constraint, record not found, connection string, query interpretation) with fixed user-facing phrases.
+  - `removeSensitiveInformation(message)` — redacts connection strings (postgres/mysql/mongodb/sqlite/mssql/oracle), credentials (`password=`/`token=`/`api_key=`/`secret=`/bearer/authorization), home/user/system file paths, stack-trace lines (production only), and `IP:port` / `localhost:port` addresses, each replaced by `[<CATEGORY>_REDACTED]`. The pattern table is built inside the function so the `NODE_ENV`-dependent stack rule is evaluated per call.
+- **Depends on**: nothing (leaf, pure functions).
+
 ### httpRejection.ts
 The "intended HTTP rejection" a handler throws: status + machine-readable code + user-facing message (+ optional structured `details`). Exists so failures get the same automatic envelope that successes get from `createHandler` — a handler writes `throw new HttpRejection(409, 'NOT_OPEN', 'closed', { field: 'x' })` instead of hand-writing `res.status(...).json(...)`.
 
@@ -55,5 +64,5 @@ The "intended HTTP rejection" a handler throws: status + machine-readable code +
 ## Import conventions
 
 - Canonical import path: `@lib/http/errors/<file>` (e.g. `@lib/http/errors/errorCodes`).
-- **Outbound**: errorFormatter/errorHandler → `@lib/http/errors/errorCodes` (same-tier leaf). errorHandler additionally depends on `@lib/crud/crudHelpers` (types). errorCodes has no dependencies.
-- **Inbound**: `@lib/http/validation/requestHandler` and `@lib/http/routing/frameworkMiddleware` (`httpRejection` — the rejection envelope), `@lib/http/routing/expressRouter` (CRUD error responses), `@lib/http/routing/proxyMiddleware` (502/504 codes/statuses), and `@lib/crud/*` (crudHelpers/crudRouteBuilder) consume this tier.
+- **Outbound**: errorFormatter/errorHandler → `@lib/http/errors/errorCodes` (same-tier leaf). errorHandler additionally depends on `@lib/http/errors/errorSanitizer` (same tier) and `@lib/crud/crudHelpers` (types). errorCodes has no dependencies.
+- **Inbound**: `@lib/http/validation/requestHandler` and `@lib/http/routing/frameworkMiddleware` (`httpRejection` — the rejection envelope), `@lib/http/routing/expressRouter` (CRUD error responses), `@lib/http/routing/proxyMiddleware` (502/504 codes/statuses), `@lib/crud/*` (crudHelpers → `errorSanitizer`/`errorHandler`/`errorCodes`; crudRouteBuilder → `errorHandler`/`errorFormatter`/`errorCodes`/`httpRejection`), and `@core/bootstrap/Core` (`ErrorHandler.isSanitizing` for `/healthz`) consume this tier.

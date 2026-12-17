@@ -19,9 +19,14 @@ import { getImplementationString } from '@lib/config/packageInfo';
 export const GENERIC_SERVER_ERROR = 'Internal server error';
 
 /**
- * 운영에서 이 처리기를 지나는 오류의 공개 문장 — 상태마다 고정이다. 여기 오는 것은 라우트가
- * 지은 거절(`HttpRejection`, 앞에서 따로 답한다)이 아니라 라이브러리 · 버그의 예외라, 4xx 라도
- * 그 문장(body-parser 의 JSON 파싱 오류, Express 의 param 해석 오류)은 내부 구조를 알려 준다.
+ * 운영에서 이 처리기를 지나는 오류의 공개 문장 — 상태마다 고정이다.
+ *
+ * 이 처리기에는 두 부류가 온다. ① 라이브러리 · 버그의 예외(body-parser 의 JSON 파싱 오류,
+ * Express 의 param 해석 오류, Prisma 예외, 임의의 `.status` 를 단 예외) — 4xx 라도 그 문장이
+ * 내부 구조를 알려 주므로 이 고정 문장으로 바꾼다. ② 프레임워크가 **직접 지은** 4xx 문장(CRUD 의
+ * 페이지네이션 · 필터 · ID 불일치 · not found 등) — 호출자가 `context.authoredDetail` 로 표시하면
+ * 4xx 에 한해 (`applySecurity` 를 거친) 원문을 유지한다(`resolveDetail`). 5xx 는 표시와 무관하게
+ * 항상 이 문장이다. 라우트가 지은 거절(`HttpRejection`)은 이 처리기를 지나지 않는다.
  */
 export function publicDetail(status: number): string {
     return status >= 500 ? GENERIC_SERVER_ERROR : getStatusText(status) || 'Bad Request';
@@ -70,6 +75,11 @@ export class ErrorHandler {
                 code?: string;
                 status?: number;
                 title?: string;
+                /**
+                 * 이 오류의 문장을 프레임워크가 직접 지었는가(라이브러리/Prisma 문장이 아닌가).
+                 * 참이면 운영에서도 4xx 에 한해 문장을 유지한다. 5xx 에서는 무시된다.
+                 */
+                authoredDetail?: boolean;
                 method?: string;
                 source?: {
                     pointer?: string;
@@ -160,6 +170,21 @@ export class ErrorHandler {
                 'message' in error &&
                 typeof (error as any).message === 'string')
         );
+    }
+
+    /**
+     * 응답에 실을 공개 문장. 걸러 내지 않으면 원문, 걸러 내면 `publicDetail(status)` — 단
+     * 프레임워크가 직접 지은 4xx(`authoredDetail`)는 `applySecurity` 를 거친 원문을 유지한다.
+     */
+    private static resolveDetail(
+        normalizedError: NormalizedError,
+        status: number,
+        sanitized: boolean,
+        context?: { authoredDetail?: boolean },
+    ): string {
+        if (!sanitized) return normalizedError.message;
+        if (status < 500 && context?.authoredDetail === true) return normalizedError.message;
+        return publicDetail(status);
     }
 
     /** 운영(또는 sanitizeDetails 명시)에서 응답을 걸러 내는가 — `applySecurity` 와 같은 판단. */
@@ -400,7 +425,7 @@ export class ErrorHandler {
             error: {
                 // 운영에서는 문장을 싣지 않는다 — 걸러 낸 뒤에도 DB · ORM 문장(SQLSTATE 등)이
                 // 남는다(아래 formatJsonApiError 주석).
-                message: sanitized ? publicDetail(status) : normalizedError.message,
+                message: this.resolveDetail(normalizedError, status, sanitized, context),
                 code: normalizedError.code || ERROR_CODES.UNKNOWN_ERROR,
                 // 운영에서는 싣지 않는다 — 허용 목록(table · model · constraint · target)이 곧
                 // 스키마 이름이다.
@@ -422,7 +447,8 @@ export class ErrorHandler {
      * 문장(「Raw query failed. Code: `22008` …」), `meta.errorType`(PrismaClientKnownRequestError),
      * 매핑된 `errorCode`(DATABASE_ERROR), Prisma meta(table · model · constraint), `environment` 가
      * 실릴 수 있었다. 운영에서는: `detail` 은 상태마다 고정 문장(`publicDetail` — 4xx 도 라이브러리
-     * 문장을 싣지 않는다); `meta` 는 `timestamp` 하나; `jsonapi.meta.implementation`(서버 패키지
+     * 문장을 싣지 않는다; 프레임워크가 직접 지은 4xx(`context.authoredDetail`)만 예외); `meta` 는
+     * `timestamp` 하나; `jsonapi.meta.implementation`(서버 패키지
      * 이름 · 판)도 없다. 원인은 서버 로그에서 `errors[0].id` 로 찾는다
      * (`routing/frameworkMiddleware.ts#globalErrorMiddleware` 가 같은 id 로 남긴다). `code` 는
      * 클라이언트가 분기에 쓰는 공개 코드라 둔다.
@@ -435,7 +461,7 @@ export class ErrorHandler {
         const errorId = `error_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const status = context?.status || 500;
         const code = context?.code || ERROR_CODES.INTERNAL_ERROR;
-        const detail = sanitized ? publicDetail(status) : normalizedError.message;
+        const detail = this.resolveDetail(normalizedError, status, sanitized, context);
         const meta = sanitized
             ? { timestamp: new Date().toISOString() }
             : {

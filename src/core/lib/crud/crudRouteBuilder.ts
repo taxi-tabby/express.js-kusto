@@ -2439,7 +2439,26 @@ export class CrudRouteBuilder {
     }
 
     /**
+     * 이 오류의 문장을 프레임워크(CRUD)가 직접 지었는가.
+     *
+     * 운영에서도 4xx 문장을 유지해도 되는 것은 클라이언트에게 무엇을 고칠지 알려 주려고 지은 문장뿐이다:
+     * ① `new Error('...')` 로 이 빌더 · `CrudQueryParser` 가 지은 **순수 `Error`**(프로토타입이 정확히
+     *    `Error.prototype` — `TypeError` 같은 버그나 Prisma 예외 클래스는 제외), ② 프레임워크가
+     *    `statusCode` 를 달아 던진 예외(INVALID_FILTER, INCLUDE_* 등).
+     * Prisma 예외(P2002 → 409, PrismaClientValidationError → 400)는 생성자가 하위 클래스라 여기서
+     * 빠지고, 그 문장(제약 · 컬럼 · 스키마 이름)은 운영에서 가려진다.
+     */
+    private static isAuthoredError(error: unknown): boolean {
+        if (!(error instanceof Error)) return false;
+        if (typeof (error as { statusCode?: unknown }).statusCode === 'number') return true;
+        return Object.getPrototypeOf(error) === Error.prototype;
+    }
+
+    /**
      * JSON:API 에러 형식으로 포맷하는 헬퍼 메서드 (통합 ErrorHandler 사용)
+     *
+     * 프레임워크가 직접 지은 4xx 는 `authoredDetail` 로 표시해 운영에서도 문장을 유지한다
+     * (`ErrorHandler` 가 5xx 에서는 이 표시를 무시하고, 문장은 여전히 `applySecurity` 를 거친다).
      */
     private formatJsonApiError(
         error: Error | unknown,
@@ -2458,6 +2477,7 @@ export class CrudRouteBuilder {
                 source: {
                     pointer: path,
                 },
+                authoredDetail: status < 500 && CrudRouteBuilder.isAuthoredError(error),
             },
             security: {
                 isDevelopment: process.env.NODE_ENV === 'development',

@@ -74,10 +74,13 @@ import { ExpressRouter } from '@lib/http/routing/expressRouter'
 const router = new ExpressRouter();
 
 // 플루언트 방식으로 라우트 정의
+// WITH() 는 바로 다음에 등록되는 라우트 1건에만 붙는다 — 라우트마다 그 앞에 쓴다.
 router
     .WITH('authRateLimiter', { maxRequests: 5 })
     .WITH('authJwtRequired')
     .GET_VALIDATED(requestConfig, responseConfig, handler)
+    .WITH('authRateLimiter', { maxRequests: 5 })
+    .WITH('authJwtRequired')
     .POST_VALIDATED(requestConfig, responseConfig, handler);
 
 export default router.build();
@@ -105,6 +108,45 @@ router
     .GET(getHandler)
     .POST(postHandler)
     .PUT(putHandler);
+```
+
+#### 1-1. 명시적 경로 (`options.path`)
+
+동사 메서드(`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`)와 `*_VALIDATED` 계열은 마지막 옵션 인자의 `path` 로 리터럴 세그먼트를 포함한 경로를 받습니다. 미지정 시 `/` 입니다.
+
+```typescript
+// GET /:id/manifest — req.params.id 사용 가능
+router.GET(manifestHandler, { path: '/:id/manifest' });
+
+// *_VALIDATED 도 같은 필드로 경로를 받는다
+router.GET_VALIDATED(requestConfig, responseConfig, statusHandler, { path: '/status' });
+```
+
+- `*_SLUG` / `*_SLUG_VALIDATED` 계열은 경로를 슬러그 배열로 만들므로 `options.path` 를 함께 주면 **등록 시점에 에러**가 납니다(두 경로 소스 중 무엇이 이겼는지 모르는 404 대신 즉시 실패).
+- `path` 는 OpenAPI 문서에도 그대로 반영됩니다.
+
+#### 1-2. HEAD
+
+Express 는 HEAD 요청을 같은 경로의 GET 핸들러로 자동 응답합니다(본문만 뺌). 응답이 "본문 없는 GET" 과 달라야 할 때만 `HEAD()` 를 명시 등록합니다. HEAD 응답에는 본문이 없으므로 상태 코드를 직접 정하고 아무것도 반환하지 않습니다(`serialize` 옵션 없음).
+
+```typescript
+// 같은 경로의 GET 보다 먼저 등록해야 한다 — 먼저 등록된 GET 라우트가 HEAD 도 받기 때문
+router
+    .HEAD(async (req, res) => {
+        res.status(405).end();
+    })
+    .GET(getHandler);
+```
+
+#### 1-3. 부모 경로 파라미터 (`mergeParams`)
+
+`ExpressRouter` 는 `Router({ mergeParams: true })` 로 만들어지므로, 폴더 컨벤션의 부모 세그먼트 파라미터가 하위 `route.ts` 핸들러의 `req.params` 에 보입니다.
+
+```typescript
+// src/app/routes/parents/[parentId]/children/route.ts
+router.GET(async (req, res) => {
+    const { parentId } = req.params; // 부모 마운트 경로의 :parentId
+});
 ```
 
 #### 2. 슬러그 기반 라우트 (코드 정의)
@@ -203,9 +245,9 @@ router
     );
 ```
 
-#### 4. 미들웨어 체이닝
+#### 4. 미들웨어 체이닝 (`WITH()` 는 라우트 단위)
 
-플루언트 API의 강력한 기능으로, 여러 미들웨어를 체인으로 연결할 수 있습니다:
+`WITH(name, params?)` 는 **바로 다음에 등록되는 라우트 1건**에만 붙습니다(0.2.9 의 깨지는 변경 — 이전에는 파일 전체에 걸렸습니다). 연속한 `WITH()` 는 순서대로 같은 다음 라우트에 붙습니다.
 
 ```typescript
 router
@@ -220,8 +262,38 @@ router
     // 참고: 프레임워크 기본 제공 CSRF 미들웨어는 제거되었습니다.
     // 쿠키 기반 인증(credentials)을 사용한다면 앱에서 직접 csrf 라이브러리를
     // (예: csrf-csrf double-submit 토큰) middleware.ts 에 등록하세요.
-    .POST_VALIDATED(requestConfig, responseConfig, handler)
+    .POST_VALIDATED(requestConfig, responseConfig, handler)   // ← 위 세 WITH() 는 여기까지만
+    .WITH('corsHandler')                    // GET 에도 걸려면 GET 앞에 다시 쓴다
     .GET_VALIDATED(getRequestConfig, getResponseConfig, getHandler);
+```
+
+규칙:
+
+- `WITH()` 가 큐에 쌓은 미들웨어는 다음 라우트 등록(동사 · `*_SLUG` · `*_VALIDATED` · `*_FILE` · `NOTFOUND` · `STATIC*` · `MIDDLE_PROXY_ROUTE*` · 확장 메서드)이 통째로 소비합니다.
+- `CRUD()` 와 확장 메서드(예: `GET_REACT`)는 한 번의 호출로 여러 라우트를 만들므로, 앞선 `WITH()` 는 **생성되는 라우트 전체**에 붙습니다. CRUD 의 특정 액션만 거르려면 `options.middleware.{index,show,...}` 를 씁니다.
+- 어떤 라우트에도 소비되지 않은 `WITH()` 가 남은 채 `build()` 하면 `[kusto] WITH() ...` 에러를 던집니다(조용히 사라지는 가드를 부팅 실패로 바꿈).
+
+#### 4-1. 파일 전체에 미들웨어 걸기 — `USE()` / `middleware.ts`
+
+한 `route.ts` 의 모든 라우트(또는 폴더 전체)에 걸고 싶다면 `WITH()` 가 아니라 다음을 씁니다.
+
+- **같은 파일의 모든 라우트**: 파일 맨 앞에서 `USE(fn)`(일반 Express 미들웨어) 또는 `MIDDLEWARE(fn)`(6-인자 프레임워크 미들웨어). 이들은 즉시 `router.use()` 로 등록되므로 **그 뒤에 등록되는** 라우트 전체에 적용됩니다.
+- **폴더와 그 하위 경로 전체**: 해당 폴더의 `middleware.ts`(아래 "미들웨어 파일" 절).
+
+```typescript
+// 이전(0.2.8 이하) — WITH() 가 파일 전체에 걸렸다
+router.WITH('authJwtRequired').GET(listHandler).POST(createHandler);
+
+// 이후 — 라우트마다 WITH() 를 쓴다
+router
+    .WITH('authJwtRequired').GET(listHandler)
+    .WITH('authJwtRequired').POST(createHandler);
+
+// 또는 파일 전체: 폴더 middleware.ts 에 인증 미들웨어를 두거나, 파일 맨 앞에서 USE()/MIDDLEWARE()
+router
+    .MIDDLEWARE(requireAuth)
+    .GET(listHandler)
+    .POST(createHandler);
 ```
 
 #### 5. 특수 라우트 메서드
@@ -429,7 +501,7 @@ req.kusto → clientIp → helmet → CORS → cookie → body → 요청 로깅
 0. **Core 필수 미들웨어** (`req.kusto` 주입 · clientIp) — Core 가 최우선 등록 (app 에 없음)
 1. **최상위 정책 미들웨어** (`src/app/routes/middleware.ts`, 없으면 `defaultGlobalMiddleware()` 기본)
 2. **폴더별 미들웨어** (해당 경로의 `middleware.ts`)
-3. **라우트 레벨 미들웨어** (WITH 메서드로 추가된 미들웨어)
+3. **라우트 레벨 미들웨어** (WITH 메서드로 추가된 미들웨어 — 바로 다음 라우트 1건에만 적용)
 
 그리고 모든 라우트 등록 이후 **전역 에러 핸들러**가 맨 마지막에 적용됩니다.
 
@@ -610,11 +682,13 @@ export default router.build();
 - **자동 완성**: IDE에서 강력한 IntelliSense 지원
 
 ```typescript
-// 플루언트 API 예시
+// 플루언트 API 예시 — 각 WITH() 는 바로 뒤 라우트를 보호한다
 router
     .WITH('authRateLimiter', { maxRequests: 10 })
     .WITH('authJwtRequired')
     .GET_VALIDATED(requestConfig, responseConfig, handler)
+    .WITH('authRateLimiter', { maxRequests: 10 })
+    .WITH('authJwtRequired')
     .POST_VALIDATED(postRequestConfig, postResponseConfig, postHandler);
 ```
 
@@ -865,10 +939,13 @@ router
 - **`DELETE_SLUG`** - HTTP DELETE 메서드의 SLUG 동작을 정의합니다.
 - **`PATCH`** - HTTP PATCH 메서드의 동작을 정의합니다.
 - **`PATCH_SLUG`** - HTTP PATCH 메서드의 SLUG 동작을 정의합니다.
+- **`HEAD`** - HTTP HEAD 메서드의 동작을 명시적으로 정의합니다(미등록 시 Express 가 GET 으로 응답). 같은 경로의 GET 보다 먼저 등록합니다.
+- 동사 메서드와 `*_VALIDATED` 계열은 옵션 인자의 `path` 로 명시적 경로를 받습니다(`*_SLUG` 계열과 함께 쓰면 등록 시 에러).
 - **`NOTFOUND`** - 지정된 라우터가 없을 때 동작을 정의합니다.
 
 ### 파일 업로드 메서드
 > multer 라이브러리를 사용한 파일 업로드 대응 기능입니다.
+> 모든 `*_FILE` 메서드는 multipart 파라미터를 UTF-8 로 디코드합니다(`defParamCharset: 'utf8'`) — `스크린샷.png` 같은 비 ASCII 파일명이 `req.file.originalname` 에 그대로 보존됩니다.
 > https://github.com/expressjs/multer 를 참고하세요
 ```typescript
 import { ExpressRouter } from '@lib/http/routing/expressRouter'
@@ -941,15 +1018,15 @@ const router = new ExpressRouter();
 
 // 미들웨어 체이닝 예시
 router
-    .WITH('corsHandler')
+    .MIDDLEWARE(customMiddleware)   // 이 뒤에 등록되는 파일 내 모든 라우트에 적용
+    .WITH('corsHandler')            // ↓ 바로 다음 라우트(GET) 1건에만 적용
     .WITH('authJwtRequired')
-    .MIDDLEWARE(customMiddleware)
     .GET(handler);
 ```
 
-- **`USE`** - Express 기본 미들웨어를 등록합니다.
-- **`MIDDLEWARE`** - 커스텀 미들웨어 함수를 등록합니다.
-- **`WITH`** - Injectable 미들웨어를 등록합니다 (의존성 주입 지원). 첫 인자는 `injectable/` 에 등록된 미들웨어의 이름 문자열, 두 번째 인자는 옵션. arrow function 직접 전달은 지원하지 않음.
+- **`USE`** - Express 기본 미들웨어를 등록합니다. 즉시 `router.use()` 되므로 그 뒤에 등록되는 라우트 전체에 적용됩니다(파일 전체 미들웨어의 자리).
+- **`MIDDLEWARE`** - 커스텀(6-인자 프레임워크) 미들웨어 함수를 등록합니다. 적용 범위는 `USE` 와 같습니다.
+- **`WITH`** - Injectable 미들웨어를 **바로 다음 라우트 등록 1건**에 붙입니다 (의존성 주입 지원). 첫 인자는 `injectable/` 에 등록된 미들웨어의 이름 문자열, 두 번째 인자는 옵션. arrow function 직접 전달은 지원하지 않음. 연속 `WITH()` 는 같은 라우트에 순서대로 붙고, `CRUD()`/확장 메서드 앞이면 생성 라우트 전체에 붙으며, 소비되지 않은 채 `build()` 하면 에러를 던집니다.
 - **`USE_HANDLER`** _(deprecated)_ — `HandlerFunction` 타입의 미들웨어를 등록한다. next 함수가 없어 다음으로 넘어가지 못하므로 일반적으로 사용하지 않는다. 대부분의 경우 `MIDDLEWARE` 또는 `USE` 를 사용한다.
 
 ### 프록시 및 정적 파일 메서드

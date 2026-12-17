@@ -24,30 +24,37 @@ routes/
 
 ```typescript
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
-import { RequestHandler } from '@lib/http/validation/requestHandler';
 
 const router = new ExpressRouter();
 
 // Define routes with the fluent API
 router
-    .GET(
-        '/',
-        ...RequestHandler.createHandler(
-            { request: { query: schema }, response: { 200: responseSchema } },
-            async (req, res, injected, repo, db) => {
-                // injected: DI services, repo: repository manager, db: Prisma manager
-                return { message: 'Hello' };
-            }
-        )
+    .GET_VALIDATED(
+        { query: schema },
+        { 200: responseSchema },
+        async (req, res, injected, repo, db) => {
+            // injected: DI services, repo: repository manager, db: Prisma manager
+            return { message: 'Hello' };
+        },
     )
-    .POST('/', ...handler)
-    .WITH('authRateLimiterDefault', { maxRequests: 100 })  // middleware name + options
+    .GET(manifestHandler, { path: '/:id/manifest' })       // explicit path via options.path
+    .WITH('authJwtRequired')                                // guards ONLY the next route (POST)
+    .POST(createHandler)
+    .WITH('authRateLimiterDefault', { maxRequests: 100 })  // before CRUD(): guards every CRUD route
     .CRUD('default', 'User', { softDelete: { enabled: true, field: 'deletedAt' } });
 
 export default router.build();
 ```
 
 The first argument to `WITH` is the name string of a middleware registered under `injectable/`, and the second argument is the options that middleware accepts. Passing an arrow function directly is not supported.
+
+**`WITH()` is route-scoped (breaking change in 0.2.9):** it attaches to the **next route registration only**; consecutive `WITH()` calls stack on that same route in call order; before `CRUD()` or an extension method it applies to every route that call generates; a `WITH()` left unconsumed when `build()` runs throws `[kusto] WITH() ...`. For file-wide middleware use `USE(fn)` / `MIDDLEWARE(fn)` at the top of the file (applies to every route registered after it), and for a whole folder subtree use that folder's `middleware.ts`.
+
+Other route options:
+- **`options.path`** — verb methods (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`) and the `*_VALIDATED` family accept an explicit path (default `/`), e.g. `{ path: '/:id/manifest' }`. Passing it to a `*_SLUG*` method throws at registration.
+- **`HEAD(handler, options?)`** — explicit HEAD handler (otherwise Express answers HEAD via the GET handler). Register it **before** the GET for the same path.
+- **Parent params** — routers use `mergeParams: true`, so a parent folder segment such as `[parentId]` is visible as `req.params.parentId` in child `route.ts` handlers.
+- **Uploads** — every `*_FILE` method decodes multipart params as UTF-8, so non-ASCII filenames survive in `req.file.originalname`.
 
 ## Handler Signature
 

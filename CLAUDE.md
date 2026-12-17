@@ -164,20 +164,21 @@ Method chaining pattern:
 ```typescript
 const router = new ExpressRouter();
 router
-    .WITH('middlewareName', params)
+    .WITH('middlewareName', params)   // guards ONLY the next route (the GET)
     .GET(handler)
+    .GET(handler, { path: '/:id/manifest' })
     .POST_VALIDATED(requestSchema, responseSchema, handler)
     .CRUD('dbName', 'modelName', options);
 export default router.build();
 ```
 
 Key method categories:
-- HTTP verbs: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `NOTFOUND`
+- HTTP verbs: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `NOTFOUND`. Verb and `*_VALIDATED` methods take an explicit path via the last options arg: `{ path: '/:id/manifest' }` (default `/`; passing `path` to a `*_SLUG*` method throws). `HEAD(handler)` overrides Express's GET-based HEAD answer — register it before the GET for the same path. Routers use `mergeParams: true`, so parent folder params (`[parentId]`) are visible in `req.params`.
 - Response serializer (optional): pass `{ serialize }` as the last options arg to verb/`*_VALIDATED`/`*_SLUG` methods to refine the response. `serialize` is a function `(data, req) => shaped` or a declarative `{ pick: [...] }` / `{ omit: [...] }` (typed via `Pick`/`Omit`, arrays applied per-element). When omitted, behavior is unchanged. For `*_VALIDATED`, serialize runs before `responseConfig` validation.
 - OpenAPI/Swagger docs (optional): the `/docs` UI is auto-generated and **every route auto-registers and auto-groups** — the resource tag and `operationId` are derived from the path, `_VALIDATED` request/response schemas become parameters/requestBody/responses, and `*_FILE` get framework summaries. To enrich a route, pass doc fields in the same last options arg (alongside `serialize`): `{ summary?, description?, tags?, operationId?, deprecated? }` — e.g. `router.GET(handler, { summary: 'List users', tags: ['Users'] })`. A file-level default tag (and its Swagger group description) is set once via the constructor: `new ExpressRouter({ tag: 'Users', description: 'User management' })`. Precedence for the tag: per-route `tags` > constructor `tag` > path-derived. All fields are optional/back-compatible (docs only render in dev when `AUTO_DOCS=true`).
 - Validated variants: `GET_VALIDATED`, `POST_VALIDATED`, etc. — require all defined status codes to be handled
-- File uploads: `POST_SINGLE_FILE`, `POST_ARRAY_FILE`, `POST_FIELD_FILE`
-- Middleware: `WITH(name, params?)`, `MIDDLEWARE(fn)`, `USE(fn)`
+- File uploads: `POST_SINGLE_FILE`, `POST_ARRAY_FILE`, `POST_FIELD_FILE` (multipart params decoded as UTF-8 — non-ASCII filenames preserved)
+- Middleware: `WITH(name, params?)`, `MIDDLEWARE(fn)`, `USE(fn)`. **`WITH()` is route-scoped:** it applies to the NEXT route registration only; consecutive `WITH()`s stack on that route in order; before `CRUD()`/an extension method it applies to every route that call generates; an unconsumed `WITH()` makes `build()` throw. For file-wide middleware use `USE()`/`MIDDLEWARE()` at the top of the file (applies to routes registered after it) or the folder's `middleware.ts`.
 - Proxy: `MIDDLE_PROXY_ROUTE`, `STATIC`
 - CRUD: `CRUD(dbName, modelName, options?)` — generates full JSON:API v1.1 REST endpoints
 

@@ -198,6 +198,25 @@ router
 );
 ```
 
+### `WITH()` 의 적용 범위 (라우트 단위)
+
+`WITH()` 는 **바로 다음에 등록되는 라우트 1건**에만 미들웨어를 붙입니다(0.2.9 의 깨지는 변경 — 이전에는 파일 전체에 걸렸습니다). 위 예시의 두 `WITH()` 는 `POST_VALIDATED` 하나를 보호합니다.
+
+- 연속한 `WITH()` 는 순서대로 같은 다음 라우트에 붙습니다.
+- 여러 라우트를 보호하려면 각 라우트 앞에 `WITH()` 를 다시 씁니다.
+- `CRUD()` 나 확장 메서드(예: `GET_REACT`) 앞의 `WITH()` 는 그 호출이 생성하는 라우트 전체에 붙습니다.
+- 소비되지 않은 `WITH()` 가 남은 채 `build()` 하면 `[kusto] WITH() ...` 에러가 납니다.
+- **파일/폴더 전체**에 걸고 싶다면 `WITH()` 대신 폴더의 `middleware.ts` 또는 파일 맨 앞의 `USE()`/`MIDDLEWARE()` 를 씁니다(자세한 내용은 [라우팅 시스템](./02-routing-system.md) 의 "파일 전체에 미들웨어 걸기").
+
+```typescript
+router
+    .WITH('authJwtRequired')
+    .GET(listHandler)            // 인증 적용
+    .WITH('authJwtRequired')
+    .POST(createHandler)         // 인증 적용
+    .GET(publicHandler, { path: '/public' }); // WITH() 없음 → 인증 미적용
+```
+
 ### Injectable 모듈 접근 방법
 
 Route 핸들러에서 injectable 모듈은 `injected` 파라미터를 통해 접근할 수 있습니다:
@@ -212,7 +231,7 @@ async (req, res, injected, repo, db) => {
 
 ## 주요 특징
 
-1. **의존성 주입**: `WITH` 메서드를 통해 미들웨어 파라미터 주입
+1. **의존성 주입**: `WITH` 메서드를 통해 (바로 다음 라우트에) 미들웨어와 파라미터 주입
 2. **타입 안전성**: TypeScript 인터페이스를 통한 타입 체크
 3. **모듈화**: 각 기능별로 분리된 모듈 구조
 4. **재사용성**: 여러 라우트에서 동일한 미들웨어 재사용 가능
@@ -271,9 +290,9 @@ nodemon이 파일 변경을 감지하면 타입 생성 스크립트가 자동으
 
 ### IDE 자동 완성 예시
 ```typescript
-// WITH 메서드에서 자동 완성
-router.WITH('authJwtNoLoginOnly')  // IDE가 자동 완성 제안
-router.WITH('authRateLimiterDefault', { ... })
+// WITH 메서드에서 자동 완성 (각 WITH 는 바로 뒤 라우트에 붙는다)
+router.WITH('authJwtNoLoginOnly').GET(handler)  // IDE가 자동 완성 제안
+router.WITH('authRateLimiterDefault', { ... }).POST(handler)
 
 // injected 파라미터에서 자동 완성
 async (req, res, injected, repo, db) => {

@@ -40,8 +40,10 @@ router.GET(
 
 // Applying middleware — WITH takes the camelCase NAME (string) + a params object.
 // (params are typed by the sibling *.middleware.interface.ts and surface at req.with.<name>)
+// WITH() is route-scoped: it guards ONLY the next route registration (here the GET).
 router.WITH('authRateLimiterDefault', { maxRequests: 100, windowMs: 60_000 })
-    .GET('/api', handler);
+    .GET(handler, { path: '/api' });
+// For file-wide middleware use USE()/MIDDLEWARE() at the top of route.ts, or the folder's middleware.ts.
 ```
 
 ## Type Generation

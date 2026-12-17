@@ -21,14 +21,17 @@ The framework's core public routing API. Defines routes via method chaining and 
 
 - **Key exports**:
   - `class ExpressRouter` — constructor `new ExpressRouter({ tag?, description? })`. Methods:
-    - HTTP verb: `GET` / `POST` / `PUT` / `PATCH` / `DELETE` / `NOTFOUND`
+    - HTTP verb: `GET` / `POST` / `PUT` / `PATCH` / `DELETE` / `HEAD` / `NOTFOUND`. `HEAD(handler, options?)` registers an explicit HEAD handler (no `serialize`; must be registered before the GET for the same path, since a GET route registered first also answers HEAD)
     - `_SLUG` variants: `GET_SLUG` / `POST_SLUG` / `PUT_SLUG` / `PATCH_SLUG` / `DELETE_SLUG` (+ `MIDDLE_PROXY_ROUTE_SLUG` / `STATIC_SLUG`)
     - `_VALIDATED` family: `GET_VALIDATED` / `POST_VALIDATED` / `PUT_VALIDATED` / `PATCH_VALIDATED` / `DELETE_VALIDATED` and each `_SLUG_VALIDATED` (+ `_EXACT`) variant
     - File upload (multer): `POST_SINGLE_FILE` / `POST_ARRAY_FILE` / `POST_FIELD_FILE` / `POST_ANY_FILE` (PUT equivalents)
-    - Middleware: `WITH(name, params?)` / `MIDDLEWARE(fn)` / `USE(fn)` / `USE_HANDLER(fn)`
+    - Middleware: `WITH(name, params?)` / `MIDDLEWARE(fn)` / `USE(fn)` / `USE_HANDLER(fn)`. **`WITH()` is route-scoped** (0.2.9, breaking): it pushes onto a private `pendingWith` queue that the **next** route registration consumes whole (`consumeWith()`, spread between path and handlers) — every verb / `*_SLUG` / `*_VALIDATED` / `*_FILE` / `NOTFOUND` / `STATIC*` / `MIDDLE_PROXY_ROUTE*` method consumes it. Consecutive `WITH()`s stack on that same route in order. `CRUD()` and extension methods run under `withQueueAppliedDuring()`, which temporarily wraps `this.router.{get,post,put,delete,patch,all,use}` so the queue is inserted into **every** route they generate. `build()` throws `[kusto] WITH() ...` if the queue is unconsumed (`assertNoPendingWith`). `USE`/`MIDDLEWARE`/`USE_HANDLER` call `router.use()` immediately (file-wide for routes registered after them) and do not consume the queue
     - Proxy/static: `MIDDLE_PROXY_ROUTE(options)` / `STATIC(path, options?)`
     - CRUD: `CRUD(dbName, modelName, options?)` — generates JSON:API v1.1 endpoints
-    - `build(): Router`
+    - `build(): Router` — asserts the `WITH()` queue is empty first
+    - Route options: `RouteDocOptions.path?: string` — explicit path (default `/`) for the verb methods and the `*_VALIDATED` family (also used for the OpenAPI doc path). `*_SLUG*` methods throw at registration when given `options.path` (`assertNoPathSlugConflict`)
+    - `this.router` is `Router({ mergeParams: true })` — parent mount params (folder `[parentId]`) are visible in child handlers
+    - Every `*_FILE` multer instance sets `defParamCharset: MULTIPART_PARAM_CHARSET` (`'utf8'`), so non-ASCII multipart filenames are decoded correctly (multer's default is latin1)
     - Extension support: `static registerMethod(name, impl)` — attach a fluent router method at runtime (used by the extension system; collision/idempotency guarded); `static clearExtensionMethods()` (test-only)
   - Types: `HandlerFunction`, `ValidatedHandlerFunction`, `MiddlewareHandlerFunction`, `ValidatedMiddlewareHandlerFunction`, `RouteDocOptions`, `RouterContext` (shared router-context surface — single source of truth, also aliased by CRUD as `CrudBuilderContext`), `RouterMethodImpl`
   - re-export: `middlewareHelpers`'s `MiddlewareHandler` / `ValidatedMiddlewareHandler` / `wrapMiddleware` / `wrapValidatedMiddleware` / `wrapMiddlewares` / `wrapValidatedMiddlewares` / `injectedMiddleware`

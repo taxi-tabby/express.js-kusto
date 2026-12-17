@@ -6,6 +6,7 @@ The framework's persistence layer. A higher-level tier that groups multi-DB Pris
 
 ```
 data/
+├── bootFailure.ts   # BootFailure error: boot loaders collect item failures and refuse boot
 ├── database/   # Prisma multi-DB management · repository base · distributed transactions · DB naming SSOT
 └── di/         # injectable module/middleware loader (DependencyInjector) · req.kusto facade (KustoManager)
 ```
@@ -14,6 +15,13 @@ data/
 
 - **`database/`** — `PrismaManager` (multi-DB singleton, `getWrap` auto-reconnect), `BaseRepository` (abstract repository base), `RepositoryManager` (loads repositories from the generated registry), `TransactionCommitManager` (Saga/compensating transactions), `dbNaming` (single source of truth for folder-name → env-var conversion). See `database/AGENTS.md` for details.
 - **`di/`** — `DependencyInjector` (dynamic loading of `*.module.ts`/`*.middleware.ts`), `KustoManager` (provides injected/repo/db proxies via the `req.kusto` facade). See `di/AGENTS.md` for details.
+
+## Files
+
+### `bootFailure.ts`
+- **Responsibility**: The error thrown when a boot loader (repository / injectable module / injectable middleware) fails to load one or more items. Loaders keep loading the remaining items, collect every failure, and throw a single `BootFailure` at the end (instead of only logging per-item errors and booting with the item missing, which made its routes return 500 at request time). `Core.initialize()` rethrows it and `src/index.ts` logs `BOOT REFUSED` then exits with code 1. Extends `Error` (not `AggregateError`, since tsconfig `lib` is es6); the causes are in `failures[].error`. Leaf module: no imports.
+- **Main exports**: `type BootFailureStage` (`'repository' | 'module' | 'middleware'`), `interface BootFailureItem` (`{ stage, name, error }`), `class BootFailure` (`failures: readonly BootFailureItem[]`). Re-exported from `@core` (`src/core/index.ts`).
+- **Consumers**: `database/repositoryManager`, `di/dependencyInjector`; handled in `src/index.ts`.
 
 ## Layering
 

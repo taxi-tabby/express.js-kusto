@@ -2,7 +2,7 @@
 import 'module-alias/register';
 
 import { EnvironmentLoader } from './core/lib/config/environmentLoader';
-import { Application, log } from './core';
+import { Application, BootFailure, log } from './core';
 import { resolveServerDefaults } from './core/bootstrap/Core';
 
 // 환경변수 로드 (가장 먼저 실행)
@@ -35,6 +35,12 @@ app.start()
         log.Info('API Service started successfully!');
     })
     .catch((error: any) => {
+        if (error instanceof BootFailure) {
+            // Boot loaders (repository/module/middleware) collect every failed item, then refuse boot.
+            log.Error('BOOT REFUSED', {
+                failures: error.failures.map((f) => ({ stage: f.stage, name: f.name })),
+            });
+        }
         log.Error('Failed to start API Service', { error });
         process.exit(1);
     });

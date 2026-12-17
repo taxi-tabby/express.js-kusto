@@ -35,8 +35,9 @@ database/
 
 ### `repositoryManager.ts`
 - **Responsibility**: Dynamically imports and instantiates every repository in the generated `REPOSITORY_REGISTRY` (injecting `PrismaManager` into the constructor) and provides lookup/reload by name. Singleton.
+- **Boot failure**: a repository that throws during load or whose export is not a constructor does not abort the loop; every failure is collected (`stage: 'repository'`) and, if any, `initialize()` throws `BootFailure` at the end and stays uninitialized.
 - **Main exports**: `class RepositoryManager` (`getInstance`, `initialize`, `getRepository`, `hasRepository`, `getLoadedRepositoryNames`, `reloadRepository`, `getStatus`), `const repositoryManager` (singleton).
-- **Dependencies**: `@lib/data/database/prismaManager` (singleton for injection), `@lib/types/generated-repository-types` (`REPOSITORY_REGISTRY`/`RepositoryName`/`GetRepositoryType`), `@ext/winston`.
+- **Dependencies**: `@lib/data/database/prismaManager` (singleton for injection), `@lib/data/bootFailure` (`BootFailure`/`BootFailureItem`), `@lib/types/generated-repository-types` (`REPOSITORY_REGISTRY`/`RepositoryName`/`GetRepositoryType`), `@ext/winston`.
 
 ### `transactionCommitManager.ts`
 - **Responsibility**: A distributed transaction executor based on the Saga pattern + compensating transactions. Because true 2PC is impossible given Prisma connection pool constraints, it operates in the order Phase 1 (side-effect-free validation) → Phase 2 (sequential commit) → compensation on failure. It guarantees eventual consistency and Durability, but Atomicity/Isolation are only partially guaranteed.

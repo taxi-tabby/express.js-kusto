@@ -7,6 +7,7 @@ import {
     ModuleName,
     MiddlewareName,
 } from '@lib/types/generated-injectable-types';
+import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
 
 /**
  * 파일 경로를 injected/middleware 식별자(camelCase) 로 변환.
@@ -50,15 +51,23 @@ export class DependencyInjector {
     }
 
     /**
-     * Initialize the dependency injector by loading all modules from the module registry
+     * Initialize the dependency injector by loading all modules from the module registry.
+     *
+     * 항목 하나가 실패해도 나머지를 끝까지 싣고, 실패가 하나라도 있으면 `BootFailure` 를 던진다
+     * (`initialized` 는 false 로 남는다). 전까지는 `log.Error` 만 남기고 부팅을 계속해서, 빠진
+     * 항목을 쓰는 라우트가 요청 시점에 500 을 냈다 — `@lib/data/bootFailure` 의 주석.
      */
     public async initialize(): Promise<void> {
         if (this.initialized) {
             return;
         }
         try {
-            await this.loadModules();
-            await this.loadMiddlewares();
+            const failures: BootFailureItem[] = [];
+            await this.loadModules(failures);
+            await this.loadMiddlewares(failures);
+            if (failures.length > 0) {
+                throw new BootFailure(failures);
+            }
             this.initialized = true;
             log.Info(
                 `Dependency injection initialized with ${Object.keys(this.modules).length} modules and ${Object.keys(this.middlewares).length} middlewares`,
@@ -72,7 +81,7 @@ export class DependencyInjector {
     /**
      * Load all modules from the module registry
      */
-    private async loadModules(): Promise<void> {
+    private async loadModules(failures: BootFailureItem[]): Promise<void> {
         const moduleNames = Object.keys(MODULE_REGISTRY) as ModuleName[];
 
         for (const moduleName of moduleNames) {
@@ -106,6 +115,7 @@ export class DependencyInjector {
                 log.Silly(`Loaded injectable module: ${moduleName}`);
             } catch (error) {
                 log.Error(`Failed to load injectable module ${moduleName}:`, error);
+                failures.push({ stage: 'module', name: moduleName, error });
             }
         }
     }
@@ -113,7 +123,7 @@ export class DependencyInjector {
     /**
      * Load all middlewares from the middleware registry
      */
-    private async loadMiddlewares(): Promise<void> {
+    private async loadMiddlewares(failures: BootFailureItem[]): Promise<void> {
         const middlewareNames = Object.keys(MIDDLEWARE_REGISTRY) as MiddlewareName[];
 
         log.Debug(`Loading ${middlewareNames.length} middlewares: ${middlewareNames.join(', ')}`);
@@ -152,6 +162,7 @@ export class DependencyInjector {
                 log.Silly(`Loaded injectable middleware: ${middlewareName}`);
             } catch (error) {
                 log.Error(`Failed to load injectable middleware ${middlewareName}:`, error);
+                failures.push({ stage: 'middleware', name: middlewareName, error });
             }
         }
 

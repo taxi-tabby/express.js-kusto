@@ -415,8 +415,8 @@ export class Core {
                 repositories: status.repositories,
             });
         } catch (error) {
-            // P0-1: Repository 매니저는 개별 repo 로드 실패를 내부 루프에서 이미 흡수한다.
-            // 여기까지 올라온 top-level throw 는 레지스트리/코드 구조 결함이므로,
+            // P0-1: 개별 repo 로드 실패도 매니저가 끝까지 모아 BootFailure 로 던진다.
+            // 여기까지 올라온 throw 는 레지스트리/코드 결함이거나 그 BootFailure 이므로,
             // 부팅을 green 으로 위장하지 말고 fail-fast 한다 (요청 시점 500 대신 명확한 부팅 실패).
             log.Error('Failed to initialize Repository Manager — aborting startup', { error });
             throw error;
@@ -432,8 +432,8 @@ export class Core {
             await DependencyInjector.getInstance().initialize();
             log.Info('Dependency Injector initialization complete');
         } catch (error) {
-            // P0-1: DI 컨테이너도 개별 모듈 로드 실패를 내부 루프에서 흡수한다.
-            // top-level throw 는 구조 결함이므로 fail-fast 한다.
+            // P0-1: DI 컨테이너도 개별 모듈·미들웨어 실패를 모아 BootFailure 로 던진다.
+            // 그것도 top-level throw 도 fail-fast 한다 — src/index.ts 가 BOOT REFUSED 로 끝낸다.
             log.Error('Failed to initialize Dependency Injector — aborting startup', { error });
             throw error;
         }

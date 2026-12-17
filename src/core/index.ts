@@ -11,6 +11,10 @@ export { ErrorFormatter } from '@lib/http/errors/errorFormatter';
 // Router and utilities
 export { ExpressRouter, injectedMiddleware } from '@lib/http/routing/expressRouter';
 export { log, logger } from '@ext/winston';
+
+// Boot loader failure (a repository/module/middleware load failure refuses boot)
+export { BootFailure } from '@lib/data/bootFailure';
+export type { BootFailureStage, BootFailureItem } from '@lib/data/bootFailure';
 export * from '@ext/util';
 
 // Global middleware policy (정책 스택 — app/routes/middleware.ts 에서 spread 해서 사용)

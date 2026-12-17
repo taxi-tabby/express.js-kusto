@@ -15,6 +15,7 @@ import { SchemaApiSetup } from '@lib/devtools/schema-api/schemaApiSetup';
 import { registerMonitor } from '@lib/devtools/monitor/monitorSetup';
 import { kustoInitMiddleware, globalErrorMiddleware } from '@lib/http/routing/frameworkMiddleware';
 import { clientIpMiddleware } from '@lib/http/routing/clientIpMiddleware';
+import { ErrorHandler } from '@lib/http/errors/errorHandler';
 import loadExtensions from '@lib/extensions/loadExtensions';
 import { extensionRegistry } from '@lib/extensions/extensionRegistry';
 import type { ExtensionInitContext } from '@lib/extensions/extensionTypes';
@@ -142,6 +143,14 @@ export class Core {
     private setupExpress(): void {
         // Set trust proxy
         this._app.set('trust proxy', this._config.trustProxy ? 1 : 0);
+        // 진입점(src/index.ts)은 TRUST_PROXY 가 'false' 가 아니면 trust proxy 를 켠다 — 즉 미설정이면
+        // 켜진다. 직접 노출된 호스트에서 그대로 두면 요청자가 X-Forwarded-For 로 req.ip 를 고른다.
+        // 그 결정이 기본값으로 내려졌다는 사실을 부팅 때 한 번 알린다(설정하면 사라진다).
+        if (this._config.trustProxy === true && (process.env.TRUST_PROXY ?? '').trim() === '') {
+            log.Warn(
+                'TRUST_PROXY is not set; trusting one proxy hop for req.ip. Set TRUST_PROXY=true behind a proxy or TRUST_PROXY=false on directly exposed hosts.',
+            );
+        }
 
         // Express 5 의 기본 query parser 는 'simple'(node:querystring)이라 `filter[name_like]=a` 가
         // `{ 'filter[name_like]': 'a' }` 처럼 평평한 키로 남는다. CRUD 의 JSON:API 쿼리
@@ -326,10 +335,9 @@ export class Core {
                 //
                 // Both are overridable per deployment; the point of the defaults is that a
                 // consumer who configures nothing does not inherit a race.
-                server.keepAliveTimeout = Number(process.env.KEEP_ALIVE_TIMEOUT_MS ?? 65_000);
-                server.headersTimeout = Number(
-                    process.env.HEADERS_TIMEOUT_MS ?? server.keepAliveTimeout + 5_000,
-                );
+                const timeouts = resolveServerTimeouts();
+                server.keepAliveTimeout = timeouts.keepAliveTimeout;
+                server.headersTimeout = timeouts.headersTimeout;
                 // listen 이후의 서버 오류는 기동 실패가 아니다 — 기록만 한다. (Express 가 건 1회용
                 // 'error' 리스너는 listen 시점용이라, 리스너가 없으면 이후 오류가 프로세스를 죽인다.)
                 server.on('error', (runtimeError) => {
@@ -355,12 +363,9 @@ export class Core {
      * Stop the server gracefully
      */
     public async stop(): Promise<void> {
-        if (!this._server) {
-            log.Debug('Server is not running');
-            return;
-        }
-
-        // Disconnect all Prisma clients first
+        // Prisma 는 서버 유무와 무관하게 끊는다 — `drain()` 이 서버를 닫으며 `_server` 를 비운 뒤
+        // `stop()` 을 부르는 것이 문서의 종료 순서다(`await app.drain(); await app.stop();`).
+        // 서버가 없다고 일찍 돌아가면 DB 연결이 남는다. `disconnectAll()` 은 두 번 불려도 안전하다.
         try {
             log.Debug('Disconnecting Prisma Manager...');
             await prismaManager.disconnectAll();
@@ -369,10 +374,16 @@ export class Core {
             log.Error('Error disconnecting Prisma Manager', { error });
         }
 
+        const server = this._server;
+        if (!server) {
+            log.Debug('Server is not running');
+            return;
+        }
+
         return new Promise((resolve) => {
-            this._server!.close(() => {
+            server.close(() => {
                 log.Info('Server stopped gracefully');
-                this._server = undefined;
+                if (this._server === server) this._server = undefined;
                 resolve();
             });
         });
@@ -666,7 +677,8 @@ export class Core {
             res.status(readiness.ready ? 200 : 503).json({
                 status: readiness.ready ? 'ok' : 'degraded',
                 ready: readiness.ready,
-                ...(process.env.NODE_ENV === 'production' ? {} : { prisma: readiness.prisma }),
+                // 실패 시 닫힘 — NODE_ENV 가 정확히 'development' 일 때만 상세를 싣는다(에러 본문과 같은 규칙).
+                ...(ErrorHandler.isSanitizing() ? {} : { prisma: readiness.prisma }),
             });
         });
     }
@@ -735,6 +747,37 @@ export function resolveShutdownDrainMs(): number {
     if (raw === undefined || raw.trim() === '') return DEFAULT_SHUTDOWN_DRAIN_MS;
     const n = Number(raw);
     return Number.isInteger(n) && n >= 0 ? n : DEFAULT_SHUTDOWN_DRAIN_MS;
+}
+
+// ── 서버 수명 타임아웃 ───────────────────────────────────────────
+
+/** `KEEP_ALIVE_TIMEOUT_MS` 가 없거나 읽을 수 없을 때 — 흔한 프록시 idle(60초)보다 길게. */
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+/** `HEADERS_TIMEOUT_MS` 미지정 시 keepAlive 위로 두는 여유. */
+const HEADERS_TIMEOUT_MARGIN_MS = 5_000;
+
+/** 0 이상의 정수 문자열만 받는다. 없음/빈 문자열/그 밖은 `undefined`(호출자가 기본값을 쓴다). */
+function parseNonNegativeIntEnv(raw: string | undefined): number | undefined {
+    if (raw === undefined || raw.trim() === '') return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+/**
+ * `server.keepAliveTimeout` / `server.headersTimeout` 를 `KEEP_ALIVE_TIMEOUT_MS` /
+ * `HEADERS_TIMEOUT_MS` 에서 해석한다(`resolveShutdownDrainMs` 와 같은 규칙).
+ *
+ * 0 이상의 정수가 아니면 기본값이다 — `''` 이 `Number('')` = 0 으로, 오타가 `NaN` 으로 서버에
+ * 들어가 keep-alive 경합을 되살리거나 타임아웃을 끄지 않도록. 기본값: keepAlive 65000,
+ * headers = keepAlive + 5000(headers 는 keepAlive 보다 커야 재사용 소켓에서 헤더 수신 중에 끊기지 않는다).
+ */
+export function resolveServerTimeouts(): { keepAliveTimeout: number; headersTimeout: number } {
+    const keepAliveTimeout =
+        parseNonNegativeIntEnv(process.env.KEEP_ALIVE_TIMEOUT_MS) ?? DEFAULT_KEEP_ALIVE_TIMEOUT_MS;
+    const headersTimeout =
+        parseNonNegativeIntEnv(process.env.HEADERS_TIMEOUT_MS) ??
+        keepAliveTimeout + HEADERS_TIMEOUT_MARGIN_MS;
+    return { keepAliveTimeout, headersTimeout };
 }
 
 // Export singleton instance

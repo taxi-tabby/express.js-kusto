@@ -90,6 +90,7 @@ TRUSTED_CLIENT_IP_HEADER=x-real-ip
 그 밖의 변경:
 
 - 진입점 `src/index.ts` 의 trust proxy 는 이제 `TRUST_PROXY` 를 따릅니다(**`TRUST_PROXY=false` 가 아니면 켜짐**). 프록시 없이 외부에 직접 노출되는 호스트는 `TRUST_PROXY=false` 로 두세요.
+- `TRUST_PROXY` 가 **미설정(또는 빈 값)** 인데 trust proxy 가 켜진 채 부팅하면 경고가 한 번 남습니다: `TRUST_PROXY is not set; trusting one proxy hop for req.ip. ...` — 프록시 뒤라면 `TRUST_PROXY=true`, 직접 노출이라면 `TRUST_PROXY=false` 로 명시하면 사라집니다(동작은 그대로 켜짐).
 - `/api/schema` 의 로컬 전용 게이트는 `req.ip` 가 아니라 **소켓 주소**를 봅니다.
 - 위상 확인용으로, 프록시 헤더를 실은 처음 5개 요청의 모양(주소는 제외)이 `client-ip topology sample` 로 로그에 남습니다.
 
@@ -102,6 +103,7 @@ TRUSTED_CLIENT_IP_HEADER=x-real-ip
 - 개발자가 `statusCode` 를 단 일반 `Error` 를 던지면 운영에서는 **가려집니다** → 의도한 거절은 `HttpRejection`([7](#7-httprejection)) 을 쓰세요.
 - `status` 가 400–599 정수가 아닌 오류는 **500** 으로 답합니다.
 - `/healthz` 는 운영에서 `{ status, ready }` 만 돌려주고(prisma 상세 없음), 항상 `Cache-Control: no-store` 입니다.
+- 판별은 **실패 시 닫힘**입니다: 내부 문장·`details`·`/healthz` 의 prisma 상세는 `NODE_ENV=development` 일 때만 보이고, `staging`·`test`·미설정 등 그 밖의 값은 모두 운영처럼 가립니다(`*_VALIDATED` 의 5xx 문장, `sendError` 의 `details` 포함).
 - 요청 로그는 응답 뒤 **한 줄**입니다: `[GET] i[ip] /x 200 12ms`(클라이언트가 끊으면 `aborted:`).
 
 ## 5. 라우트 파일 실패는 부팅 거부
@@ -120,6 +122,8 @@ TRUSTED_CLIENT_IP_HEADER=x-real-ip
 | `SHUTDOWN_DRAIN_MS` | `25000` | `drain()` 유예. 플랫폼의 SIGTERM→SIGKILL 창보다 짧게 |
 | `TRUSTED_CLIENT_IP_HEADER` | (비움) | [3](#3-클라이언트-ip-기본-불신) |
 
+`KEEP_ALIVE_TIMEOUT_MS` / `HEADERS_TIMEOUT_MS` / `SHUTDOWN_DRAIN_MS` 는 **0 이상의 정수**만 받습니다. 빈 값·소수·음수·숫자 아님은 기본값으로 대체됩니다(예전에는 `''` 가 0, 오타가 `NaN` 으로 서버에 들어갔습니다).
+
 `Application.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답을 기다린 뒤 유예 초과 시 연결을 끊으며, DB 는 건드리지 않습니다. 진입점은 SIGTERM 처리기를 **설치하지 않으므로** 필요하면 직접 연결하세요.
 
 ```typescript
@@ -129,6 +133,8 @@ process.on('SIGTERM', async () => {
     process.exit(0);
 });
 ```
+
+`stop()` 은 서버가 이미 닫혀 있어도(위처럼 `drain()` 뒤) **항상 Prisma 연결을 끊습니다**.
 
 ## 7. `HttpRejection`
 

@@ -7,6 +7,8 @@ export { Application, createApplication } from '@core/bootstrap/Application';
 // Environment and utilities
 export { EnvironmentLoader } from '@lib/config/environmentLoader';
 export { ErrorFormatter } from '@lib/http/errors/errorFormatter';
+// Thrown HTTP rejection (one envelope for *_VALIDATED and verb-method routes)
+export { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 
 // Router and utilities
 export { ExpressRouter, injectedMiddleware } from '@lib/http/routing/expressRouter';

@@ -135,6 +135,10 @@ function buildResponses(
     const out: Record<string, OpenApiResponse> = {};
     if (route.responses) {
         for (const [code, schema] of Object.entries(route.responses)) {
+            // 숫자 키만 응답 코드다. `responseConfig` 는 설정 수준 메타 프로퍼티
+            // (`__skipImplementationCheck`)를 가질 수 있고, 그것이 응답으로 문서화되면
+            // 안 된다.
+            if (!/^\d+$/.test(code)) continue;
             const resolved: OpenApiSchemaOrRef = isOpenApiSchemaShape(schema)
                 ? (schema as OpenApiSchemaOrRef)
                 : schemaToOpenApi(schema as Schema);

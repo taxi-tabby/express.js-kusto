@@ -9,7 +9,8 @@ routing/
 ├── expressRouter.ts          # fluent route builder (public API, ExpressRouter class)
 ├── loadRoutes_V6_Clean.ts    # route.ts/middleware.ts auto-discovery + mounting
 ├── middlewareHelpers.ts      # 6-arg framework middleware → Express RequestHandler wrapping
-└── proxyMiddleware.ts        # http/https-based zero-dep reverse proxy
+├── proxyMiddleware.ts        # http/https-based zero-dep reverse proxy
+└── frameworkMiddleware.ts    # Core-owned essentials: req.kusto injection + global error handler
 ```
 
 ## Files
@@ -50,6 +51,14 @@ The single-source helper that wraps the framework's 6-arg middleware signature (
   - `wrapMiddlewares(handlers)` / `wrapValidatedMiddlewares(handlers)` — array wrapping
   - `injectedMiddleware(fn)` — `__kustoInjected` branding. Bypasses `WITH()`'s `fn.length >= 6` arity heuristic misclassification (default/rest parameters).
 - **Dependencies**: `@lib/data/di/dependencyInjector` (`DependencyInjector`), `@lib/data/di/kustoManager` (`kustoManager`), `@lib/data/database/prismaManager` · `repositoryManager`, `@lib/http/validation/requestHandler` (`ValidatedRequest` type), `@lib/types/generated-injectable-types` (`Injectable`).
+
+### frameworkMiddleware.ts
+Framework-essential middleware registered by `Core` (not user-overridable).
+
+- **Key exports**:
+  - `kustoInitMiddleware` — injects `req.kusto` before every handler.
+  - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` (default 500) and is formatted as JSON:API via `ErrorHandler.handleError`.
+- **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`.
 
 ### proxyMiddleware.ts
 A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies. Handles hop-by-hop header removal, `X-Forwarded-*` setup (using the actual TCP peer), body re-serialization (content-type symmetry when body-parser has consumed the body), and single-settle handling of timeouts/failures.

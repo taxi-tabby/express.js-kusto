@@ -8,7 +8,8 @@ The sub-tier that holds the single source of truth (SSOT) for application-wide e
 errors/
 ├── errorCodes.ts     # Error-code constant SSOT + status mappings + Prisma canonical mapping
 ├── errorFormatter.ts # Prisma error → { code, status }
-└── errorHandler.ts   # Error normalization + sanitization + CRUD/JSON:API formatting
+├── errorHandler.ts   # Error normalization + sanitization + CRUD/JSON:API formatting
+└── httpRejection.ts  # HttpRejection (thrown intended HTTP rejection) + rejectionToBody (its one envelope)
 ```
 
 ## Files
@@ -39,8 +40,17 @@ The entry point for all error handling. Normalizes arbitrary errors into a `Norm
   - `class ErrorHandler` — `static handleError(error, options)` (the entry point that runs normalize → applySecurity → format dispatch), `normalizeError`, `applySecurity`. Internals: Prisma message/code mapping (uses `PRISMA_CANONICAL_ERROR_MAP`, with P2030/P2031 override), message/stack sanitization, `formatCrudError` / `formatJsonApiError` (`meta.implementation` is derived from the package.json name/version).
 - **Depends on**: `@lib/http/errors/errorCodes` (`ERROR_CODES`/`PRISMA_ERROR_CODES`/`HTTP_ERROR_CODES`/`PRISMA_CANONICAL_ERROR_MAP`), `@lib/crud/crudHelpers` (`JsonApiError`/`JsonApiErrorResponse`/`ErrorSecurityOptions` types), package.json (runtime require — the implementation version string).
 
+### httpRejection.ts
+The "intended HTTP rejection" a handler throws: status + machine-readable code + user-facing message (+ optional structured `details`). Exists so failures get the same automatic envelope that successes get from `createHandler` — a handler writes `throw new HttpRejection(409, 'NOT_OPEN', 'closed', { field: 'x' })` instead of hand-writing `res.status(...).json(...)`.
+
+- **Main exports**:
+  - `class HttpRejection extends Error` — constructor `(status, code, message, details?)`; readonly `status`, `code`, `details?: Readonly<Record<string, unknown>>`. `details` is a **product contract** merged into `error` and sent in **every environment** (unlike `sendError`'s dev-only `details`). Its message is never sanitized in production — it was written for the user. Keep internal identifiers/stacks out of it (caller's responsibility).
+  - `rejectionToBody(rejection)` → `{ success: false, error: { message, code, ...details }, timestamp }`. **The only place the rejection envelope shape lives**; both `RequestHandler.sendRejection` (`*_VALIDATED` path) and `globalErrorMiddleware` (verb-method path) use it, so the same throw answers with the same body regardless of how the route was registered.
+- **Depends on**: nothing (pure leaf; takes no `res`, which is what lets both `validation` and `routing` depend on it).
+- **Re-exported** from `@core` (`HttpRejection`, `rejectionToBody`).
+
 ## Import conventions
 
 - Canonical import path: `@lib/http/errors/<file>` (e.g. `@lib/http/errors/errorCodes`).
 - **Outbound**: errorFormatter/errorHandler → `@lib/http/errors/errorCodes` (same-tier leaf). errorHandler additionally depends on `@lib/crud/crudHelpers` (types). errorCodes has no dependencies.
-- **Inbound**: `@lib/http/routing/expressRouter` (CRUD error responses), `@lib/http/routing/proxyMiddleware` (502/504 codes/statuses), and `@lib/crud/*` (crudHelpers/crudRouteBuilder) consume this tier.
+- **Inbound**: `@lib/http/validation/requestHandler` and `@lib/http/routing/frameworkMiddleware` (`httpRejection` — the rejection envelope), `@lib/http/routing/expressRouter` (CRUD error responses), `@lib/http/routing/proxyMiddleware` (502/504 codes/statuses), and `@lib/crud/*` (crudHelpers/crudRouteBuilder) consume this tier.

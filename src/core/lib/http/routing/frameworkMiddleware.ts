@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 import '@lib/types/express-extensions';
 import { kustoManager } from '@lib/data/di/kustoManager';
 import { ErrorHandler, ErrorResponseFormat } from '@lib/http/errors/errorHandler';
@@ -33,6 +34,19 @@ export function globalErrorMiddleware(
 ): void {
     if (res.headersSent) {
         next(err);
+        return;
+    }
+
+    // **의도된 거절은 인프라 실패가 아니다.** `*_VALIDATED` 라우트는 `createHandler` 의
+    // catch 가 이것을 알아보지만, 동사 메서드(`wrapHandler`)로 등록된 라우트는 예외를
+    // `next(error)` 로 여기 흘린다. 두 자리가 갈리면 같은 `throw new HttpRejection(...)` 이
+    // 등록 방식에 따라 다른 본문으로 답하게 되고, 화면은 라우트마다 다른 파싱을 해야
+    // 한다. 봉투 모양 자체는 `rejectionToBody` 한 곳에만 있다.
+    //
+    // 아래 일반 경로를 타면 `ErrorHandler` 의 redaction 을 거쳐 메시지가 사라진다 —
+    // 거절 메시지는 라우트가 사용자에게 보여주려고 지은 문장이라 그 처리가 틀렸다.
+    if (err instanceof HttpRejection) {
+        res.status(err.status).json(rejectionToBody(err));
         return;
     }
     const status =

@@ -23,7 +23,10 @@ const app = new Application({
     routesPath: './src/app/routes',
     viewsPath: './src/app/views',
     viewEngine: 'ejs',
-    trustProxy: true,
+    // TRUST_PROXY 를 따른다 — 명시적으로 'false' 가 아니면 켠다(기존 단일 프록시 배포 호환).
+    // 프록시 없이 직접 노출되는 호스트는 TRUST_PROXY=false 로 꺼야 요청자가 XFF 로 req.ip 를 고르지 못한다.
+    // (Core 단독 기본값은 꺼짐 — TRUST_PROXY === 'true' 일 때만 켠다.)
+    trustProxy: process.env.TRUST_PROXY !== 'false',
 });
 
 // 보안 헤더 설정

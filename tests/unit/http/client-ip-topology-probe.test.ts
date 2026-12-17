@@ -17,7 +17,7 @@ import {
  */
 
 const CLIENT = '198.51.100.23';
-const CDN_EDGE_V6 = '2400:cb00:2049:1::a29f:1a3c'; // 예시 — CDN 엣지처럼 생긴 IPv6
+const CDN_EDGE_V6 = '2001:db8:2049:1::a29f:1a3c'; // 예시 — 문서용 대역(2001:db8::/32) IPv6
 const INTERNAL_PROXY = '100.64.0.2'; // 예시 — 플랫폼 내부 프록시
 
 /** 다중 프록시 모양: 플랫폼 엣지가 x-real-ip · XFF 를 덮어쓰고, CF-Connecting-IP 는 그대로 온다. */
@@ -102,7 +102,7 @@ describe('위상 표본 — 모양만 남긴다', () => {
             INTERNAL_PROXY,
             '100.64',
             CDN_EDGE_V6,
-            '2400:cb00',
+            '2001:db8:2049',
             '2001:db8',
             '203.0.113',
             '192.0.2',

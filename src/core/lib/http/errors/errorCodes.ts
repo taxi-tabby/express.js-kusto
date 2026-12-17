@@ -399,26 +399,30 @@ export const PRISMA_CANONICAL_ERROR_MAP: Record<string, { errorCode: string; htt
     })();
 
 /**
- * Multer(`*_FILE` 업로드) 오류 코드 → HTTP 상태 (SSOT).
- * 크기 초과만 413, 나머지 `LIMIT_*`/`MISSING_FIELD_NAME` 는 클라이언트의 잘못된 요청이므로 400.
- * 표에 없는 코드는 호출부가 일반 오류로 처리한다.
+ * Multer(`*_FILE` 업로드) 오류 코드 → { HTTP 상태, 공개 문장 } (SSOT).
+ * 크기 초과만 413, 나머지는 클라이언트의 잘못된 요청이므로 400. `detail` 은 프레임워크가 소유한
+ * 고정 문장이다 — 운영 응답에 실리는 문장은 오류 객체의 `message` 가 아니라 항상 이 표에서 온다.
+ * 오류가 multer 의 것인지는 호출부가 `instanceof MulterError` 로 판별한다(이 모듈은 leaf 라 multer 를 import 하지 않는다).
  */
-export const MULTER_ERROR_STATUS: Record<string, number> = {
-    LIMIT_FILE_SIZE: 413,
-    LIMIT_PART_COUNT: 400,
-    LIMIT_FILE_COUNT: 400,
-    LIMIT_FIELD_KEY: 400,
-    LIMIT_FIELD_VALUE: 400,
-    LIMIT_FIELD_COUNT: 400,
-    LIMIT_FIELD_NESTING: 400,
-    LIMIT_UNEXPECTED_FILE: 400,
-    MISSING_FIELD_NAME: 400,
+export const MULTER_ERROR_TABLE: Record<string, { status: number; detail: string }> = {
+    LIMIT_FILE_SIZE: { status: 413, detail: 'File too large' },
+    LIMIT_PART_COUNT: { status: 400, detail: 'Too many parts' },
+    LIMIT_FILE_COUNT: { status: 400, detail: 'Too many files' },
+    LIMIT_FIELD_KEY: { status: 400, detail: 'Field name too long' },
+    LIMIT_FIELD_VALUE: { status: 400, detail: 'Field value too long' },
+    LIMIT_FIELD_COUNT: { status: 400, detail: 'Too many fields' },
+    LIMIT_FIELD_NESTING: { status: 400, detail: 'Field name nesting too deep' },
+    LIMIT_UNEXPECTED_FILE: { status: 400, detail: 'Unexpected field' },
+    MISSING_FIELD_NAME: { status: 400, detail: 'Field name missing' },
 };
 
-/** 표에 있는 Multer 오류인가(`err.name === 'MulterError'` 이고 코드가 표에 존재). */
-export function multerErrorStatus(err: unknown): { status: number; code: string } | undefined {
-    const e = err as { name?: unknown; code?: unknown } | null | undefined;
-    if (e?.name !== 'MulterError' || typeof e.code !== 'string') return undefined;
-    if (!Object.prototype.hasOwnProperty.call(MULTER_ERROR_STATUS, e.code)) return undefined;
-    return { status: MULTER_ERROR_STATUS[e.code], code: e.code };
+/** multer 코드의 상태·고정 문장. 표에 없는 코드는 400 / 'Invalid file upload'. */
+export function multerErrorStatus(code: unknown): { status: number; detail: string } {
+    if (
+        typeof code === 'string' &&
+        Object.prototype.hasOwnProperty.call(MULTER_ERROR_TABLE, code)
+    ) {
+        return MULTER_ERROR_TABLE[code];
+    }
+    return { status: 400, detail: 'Invalid file upload' };
 }

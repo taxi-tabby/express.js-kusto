@@ -1054,7 +1054,7 @@ router.POST_SINGLE_FILE(storage, 'avatar', handler, { limits: { fileSize: 1_000_
 | `LIMIT_FILE_SIZE` | 413 |
 | `LIMIT_PART_COUNT` · `LIMIT_FILE_COUNT` · `LIMIT_FIELD_KEY` · `LIMIT_FIELD_VALUE` · `LIMIT_FIELD_COUNT` · `LIMIT_FIELD_NESTING` · `LIMIT_UNEXPECTED_FILE` · `MISSING_FIELD_NAME` | 400 |
 
-`detail` 은 multer 의 고정 일반 문장(`File too large`, `Too many files` 등)이며 운영에서도 그대로 노출됩니다. `limits` 함수가 던지면 500 이고 핸들러는 실행되지 않습니다.
+`detail` 은 프레임워크가 소유한 고정 표의 문장(`File too large`, `Too many files` 등)이며 운영에서도 그대로 노출됩니다. multer 오류는 `instanceof MulterError` 로만 판별하므로 `name`/`code` 만 흉내 낸 임의의 오류는 일반 경로(운영에서 마스킹)를 탑니다. `limits` 함수가 던지면 500 이고 핸들러는 실행되지 않습니다.
 
 ### 미들웨어 메서드
 ```typescript

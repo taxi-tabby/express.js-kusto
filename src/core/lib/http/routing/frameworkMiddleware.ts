@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 import { isHttpErrorStatus, multerErrorStatus } from '@lib/http/errors/errorCodes';
 import '@lib/types/express-extensions';
@@ -66,19 +67,19 @@ export function globalErrorMiddleware(
         res.status(isHttpErrorStatus(err.status) ? err.status : 500).json(rejectionToBody(err));
         return;
     }
-    // `*_FILE` 의 multer 오류(크기·개수·필드 한도 초과 등)는 클라이언트의 요청 문제다 — 표
-    // (`MULTER_ERROR_STATUS`)대로 413/400 과 multer 코드로 답한다. 문장은 multer 가 고정 표에서
-    // 지은 일반 문장("File too large")이라 운영에서도 노출해도 안전하고 유용하므로, CRUD 와 같은
-    // `authoredDetail` 경로로 4xx 에 한해 유지한다(별도 우회 없음).
-    const multerInfo = multerErrorStatus(err);
+    // `*_FILE` 의 multer 오류(크기·개수·필드 한도 초과 등)는 클라이언트의 요청 문제다. 판별은 오직
+    // `instanceof multer.MulterError` — `name`/`code` 모양만 맞춘 임의의 오류는 일반 경로(마스킹)를
+    // 탄다. 상태와 문장은 고정 표(`MULTER_ERROR_TABLE`)에서만 가져오고 `err.message` 는 쓰지 않는다.
+    // 표 문장은 프레임워크 소유라 CRUD 와 같은 `authoredDetail` 경로로 운영에서도 4xx 에 한해 유지된다.
+    const multerInfo = err instanceof multer.MulterError ? multerErrorStatus(err.code) : undefined;
     const status = multerInfo?.status ?? errorStatusOf(err);
-    const body = ErrorHandler.handleError(err, {
+    const body = ErrorHandler.handleError(multerInfo ? new Error(multerInfo.detail) : err, {
         format: ErrorResponseFormat.JSON_API,
         context: {
             path: req.originalUrl,
             method: req.method,
             status,
-            ...(multerInfo && { code: multerInfo.code, authoredDetail: true }),
+            ...(multerInfo && { code: (err as multer.MulterError).code, authoredDetail: true }),
         },
         // security 생략 → applySecurity 가 NODE_ENV 기준으로 stack/connection-string 등 redaction
     });

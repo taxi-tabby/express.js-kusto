@@ -10,7 +10,10 @@ import request from 'supertest';
  */
 
 const mockInjector = {
-    getMiddleware: () => undefined,
+    getMiddleware: (name: string) =>
+        name === 'denyAll'
+            ? (_req: any, res: any) => res.status(403).json({ denied: true })
+            : undefined,
     getInjectedModules: () => ({}),
     getInjectedMiddlewares: () => ({}),
     getInjectedMiddleware: () => undefined,
@@ -141,5 +144,53 @@ describe('*_FILE multer limits', () => {
         const res = await request(appWith(router)).post('/').attach('f', Buffer.from('a'), 'a.txt');
         expect(res.status).toBe(500);
         expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('name/code 만 흉내 낸 오류는 multer 오류가 아니다 — 운영에서 마스킹되고 메시지가 새지 않는다', async () => {
+        const prev = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        try {
+            const router = new ExpressRouter();
+            router.POST_SINGLE_FILE(multer.memoryStorage(), 'f', () => {
+                const e: any = new Error('secret db-host:5432');
+                e.name = 'MulterError';
+                e.code = 'LIMIT_FILE_SIZE';
+                throw e;
+            });
+            const res = await request(appWith(router))
+                .post('/')
+                .attach('f', Buffer.from('a'), 'a.txt');
+            expect(res.status).toBe(500);
+            expect(JSON.stringify(res.body)).not.toContain('secret');
+            expect(res.body.errors[0].detail).toBe('Internal server error');
+        } finally {
+            process.env.NODE_ENV = prev;
+        }
+    });
+
+    it('실제 multer LIMIT_FILE_SIZE 는 운영에서 413 + 표 문장 + multer 코드', async () => {
+        const prev = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        try {
+            const router = new ExpressRouter();
+            router.POST_SINGLE_FILE(multer.memoryStorage(), 'f', ok, { limits: { fileSize: 5 } });
+            const res = await request(appWith(router))
+                .post('/')
+                .attach('f', Buffer.alloc(20, 1), 'a.bin');
+            expect(res.status).toBe(413);
+            expect(res.body.errors[0].code).toBe('LIMIT_FILE_SIZE');
+            expect(res.body.errors[0].detail).toBe('File too large');
+        } finally {
+            process.env.NODE_ENV = prev;
+        }
+    });
+
+    it('WITH() 가드는 limits 함수보다 먼저 실행된다', async () => {
+        const limits = jest.fn(() => ({ fileSize: 100 }));
+        const router = new ExpressRouter();
+        router.WITH('denyAll').POST_SINGLE_FILE(multer.memoryStorage(), 'f', ok, { limits });
+        const res = await request(appWith(router)).post('/').attach('f', Buffer.from('a'), 'a.txt');
+        expect(res.status).toBe(403);
+        expect(limits).not.toHaveBeenCalled();
     });
 });

@@ -138,6 +138,7 @@ throw new HttpRejection(409, 'DUPLICATE_NAME', '이미 사용 중인 이름입�
 
 - 상태가 4xx/5xx 가 아니면 **생성 시 `TypeError`** 입니다.
 - `*_VALIDATED` 에서 구현 스캔을 끄려면 `ResponseConfig.__skipImplementationCheck: [404]`.
+- **`RequestHandler.sendError` 시그니처 변경**: `sendError(res, status, message, code?, details?)` — 4번째 인자가 `details` 에서 기계가 읽는 **문자열 `code`** 로 바뀌었고 `details` 는 5번째로 밀렸습니다. 0.2.8 식 `sendError(res, 500, '...', err)` 호출은 호환을 위해 **문자열이 아닌 4번째 인자를 예전처럼 `details` 로 취급**합니다(`code` 없음). `details` 는 `NODE_ENV=development` 에서만 실립니다(staging·test·미설정 포함 그 밖에서는 빠짐). 새 코드는 `sendError(res, 400, '...', 'MY_CODE', details)` 로 쓰세요.
 
 ## 8. 의존성: 직접 올려야 합니다
 

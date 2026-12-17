@@ -8,7 +8,7 @@ import { repositoryManager } from '@lib/data/database/repositoryManager';
 import { ResponseSerializer, applyResponseSerializer } from '@lib/http/serialization/serializer';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
-import { GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
+import { ErrorHandler, GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
 
 export interface RequestConfig {
     body?: Schema;
@@ -240,11 +240,11 @@ export class RequestHandler {
                 availableCodes: Object.keys(responseConfig),
                 data,
             });
-            // 운영에서는 고정 문장 — 응답 설정 · 검증 계층의 이름을 밖에 알리지 않는다. 원인은 위 로그에 있다.
+            // development 가 아니면 고정 문장 — 응답 설정 · 검증 계층의 이름을 밖에 알리지 않는다. 원인은 위 로그에 있다.
             return this.sendError(
                 res,
                 500,
-                process.env.NODE_ENV === 'production'
+                ErrorHandler.isSanitizing()
                     ? GENERIC_SERVER_ERROR
                     : `Internal server error - status code ${statusCode} not defined in response config`,
             );
@@ -262,7 +262,7 @@ export class RequestHandler {
                 return this.sendError(
                     res,
                     500,
-                    process.env.NODE_ENV === 'production'
+                    ErrorHandler.isSanitizing()
                         ? GENERIC_SERVER_ERROR
                         : 'Internal server error - response validation failed',
                 );
@@ -285,6 +285,14 @@ export class RequestHandler {
      * 컴파일·동작한다(응답에서 `error.code` 필드만 빠진다). 기계가 읽는 코드를 실어야 하는
      * 호출부는 그것을 `message` 자리에 욱여넣지 않고 이 자리로 넘긴다. `details` 는 5번째로
      * 밀렸다(개발 모드 전용 진단).
+     *
+     * 0.2.8 호환 shim: 예전 시그니처는 `(res, status, message, details?)` 였다. 그 식으로
+     * `sendError(res, 500, 'x', err)` 를 부르면 에러 객체(Prisma 라면 code/meta/clientVersion)가
+     * `error.code` 로 모든 환경에 실린다. 그래서 문자열이 아닌 4번째 인자는 예전처럼 개발 전용
+     * `details` 로 취급하고 `code` 는 비운다.
+     *
+     * `details` 는 `NODE_ENV === 'development'` 일 때만 싣는다(`ErrorHandler.isSanitizing` 과 같은
+     * 실패 시 닫힘 규칙 — staging/test/미설정은 가린다).
      */
     static sendError(
         res: Response,
@@ -293,15 +301,21 @@ export class RequestHandler {
         code?: string,
         details?: any,
     ): void {
-        const isDevelopment = process.env.NODE_ENV !== 'production';
+        let publicCode: string | undefined = code;
+        let diagnostic: unknown = details;
+        if (code !== undefined && typeof code !== 'string') {
+            publicCode = undefined;
+            diagnostic = details ?? code;
+        }
+        const exposeDetails = !ErrorHandler.isSanitizing();
 
         const response: ApiResponse = {
             success: false,
             error: {
                 message,
-                ...(code ? { code } : {}),
+                ...(publicCode ? { code: publicCode } : {}),
                 // 개발 모드에서만 상세 정보 제공
-                ...(isDevelopment && details ? { details } : {}),
+                ...(exposeDetails && diagnostic ? { details: diagnostic } : {}),
             },
             timestamp: new Date().toISOString(),
         };
@@ -530,10 +544,10 @@ export class RequestHandler {
                         return;
                     }
 
-                    // 일반 예외: 프로덕션에서는 메시지를 감춘다(내부 문구/스택 유출 방지).
-                    const isProduction = process.env.NODE_ENV === 'production';
+                    // 일반 예외: development 가 아니면 메시지를 감춘다(내부 문구/스택 유출 방지).
+                    // 실패 시 닫힘 — staging/미설정 NODE_ENV 도 가린다(ErrorHandler.isSanitizing).
                     const message =
-                        !isProduction && error instanceof Error
+                        !ErrorHandler.isSanitizing() && error instanceof Error
                             ? error.message
                             : 'Internal server error';
                     this.sendError(res, 500, message);

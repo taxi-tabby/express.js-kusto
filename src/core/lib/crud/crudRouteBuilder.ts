@@ -41,6 +41,7 @@ import {
     JSON_API_ATOMIC_EXT,
 } from '@lib/crud/jsonApiConstants';
 import { ErrorHandler, ErrorResponseFormat } from '@lib/http/errors/errorHandler';
+import { HttpRejection } from '@lib/http/errors/httpRejection';
 import { log } from '@ext/winston';
 import type {
     HandlerFunction,
@@ -2541,7 +2542,8 @@ export class CrudRouteBuilder {
                 source: {
                     pointer: path,
                 },
-                authoredDetail: status < 500 && isCrudClientError(error),
+                authoredDetail:
+                    status < 500 && (isCrudClientError(error) || error instanceof HttpRejection),
             },
             security: {
                 isDevelopment: process.env.NODE_ENV === 'development',
@@ -2574,6 +2576,22 @@ export class CrudRouteBuilder {
      * (기존 catch 블록의 mapPrismaError → formatJsonApiError → res.status().json() 3-라인과 byte-identical)
      */
     private sendMappedCrudError(res: any, error: any, req: any): void {
+        // 사용자 훅이 던진 HttpRejection 은 의도된 거절이다 — 그 status/code/문장으로 응답한다.
+        // 봉투는 CRUD 의 다른 4xx 와 같은 JSON:API errors 를 쓰고, 문장은 authoredDetail 로
+        // 운영에서도 유지한다(5xx 는 ErrorHandler 가 여전히 가린다). status 는 생성자가 이미
+        // 검증했지만 Express 5 의 res.status() 가 던지지 않도록 한 번 더 확인한다.
+        if (error instanceof HttpRejection && isHttpErrorStatus(error.status)) {
+            const errorResponse = this.formatJsonApiError(
+                error,
+                error.code,
+                error.status,
+                req.path,
+                req.method,
+            );
+            res.status(error.status).json(errorResponse);
+            return;
+        }
+
         // 명시적으로 statusCode 를 단 에러(예: 필터 연산자 적용 불가 → INVALID_FILTER 400)는
         // 그 상태코드를 존중한다 (Prisma 매핑의 500 fallback 으로 빠지지 않도록).
         const explicitStatus = error?.statusCode;

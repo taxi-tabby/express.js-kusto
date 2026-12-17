@@ -7,9 +7,22 @@ import express from 'express';
 import request from 'supertest';
 
 jest.mock('@lib/data/database/prismaManager', () => {
-    const manager = { getWrap: () => ({}) };
+    const manager = { getWrap: () => ({}), getFieldTypeMap: () => null };
     return { prismaManager: manager, PrismaManager: { getInstance: () => manager } };
 });
+
+jest.mock('@lib/data/di/dependencyInjector', () => {
+    const injector = {
+        getInjectedModules: () => ({}),
+        getInjectedMiddlewares: () => ({}),
+        getInjectedMiddleware: () => undefined,
+    };
+    return { DependencyInjector: { getInstance: () => injector } };
+});
+jest.mock('@lib/data/database/repositoryManager', () => ({
+    repositoryManager: { getRepository: () => undefined, getAllRepositories: () => ({}) },
+}));
+jest.mock('@lib/data/di/kustoManager', () => ({ kustoManager: {} }));
 
 import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
 import { CrudQueryParser } from '@lib/crud/crudHelpers';
@@ -204,5 +217,51 @@ describe('운영의 전역 에러 핸들러 — 라이브러리 4xx 는 여전�
         expect(res.status).toBe(400);
         expect(res.body.errors[0].detail).toBe('Bad Request');
         expect(res.text).not.toMatch(/Unexpected token|JSON at position|SyntaxError/);
+    });
+});
+
+describe('운영의 CRUD 훅 — HttpRejection 은 그 상태·코드·문장으로 응답한다', () => {
+    const before = process.env.NODE_ENV;
+    afterEach(() => {
+        process.env.NODE_ENV = before;
+    });
+
+    it('beforeCreate 가 HttpRejection(409) 을 던지면 409 + 그 문장 (500 으로 가려지지 않는다)', async () => {
+        process.env.NODE_ENV = 'production';
+        const { ExpressRouter } = require('@lib/http/routing/expressRouter');
+        const { HttpRejection } = require('@lib/http/errors/httpRejection');
+        const app = express();
+        app.use(express.json({ type: ['application/json', 'application/vnd.api+json'] }));
+        const router = new ExpressRouter();
+        router.CRUD('default', 'item', {
+            only: ['create'],
+            hooks: {
+                beforeCreate: async () => {
+                    throw new HttpRejection(409, 'ITEM_CLOSED', 'This item is closed');
+                },
+            },
+        });
+        app.use('/items', router.build());
+        app.use(globalErrorMiddleware);
+
+        const res = await request(app)
+            .post('/items')
+            .set('Content-Type', 'application/vnd.api+json')
+            .send({ data: { type: 'item', attributes: { name: 'a' } } });
+        expect(res.status).toBe(409);
+        expect(res.body.errors[0].status).toBe('409');
+        expect(res.body.errors[0].code).toBe('ITEM_CLOSED');
+        expect(res.body.errors[0].detail).toBe('This item is closed');
+    });
+
+    it('sendMappedCrudError: HttpRejection 5xx 는 상태는 유지하되 문장은 가린다', () => {
+        const { HttpRejection } = require('@lib/http/errors/httpRejection');
+        process.env.NODE_ENV = 'production';
+        const builder: any = new CrudRouteBuilder({} as any);
+        const { res, out } = fakeRes();
+        builder.sendMappedCrudError(res, new HttpRejection(503, 'UPSTREAM_DOWN', 'db-1 down'), req);
+        expect(out.status).toBe(503);
+        expect(out.body.errors[0].code).toBe('UPSTREAM_DOWN');
+        expect(out.body.errors[0].detail).toBe('Internal server error');
     });
 });

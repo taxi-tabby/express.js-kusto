@@ -490,10 +490,14 @@ export class Core {
     private setupHealthCheck(): void {
         this._app.get('/healthz', (_req, res) => {
             const readiness = this.getReadiness();
+            // 운영에서는 상태 둘만 — `prisma` 칸은 ORM 이름 · DB 폴더 이름 · 부팅 오류 원문(호스트 ·
+            // 포트 · 환경변수 이름)을 싣는다. 원인은 `initializePrismaManager` 의 로그와
+            // `getReadiness()`(모니터 · getHealthStatus)에 남는다. 프록시/CDN 이 상태를 캐시하지 않게 no-store.
+            res.set('Cache-Control', 'no-store');
             res.status(readiness.ready ? 200 : 503).json({
                 status: readiness.ready ? 'ok' : 'degraded',
                 ready: readiness.ready,
-                prisma: readiness.prisma,
+                ...(process.env.NODE_ENV === 'production' ? {} : { prisma: readiness.prisma }),
             });
         });
     }

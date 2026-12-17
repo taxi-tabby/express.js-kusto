@@ -15,6 +15,18 @@ import { JSON_API_VERSION } from '@lib/crud/jsonApiConstants';
 import { removeSensitiveInformation, sanitizePrismaMessage } from '@lib/http/errors/errorSanitizer';
 import { getImplementationString } from '@lib/config/packageInfo';
 
+/** 운영의 5xx 가 싣는 유일한 문장. */
+export const GENERIC_SERVER_ERROR = 'Internal server error';
+
+/**
+ * 운영에서 이 처리기를 지나는 오류의 공개 문장 — 상태마다 고정이다. 여기 오는 것은 라우트가
+ * 지은 거절(`HttpRejection`, 앞에서 따로 답한다)이 아니라 라이브러리 · 버그의 예외라, 4xx 라도
+ * 그 문장(body-parser 의 JSON 파싱 오류, Express 의 param 해석 오류)은 내부 구조를 알려 준다.
+ */
+export function publicDetail(status: number): string {
+    return status >= 500 ? GENERIC_SERVER_ERROR : getStatusText(status) || 'Bad Request';
+}
+
 // JSON:API meta.implementation 문자열 — 단일 출처(@lib/config/packageInfo)에서 파생.
 const IMPLEMENTATION = getImplementationString();
 
@@ -73,14 +85,15 @@ export class ErrorHandler {
 
         // 2. 보안 처리 적용
         const sanitizedError = this.applySecurity(normalizedError, options.security);
+        const sanitized = this.isSanitizing(options.security);
 
         // 3. 형식에 따른 응답 생성
         switch (options.format) {
             case ErrorResponseFormat.CRUD:
-                return this.formatCrudError(sanitizedError, options.context);
+                return this.formatCrudError(sanitizedError, options.context, sanitized);
 
             case ErrorResponseFormat.JSON_API:
-                return this.formatJsonApiError(sanitizedError, options.context);
+                return this.formatJsonApiError(sanitizedError, options.context, sanitized);
         }
     }
 
@@ -147,6 +160,13 @@ export class ErrorHandler {
                 'message' in error &&
                 typeof (error as any).message === 'string')
         );
+    }
+
+    /** 운영(또는 sanitizeDetails 명시)에서 응답을 걸러 내는가 — `applySecurity` 와 같은 판단. */
+    static isSanitizing(securityOptions?: ErrorSecurityOptions): boolean {
+        const isDevelopment =
+            securityOptions?.isDevelopment ?? process.env.NODE_ENV === 'development';
+        return securityOptions?.sanitizeDetails ?? !isDevelopment;
     }
 
     /**
@@ -370,12 +390,21 @@ export class ErrorHandler {
     /**
      * CRUD 형식 에러 응답 생성
      */
-    private static formatCrudError(normalizedError: NormalizedError, context?: any): any {
+    private static formatCrudError(
+        normalizedError: NormalizedError,
+        context?: any,
+        sanitized = false,
+    ): any {
+        const status = context?.status ?? 500;
         return {
             error: {
-                message: normalizedError.message,
+                // 운영에서는 문장을 싣지 않는다 — 걸러 낸 뒤에도 DB · ORM 문장(SQLSTATE 등)이
+                // 남는다(아래 formatJsonApiError 주석).
+                message: sanitized ? publicDetail(status) : normalizedError.message,
                 code: normalizedError.code || ERROR_CODES.UNKNOWN_ERROR,
-                details: normalizedError.meta,
+                // 운영에서는 싣지 않는다 — 허용 목록(table · model · constraint · target)이 곧
+                // 스키마 이름이다.
+                details: sanitized ? undefined : normalizedError.meta,
             },
             metadata: {
                 operation: context?.operation || 'unknown',
@@ -388,22 +417,41 @@ export class ErrorHandler {
 
     /**
      * JSON:API 형식 에러 응답 생성
+     *
+     * **운영(sanitized)에서는 내부를 하나도 싣지 않는다.** 걸러 낸 뒤에도 5xx 본문에 DB · ORM 의
+     * 문장(「Raw query failed. Code: `22008` …」), `meta.errorType`(PrismaClientKnownRequestError),
+     * 매핑된 `errorCode`(DATABASE_ERROR), Prisma meta(table · model · constraint), `environment` 가
+     * 실릴 수 있었다. 운영에서는: `detail` 은 상태마다 고정 문장(`publicDetail` — 4xx 도 라이브러리
+     * 문장을 싣지 않는다); `meta` 는 `timestamp` 하나; `jsonapi.meta.implementation`(서버 패키지
+     * 이름 · 판)도 없다. 원인은 서버 로그에서 `errors[0].id` 로 찾는다
+     * (`routing/frameworkMiddleware.ts#globalErrorMiddleware` 가 같은 id 로 남긴다). `code` 는
+     * 클라이언트가 분기에 쓰는 공개 코드라 둔다.
      */
     private static formatJsonApiError(
         normalizedError: NormalizedError,
         context?: any,
+        sanitized = false,
     ): JsonApiErrorResponse {
         const errorId = `error_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
         const status = context?.status || 500;
         const code = context?.code || ERROR_CODES.INTERNAL_ERROR;
+        const detail = sanitized ? publicDetail(status) : normalizedError.message;
+        const meta = sanitized
+            ? { timestamp: new Date().toISOString() }
+            : {
+                  timestamp: new Date().toISOString(),
+                  ...(normalizedError.code && { errorCode: normalizedError.code }),
+                  ...(normalizedError.name && { errorType: normalizedError.name }),
+                  ...(normalizedError.stack && { stack: normalizedError.stack }),
+                  ...(normalizedError.meta && { originalError: normalizedError.meta }),
+                  environment: process.env.NODE_ENV || 'unknown',
+              };
 
         return {
-            jsonapi: {
-                version: JSON_API_VERSION,
-                meta: {
-                    implementation: IMPLEMENTATION,
-                },
-            },
+            // 운영에서는 서버 패키지 이름 · 판(`implementation`)도 싣지 않는다.
+            jsonapi: sanitized
+                ? { version: JSON_API_VERSION }
+                : { version: JSON_API_VERSION, meta: { implementation: IMPLEMENTATION } },
             errors: [
                 {
                     id: errorId,
@@ -414,16 +462,9 @@ export class ErrorHandler {
                     status: String(status),
                     code: code,
                     title: context?.title || this.getErrorTitle(status),
-                    detail: normalizedError.message,
+                    detail,
                     source: context?.source,
-                    meta: {
-                        timestamp: new Date().toISOString(),
-                        ...(normalizedError.code && { errorCode: normalizedError.code }),
-                        ...(normalizedError.name && { errorType: normalizedError.name }),
-                        ...(normalizedError.stack && { stack: normalizedError.stack }),
-                        ...(normalizedError.meta && { originalError: normalizedError.meta }),
-                        environment: process.env.NODE_ENV || 'unknown',
-                    },
+                    meta,
                 },
             ],
             meta: {

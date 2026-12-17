@@ -689,7 +689,7 @@ CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`
 }
 ```
 
-`errors[].status` 는 JSON:API 스펙대로 **문자열**이다. `errors[].meta.stack` 과 `errors[].meta.errorType` 은 개발 환경에서만 채워진다 (프로덕션에서는 자동으로 sanitize).
+`errors[].status` 는 JSON:API 스펙대로 **문자열**이다. 위 예시는 개발 환경의 본문이다. **프로덕션에서는 내부를 싣지 않는다**: `detail` 은 상태마다 고정 문장(5xx 는 `Internal server error`, 4xx 는 상태 텍스트 — 예: `Bad Request`), `errors[].meta` 는 `timestamp` 하나, `jsonapi.meta.implementation` 도 빠진다. 공개 `code` 와 `errors[].id` 는 남으며, 5xx 의 원인은 서버 로그에서 같은 id 로 찾는다. (`HttpRejection` 으로 던진 의도된 거절은 이 처리를 거치지 않고 그 메시지·코드 그대로 나간다.)
 
 ### 자주 사용되는 에러 코드 (`errorCodes.ts`)
 

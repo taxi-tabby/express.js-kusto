@@ -7,6 +7,7 @@ import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
 import { ResponseSerializer, applyResponseSerializer } from '@lib/http/serialization/serializer';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
+import { GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
 
 export interface RequestConfig {
     body?: Schema;
@@ -235,10 +236,13 @@ export class RequestHandler {
                 availableCodes: Object.keys(responseConfig),
                 data,
             });
+            // 운영에서는 고정 문장 — 응답 설정 · 검증 계층의 이름을 밖에 알리지 않는다. 원인은 위 로그에 있다.
             return this.sendError(
                 res,
                 500,
-                `Internal server error - status code ${statusCode} not defined in response config`,
+                process.env.NODE_ENV === 'production'
+                    ? GENERIC_SERVER_ERROR
+                    : `Internal server error - status code ${statusCode} not defined in response config`,
             );
         }
 
@@ -254,7 +258,9 @@ export class RequestHandler {
                 return this.sendError(
                     res,
                     500,
-                    'Internal server error - response validation failed',
+                    process.env.NODE_ENV === 'production'
+                        ? GENERIC_SERVER_ERROR
+                        : 'Internal server error - response validation failed',
                 );
             }
         }

@@ -99,6 +99,23 @@ describe('Core readiness / fail-fast boot (P0-1)', () => {
         expect(res.body.status).toBe('degraded');
     });
 
+    it('운영의 /healthz 본문은 상태 둘뿐 — ORM 이름 · DB 이름 · 부팅 오류 원문을 싣지 않는다', async () => {
+        const core = mockManagersAndGetCore({ prismaThrows: true });
+        await core.initialize({ routesPath: './src/app/routes' });
+        const before = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        try {
+            const request = require('supertest');
+            const res = await request(core.app).get('/healthz');
+            expect(res.status).toBe(503);
+            expect(res.body).toEqual({ status: 'degraded', ready: false });
+            expect(res.text).not.toMatch(/prisma|db down|default/i);
+            expect(res.headers['cache-control']).toBe('no-store');
+        } finally {
+            process.env.NODE_ENV = before;
+        }
+    });
+
     it('생성된 DB 중 일부가 미연결이면 degraded + unconnected 목록 노출', async () => {
         const core = mockManagersAndGetCore({
             databases: [

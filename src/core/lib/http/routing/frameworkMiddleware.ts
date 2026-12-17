@@ -3,6 +3,7 @@ import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 import '@lib/types/express-extensions';
 import { kustoManager } from '@lib/data/di/kustoManager';
 import { ErrorHandler, ErrorResponseFormat } from '@lib/http/errors/errorHandler';
+import { log } from '@ext/winston';
 
 /**
  * 프레임워크 필수 미들웨어(Core 소유).
@@ -58,5 +59,18 @@ export function globalErrorMiddleware(
         context: { path: req.originalUrl, method: req.method, status },
         // security 생략 → applySecurity 가 NODE_ENV 기준으로 stack/connection-string 등 redaction
     });
+    // 운영의 5xx 본문은 고정 문장과 id 뿐이다(`errorHandler.ts#formatJsonApiError`) — 원인은
+    // 여기서 같은 id 로 남긴다. 이 로그가 없으면 동사 메서드 라우트의 5xx 원인은 어디에도 남지 않는다.
+    if (status >= 500) {
+        log.Error('Unhandled route error', {
+            errorId: body?.errors?.[0]?.id,
+            path: req.originalUrl,
+            method: req.method,
+            status,
+            name: err instanceof Error ? err.name : undefined,
+            error: err instanceof Error ? err.message : String(err),
+            stack: err instanceof Error ? err.stack : undefined,
+        });
+    }
     res.status(status).json(body);
 }

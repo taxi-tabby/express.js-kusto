@@ -57,8 +57,8 @@ Framework-essential middleware registered by `Core` (not user-overridable).
 
 - **Key exports**:
   - `kustoInitMiddleware` — injects `req.kusto` before every handler.
-  - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` (default 500) and is formatted as JSON:API via `ErrorHandler.handleError`.
-- **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`.
+  - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` (default 500) and is formatted as JSON:API via `ErrorHandler.handleError` (sanitized in production); a 5xx is logged at Error level with the same `errorId` as `errors[0].id`, since the production body no longer carries the cause.
+- **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`, `@ext/winston`.
 
 ### proxyMiddleware.ts
 A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies. Handles hop-by-hop header removal, `X-Forwarded-*` setup (using the actual TCP peer), body re-serialization (content-type symmetry when body-parser has consumed the body), and single-settle handling of timeouts/failures.

@@ -289,14 +289,50 @@ export class ExpressRouter {
     private pendingWith: RequestHandler[] = [];
 
     /**
-     * `pendingWith` 큐를 통째로 꺼내고 비운다. 모든 라우트 등록 메서드(동사 계열,
-     * `*_SLUG`/`*_VALIDATED` 계열, `NOTFOUND`, `STATIC_SLUG`, `MIDDLE_PROXY_ROUTE*`,
-     * 그리고 확장 등록 메서드)가 자신의 `router.<verb>()` 호출 직전에 이걸 불러
-     * 반환값을 경로 다음 인자로 스프레드한다.
+     * `withScope: 'route'` 로 생성했는지. true 면 "보호된 라우트 뒤의 보호 없는 라우트"
+     * 검사(`assertNoUnguardedAfterWith`)를 끈다 — 라우트 단위 `WITH()` 를 의도했다는 명시.
      */
-    private consumeWith(): RequestHandler[] {
+    private readonly withScopeRoute: boolean;
+
+    /** 이 라우터에서 비어 있지 않은 `WITH()` 큐를 소비한 라우트 등록이 한 번이라도 있었는지. */
+    private withGuardSeen = false;
+
+    /**
+     * 보호된(=`WITH()` 큐를 소비한) 라우트 등록 **뒤에** 빈 큐로 등록된 라우트의 라벨
+     * (`METHOD path`). `build()` 에서 비어 있지 않으면 던진다(fail closed).
+     */
+    private unguardedAfterWith: string[] = [];
+
+    /**
+     * `CRUD()`/확장 메서드 실행 중의 중첩 깊이. 그 안에서 일어나는 내부 등록은 바깥 호출
+     * 1건으로 이미 집계됐으므로 보호 여부 집계에서 제외한다.
+     */
+    private withRegistrationDepth = 0;
+
+    /**
+     * `pendingWith` 큐를 통째로 꺼내고 비운다. 모든 라우트 등록 메서드(동사 계열,
+     * `*_SLUG`/`*_VALIDATED` 계열, `*_FILE`, `NOTFOUND`, `STATIC*`, `MIDDLE_PROXY_ROUTE*`,
+     * 그리고 `CRUD()`/확장 등록 메서드)가 자신의 `router.<verb>()` 호출 직전에 이걸 불러
+     * 반환값을 경로 다음 인자로 스프레드한다.
+     *
+     * 동시에 fail-closed 집계를 한다: 0.2.8 까지 `WITH()` 는 파일 전체에 걸렸으므로
+     * `router.WITH('auth').GET(a).POST(b)` 같은 기존 파일은 업데이트 후 `b` 가 조용히
+     * 보호를 잃는다. 그래서 보호된 등록 뒤에 빈 큐로 등록되는 라우트를 기록해 두고
+     * `build()` 에서 거부한다.
+     *
+     * @param method 오류 메시지용 라벨의 메서드 부분(예: `GET`, `STATIC`, `CRUD`)
+     * @param path   오류 메시지용 라벨의 경로 부분(등록/문서화에 쓰는 것과 같은 경로)
+     */
+    private consumeWith(method: string, path: string): RequestHandler[] {
         const queued = this.pendingWith;
         this.pendingWith = [];
+        if (this.withRegistrationDepth === 0) {
+            if (queued.length > 0) {
+                this.withGuardSeen = true;
+            } else if (this.withGuardSeen) {
+                this.unguardedAfterWith.push(path ? `${method} ${path}` : method);
+            }
+        }
         return queued;
     }
 
@@ -307,33 +343,75 @@ export class ExpressRouter {
      * 감싸 그 안에서 이뤄지는 모든 등록에 큐 미들웨어를 경로 뒤·핸들러 앞에 끼워 넣는다.
      * `fn()` 종료(예외 포함) 시 원래 메서드로 복원한다.
      */
-    private withQueueAppliedDuring<T>(fn: () => T): T {
-        const queued = this.consumeWith();
-        if (queued.length === 0) {
-            return fn();
+    private withQueueAppliedDuring<T>(label: string, fn: () => T): T {
+        const queued = this.consumeWith(label, '');
+        this.withRegistrationDepth++;
+        try {
+            return queued.length === 0 ? fn() : this.runWithQueueInjected(queued, label, fn);
+        } finally {
+            this.withRegistrationDepth--;
         }
+    }
+
+    /**
+     * `fn()` 실행 동안 `this.router` 의 등록 메서드를 감싸 `queued` 를 모든 등록에 끼워 넣는다.
+     * `router.route(path)` 는 감쌀 수 없는(반환된 Route 객체에 핸들러가 붙는) 등록 경로라
+     * 큐가 조용히 빠지므로, 큐가 있는 동안에는 대신 던진다.
+     */
+    private runWithQueueInjected<T>(queued: RequestHandler[], label: string, fn: () => T): T {
         const router = this.router as unknown as Record<string, (...args: any[]) => any>;
-        const verbs = ['get', 'post', 'put', 'delete', 'patch', 'all', 'use'] as const;
-        const originals: Partial<Record<(typeof verbs)[number], (...args: any[]) => any>> = {};
+        const verbs = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'all', 'use'];
+        const patched = [...verbs, 'route'];
+        // 패치 전에 own property 였는지 기록 — 복원 시 prototype 메서드를 own 으로 굳히지 않는다.
+        const hadOwn = new Map<string, ((...args: any[]) => any) | undefined>();
+        for (const name of patched) {
+            hadOwn.set(
+                name,
+                Object.prototype.hasOwnProperty.call(router, name) ? router[name] : undefined,
+            );
+        }
+        const originalRoute = router.route.bind(router);
+        // Express 의 router.<verb>(path, ...) 는 내부적으로 this.route(path) 를 부른다. 그 내부 호출은
+        // 큐가 이미 끼워진 등록이므로 허용하고, fn() 이 직접 부르는 router.route() 만 거부한다.
+        let insideVerb = 0;
+
         for (const verb of verbs) {
             const original = router[verb];
             if (typeof original !== 'function') continue;
-            originals[verb] = original.bind(router);
+            const bound = original.bind(router);
             router[verb] = (...args: any[]) => {
                 const hasPath = typeof args[0] === 'string' || args[0] instanceof RegExp;
-                if (hasPath) {
-                    const [path, ...rest] = args;
-                    return originals[verb]!(path, ...queued, ...rest);
+                insideVerb++;
+                try {
+                    if (hasPath) {
+                        const [path, ...rest] = args;
+                        return bound(path, ...queued, ...rest);
+                    }
+                    return bound(...queued, ...args);
+                } finally {
+                    insideVerb--;
                 }
-                return originals[verb]!(...queued, ...args);
             };
         }
+        router.route = (...args: any[]) => {
+            if (insideVerb > 0) {
+                return originalRoute(...args);
+            }
+            throw new Error(
+                `[kusto] ${label}: router.route() 로 등록한 라우트에는 WITH() 큐를 붙일 수 없어 ` +
+                    '보호가 조용히 빠집니다. WITH() 뒤에서는 router.<verb>(path, ...) 로 등록하세요.',
+            );
+        };
+
         try {
             return fn();
         } finally {
-            for (const verb of verbs) {
-                if (originals[verb]) {
-                    router[verb] = originals[verb]!;
+            for (const name of patched) {
+                const own = hadOwn.get(name);
+                if (own === undefined) {
+                    delete router[name];
+                } else {
+                    router[name] = own;
                 }
             }
         }
@@ -357,11 +435,33 @@ export class ExpressRouter {
     }
 
     /**
+     * 보호된(`WITH()` 를 소비한) 라우트 등록 뒤에 보호 없는 라우트가 등록됐다면 던진다.
+     * 0.2.8 까지의 파일 전체 의미론으로 쓰인 파일이 업데이트 후 조용히 열리는(fail-open)
+     * 것을 막는 fail-closed 가드다. `new ExpressRouter({ withScope: 'route' })` 로 끈다.
+     */
+    private assertNoUnguardedAfterWith(): void {
+        if (this.withScopeRoute || this.unguardedAfterWith.length === 0) {
+            return;
+        }
+        throw new Error(
+            `[kusto] WITH() 로 보호된 라우트 뒤에 WITH() 없는 라우트가 등록되었습니다: ` +
+                `${this.unguardedAfterWith.join(', ')}. ` +
+                'v0.2.9 부터 WITH() 는 바로 다음 라우트 등록 1건에만 적용됩니다(이전에는 파일 전체). ' +
+                '파일 전체를 보호하려던 것이라면 USE()/MIDDLEWARE() 또는 디렉터리 middleware.ts 로 옮기세요. ' +
+                "라우트 단위 적용이 의도라면 new ExpressRouter({ withScope: 'route' }) 로 명시하세요.",
+        );
+    }
+
+    /**
      * @param options.tag 이 라우터(파일)의 모든 라우트에 적용할 기본 Swagger 그룹 태그.
      *                    개별 라우트가 tags 를 지정하면 그쪽이 우선한다.
      * @param options.description 위 태그의 설명(Swagger 그룹 헤더에 표시).
+     * @param options.withScope `'route'` 면 `WITH()` 가 라우트 단위임을 알고 쓴다는 명시 —
+     *                    보호된 라우트 뒤의 보호 없는 라우트를 `build()` 에서 거부하는 검사를 끈다.
+     *                    그 외 값(미지정 포함)은 검사를 켠다.
      */
-    constructor(options?: { tag?: string; description?: string }) {
+    constructor(options?: { tag?: string; description?: string; withScope?: 'route' }) {
+        this.withScopeRoute = options?.withScope === 'route';
         this.defaultTag = options?.tag;
         if (options?.tag && options?.description) {
             DocumentationGenerator.registerTag(options.tag, options.description);
@@ -660,7 +760,11 @@ export class ExpressRouter {
         const path: string = (options as { path?: string } | undefined)?.path ?? '/';
         const serialize = (options as { serialize?: ResponseSerializer<any> } | undefined)
             ?.serialize;
-        this.router.get(path, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.get(
+            path,
+            ...this.consumeWith('GET', path),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'GET',
@@ -695,7 +799,7 @@ export class ExpressRouter {
      */
     public HEAD(handler: HandlerFunction, options?: RouteDocOptions): ExpressRouter {
         const path: string = (options as { path?: string } | undefined)?.path ?? '/';
-        this.router.head(path, ...this.consumeWith(), this.wrapHandler(handler));
+        this.router.head(path, ...this.consumeWith('HEAD', path), this.wrapHandler(handler));
 
         this.registerRouteDoc('HEAD', path, { responseConfig: { 200: {} } }, options);
 
@@ -738,7 +842,11 @@ export class ExpressRouter {
             ?.serialize;
         this.assertNoPathSlugConflict(options);
         const slugPath = this.convertSlugsToPath(slug);
-        this.router.get(slugPath, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.get(
+            slugPath,
+            ...this.consumeWith('GET', slugPath),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'GET',
@@ -776,7 +884,11 @@ export class ExpressRouter {
         const path: string = (options as { path?: string } | undefined)?.path ?? '/';
         const serialize = (options as { serialize?: ResponseSerializer<any> } | undefined)
             ?.serialize;
-        this.router.post(path, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.post(
+            path,
+            ...this.consumeWith('POST', path),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'POST',
@@ -820,7 +932,11 @@ export class ExpressRouter {
             ?.serialize;
         this.assertNoPathSlugConflict(options);
         const slugPath = this.convertSlugsToPath(slug);
-        this.router.post(slugPath, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.post(
+            slugPath,
+            ...this.consumeWith('POST', slugPath),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'POST',
@@ -860,7 +976,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.single(keyName);
-        this.router.post('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.post(
+            '/',
+            ...this.consumeWith('POST', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'POST',
@@ -902,7 +1023,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.array(keyName, maxFileCount);
-        this.router.post('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.post(
+            '/',
+            ...this.consumeWith('POST', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'POST',
@@ -943,7 +1069,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.fields(fields);
-        this.router.post('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.post(
+            '/',
+            ...this.consumeWith('POST', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'POST',
@@ -983,7 +1114,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.any();
-        this.router.post('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.post(
+            '/',
+            ...this.consumeWith('POST', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'POST',
@@ -1022,7 +1158,11 @@ export class ExpressRouter {
         const path: string = (options as { path?: string } | undefined)?.path ?? '/';
         const serialize = (options as { serialize?: ResponseSerializer<any> } | undefined)
             ?.serialize;
-        this.router.put(path, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.put(
+            path,
+            ...this.consumeWith('PUT', path),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'PUT',
@@ -1062,7 +1202,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.single(keyName);
-        this.router.put('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.put(
+            '/',
+            ...this.consumeWith('PUT', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'PUT',
@@ -1104,7 +1249,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.array(keyName, maxFileCount);
-        this.router.put('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.put(
+            '/',
+            ...this.consumeWith('PUT', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'PUT',
@@ -1145,7 +1295,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.fields(fields);
-        this.router.put('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.put(
+            '/',
+            ...this.consumeWith('PUT', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'PUT',
@@ -1185,7 +1340,12 @@ export class ExpressRouter {
             defParamCharset: MULTIPART_PARAM_CHARSET,
         });
         const accpetFileType = upload.any();
-        this.router.put('/', ...this.consumeWith(), accpetFileType, this.wrapHandler(handler));
+        this.router.put(
+            '/',
+            ...this.consumeWith('PUT', '/'),
+            accpetFileType,
+            this.wrapHandler(handler),
+        );
 
         this.registerRouteDoc(
             'PUT',
@@ -1230,7 +1390,11 @@ export class ExpressRouter {
             ?.serialize;
         this.assertNoPathSlugConflict(options);
         const slugPath = this.convertSlugsToPath(slug);
-        this.router.put(slugPath, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.put(
+            slugPath,
+            ...this.consumeWith('PUT', slugPath),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'PUT',
@@ -1269,7 +1433,11 @@ export class ExpressRouter {
         const path: string = (options as { path?: string } | undefined)?.path ?? '/';
         const serialize = (options as { serialize?: ResponseSerializer<any> } | undefined)
             ?.serialize;
-        this.router.delete(path, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.delete(
+            path,
+            ...this.consumeWith('DELETE', path),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'DELETE',
@@ -1313,7 +1481,11 @@ export class ExpressRouter {
             ?.serialize;
         this.assertNoPathSlugConflict(options);
         const slugPath = this.convertSlugsToPath(slug);
-        this.router.delete(slugPath, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.delete(
+            slugPath,
+            ...this.consumeWith('DELETE', slugPath),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'DELETE',
@@ -1351,7 +1523,11 @@ export class ExpressRouter {
         const path: string = (options as { path?: string } | undefined)?.path ?? '/';
         const serialize = (options as { serialize?: ResponseSerializer<any> } | undefined)
             ?.serialize;
-        this.router.patch(path, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.patch(
+            path,
+            ...this.consumeWith('PATCH', path),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'PATCH',
@@ -1395,7 +1571,11 @@ export class ExpressRouter {
             ?.serialize;
         this.assertNoPathSlugConflict(options);
         const slugPath = this.convertSlugsToPath(slug);
-        this.router.patch(slugPath, ...this.consumeWith(), this.wrapHandler(handler, serialize));
+        this.router.patch(
+            slugPath,
+            ...this.consumeWith('PATCH', slugPath),
+            this.wrapHandler(handler, serialize),
+        );
 
         this.registerRouteDoc(
             'PATCH',
@@ -1416,7 +1596,7 @@ export class ExpressRouter {
      * @returns
      */
     public NOTFOUND(handler: HandlerFunction, _options?: object): ExpressRouter {
-        this.router.all('*', ...this.consumeWith(), this.wrapHandler(handler));
+        this.router.all('*', ...this.consumeWith('NOTFOUND', '*'), this.wrapHandler(handler));
         return this;
     }
 
@@ -1630,7 +1810,11 @@ export class ExpressRouter {
      * - Express 라우터에 등록할 미들웨어를 추가합니다
      */
     public MIDDLE_PROXY_ROUTE(options: ProxyOptions) {
-        this.router.use('/', ...this.consumeWith(), createProxyMiddleware(options));
+        this.router.use(
+            '/',
+            ...this.consumeWith('MIDDLE_PROXY_ROUTE', '/'),
+            createProxyMiddleware(options),
+        );
     }
 
     /**
@@ -1643,7 +1827,7 @@ export class ExpressRouter {
     public MIDDLE_PROXY_ROUTE_SLUG(slug: string[], options: ProxyOptions) {
         this.router.use(
             this.convertSlugsToPath(slug),
-            ...this.consumeWith(),
+            ...this.consumeWith('MIDDLE_PROXY_ROUTE', this.convertSlugsToPath(slug)),
             createProxyMiddleware(options),
         );
     }
@@ -1656,7 +1840,7 @@ export class ExpressRouter {
      * - Express의 정적 파일 서비스 미들웨어를 라우트 루트(/)에 추가합니다
      */
     public STATIC(staticPath: string, options?: any): ExpressRouter {
-        this.router.use('/', ...this.consumeWith(), static_(staticPath, options));
+        this.router.use('/', ...this.consumeWith('STATIC', '/'), static_(staticPath, options));
         return this;
     }
 
@@ -1670,7 +1854,11 @@ export class ExpressRouter {
      */
     public STATIC_SLUG(slug: string[], staticPath: string, options?: any): ExpressRouter {
         const slugPath = this.convertSlugsToPath(slug);
-        this.router.use(slugPath, ...this.consumeWith(), static_(staticPath, options));
+        this.router.use(
+            slugPath,
+            ...this.consumeWith('STATIC', slugPath),
+            static_(staticPath, options),
+        );
         return this;
     }
 
@@ -1728,7 +1916,7 @@ export class ExpressRouter {
             handler,
         );
         const path = options?.path ?? '/';
-        this.router.get(path, ...this.consumeWith(), ...middlewares);
+        this.router.get(path, ...this.consumeWith('GET', path), ...middlewares);
 
         this.registerRouteDoc(
             'GET',
@@ -1809,12 +1997,12 @@ export class ExpressRouter {
             this.router.get(
                 slugPath,
                 this.makeExactMatchMiddleware(slug),
-                ...this.consumeWith(),
+                ...this.consumeWith('GET', slugPath),
                 ...middlewares,
             );
         } else {
             // 기본 동작: 하위 경로도 매칭
-            this.router.get(slugPath, ...this.consumeWith(), ...middlewares);
+            this.router.get(slugPath, ...this.consumeWith('GET', slugPath), ...middlewares);
         }
 
         return this;
@@ -1865,7 +2053,7 @@ export class ExpressRouter {
             handler,
         );
         const path = options?.path ?? '/';
-        this.router.post(path, ...this.consumeWith(), ...middlewares);
+        this.router.post(path, ...this.consumeWith('POST', path), ...middlewares);
 
         this.registerRouteDoc(
             'POST',
@@ -1946,11 +2134,11 @@ export class ExpressRouter {
             this.router.post(
                 slugPath,
                 this.makeExactMatchMiddleware(slug),
-                ...this.consumeWith(),
+                ...this.consumeWith('POST', slugPath),
                 ...middlewares,
             );
         } else {
-            this.router.post(slugPath, ...this.consumeWith(), ...middlewares);
+            this.router.post(slugPath, ...this.consumeWith('POST', slugPath), ...middlewares);
         }
 
         return this;
@@ -2002,7 +2190,7 @@ export class ExpressRouter {
         );
 
         const path = options?.path ?? '/';
-        this.router.put(path, ...this.consumeWith(), ...middlewares);
+        this.router.put(path, ...this.consumeWith('PUT', path), ...middlewares);
 
         this.registerRouteDoc(
             'PUT',
@@ -2062,7 +2250,7 @@ export class ExpressRouter {
             handler,
         );
         const path = options?.path ?? '/';
-        this.router.delete(path, ...this.consumeWith(), ...middlewares);
+        this.router.delete(path, ...this.consumeWith('DELETE', path), ...middlewares);
 
         this.registerRouteDoc(
             'DELETE',
@@ -2123,7 +2311,7 @@ export class ExpressRouter {
         );
 
         const path = options?.path ?? '/';
-        this.router.patch(path, ...this.consumeWith(), ...middlewares);
+        this.router.patch(path, ...this.consumeWith('PATCH', path), ...middlewares);
 
         this.registerRouteDoc(
             'PATCH',
@@ -2204,12 +2392,12 @@ export class ExpressRouter {
             this.router.patch(
                 slugPath,
                 this.makeExactMatchMiddleware(slug),
-                ...this.consumeWith(),
+                ...this.consumeWith('PATCH', slugPath),
                 ...middlewares,
             );
         } else {
             // 기본 동작: 하위 경로도 매칭
-            this.router.patch(slugPath, ...this.consumeWith(), ...middlewares);
+            this.router.patch(slugPath, ...this.consumeWith('PATCH', slugPath), ...middlewares);
         }
 
         return this;
@@ -2233,7 +2421,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.patch(
             new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
-            ...this.consumeWith(),
+            ...this.consumeWith('PATCH', exactPath),
             ...middlewares,
         );
 
@@ -2255,7 +2443,7 @@ export class ExpressRouter {
     ): ExpressRouter {
         const middlewares = CustomRequestHandler.withValidation(requestConfig, handler);
 
-        this.router.get('/', ...this.consumeWith(), ...middlewares);
+        this.router.get('/', ...this.consumeWith('GET', '/'), ...middlewares);
 
         this.registerRouteDoc('GET', '/', {
             requestConfig,
@@ -2274,7 +2462,7 @@ export class ExpressRouter {
         handler: ValidatedHandlerFunction<TConfig>,
     ): ExpressRouter {
         const middlewares = CustomRequestHandler.withValidation(requestConfig, handler);
-        this.router.post('/', ...this.consumeWith(), ...middlewares);
+        this.router.post('/', ...this.consumeWith('POST', '/'), ...middlewares);
 
         this.registerRouteDoc('POST', '/', {
             requestConfig,
@@ -2304,7 +2492,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.get(
             new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
-            ...this.consumeWith(),
+            ...this.consumeWith('GET', exactPath),
             ...middlewares,
         );
 
@@ -2335,7 +2523,7 @@ export class ExpressRouter {
 
         this.router.post(
             new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
-            ...this.consumeWith(),
+            ...this.consumeWith('POST', exactPath),
             ...middlewares,
         );
 
@@ -2413,12 +2601,12 @@ export class ExpressRouter {
             this.router.put(
                 slugPath,
                 this.makeExactMatchMiddleware(slug),
-                ...this.consumeWith(),
+                ...this.consumeWith('PUT', slugPath),
                 ...middlewares,
             );
         } else {
             // 기본 동작: 하위 경로도 매칭
-            this.router.put(slugPath, ...this.consumeWith(), ...middlewares);
+            this.router.put(slugPath, ...this.consumeWith('PUT', slugPath), ...middlewares);
         }
 
         return this;
@@ -2442,7 +2630,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.put(
             new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
-            ...this.consumeWith(),
+            ...this.consumeWith('PUT', exactPath),
             ...middlewares,
         );
 
@@ -2520,12 +2708,12 @@ export class ExpressRouter {
             this.router.delete(
                 slugPath,
                 this.makeExactMatchMiddleware(slug),
-                ...this.consumeWith(),
+                ...this.consumeWith('DELETE', slugPath),
                 ...middlewares,
             );
         } else {
             // 기본 동작: 하위 경로도 매칭
-            this.router.delete(slugPath, ...this.consumeWith(), ...middlewares);
+            this.router.delete(slugPath, ...this.consumeWith('DELETE', slugPath), ...middlewares);
         }
 
         return this;
@@ -2549,7 +2737,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.delete(
             new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
-            ...this.consumeWith(),
+            ...this.consumeWith('DELETE', exactPath),
             ...middlewares,
         );
 
@@ -2718,7 +2906,7 @@ export class ExpressRouter {
         // CRUD() 한 번의 호출이 여러 router.<verb>() 등록으로 펼쳐진다 — WITH() 가 앞에
         // 있었다면 "다음 라우트 등록"은 CRUD 가 만드는 라우트 전체로 해석한다(개별
         // 액션만 거르고 싶다면 기존 options.middleware.{index,show,...} 를 쓴다).
-        this.withQueueAppliedDuring(() => {
+        this.withQueueAppliedDuring(`CRUD ${String(modelName)}`, () => {
             new CrudRouteBuilder(this as RouterContext).build(
                 databaseName,
                 modelName as string,
@@ -2795,6 +2983,12 @@ export class ExpressRouter {
         'basePath',
         'schemaRegistry',
         'schemaAnalyzer',
+        'defaultTag',
+        'pendingWith',
+        'withScopeRoute',
+        'withGuardSeen',
+        'unguardedAfterWith',
+        'withRegistrationDepth',
     ]);
 
     /**
@@ -2839,7 +3033,7 @@ export class ExpressRouter {
             // 붙는다. impl() 은 built-in 동사 메서드가 아니라 원시 `ctx.router` 를
             // 직접 쓰므로, consumeWith() 를 스스로 부를 수 없다 — 대신 여기서 대신
             // 소비해 impl 실행 동안 router 등록 메서드에 임시로 끼워 넣는다.
-            this.withQueueAppliedDuring(() => {
+            this.withQueueAppliedDuring(name, () => {
                 impl(this as unknown as RouterContext, ...args);
             });
             return this;
@@ -2856,6 +3050,7 @@ export class ExpressRouter {
 
     public build(): Router {
         this.assertNoPendingWith();
+        this.assertNoUnguardedAfterWith();
         const router = this.router;
 
         // ExpressRouter 인스턴스의 참조를 통해 setBasePath 호출이 가능하도록 함

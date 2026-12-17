@@ -1007,6 +1007,7 @@ export class CrudRouteBuilder {
         req: any,
         res: any,
         isUpdate: boolean = false,
+        primaryKey: string = DEFAULT_PRIMARY_KEY,
     ): boolean {
         // 리소스 객체 구조 검증
         if (!data || typeof data !== 'object') {
@@ -1065,8 +1066,11 @@ export class CrudRouteBuilder {
                 return false;
             }
 
-            // URL의 ID와 본문의 ID 일치 검증
-            const urlId = req.params.id || req.params.identifier;
+            // URL의 ID와 본문의 ID 일치 검증.
+            // 업데이트 라우트는 `/:${primaryKey}` 로 등록되므로 그 파라미터를 먼저 본다 — 라우터가
+            // mergeParams 라 부모 폴더의 `[id]` 도 req.params.id 로 보이고, 커스텀 primaryKey 일 때
+            // req.params.id 를 먼저 보면 본문 id 를 부모 id 와 비교해 400 ID_MISMATCH 가 난다.
+            const urlId = req.params[primaryKey] ?? req.params.id ?? req.params.identifier;
             if (urlId && data.id !== urlId) {
                 const errorResponse = this.formatJsonApiError(
                     new CrudClientError(
@@ -1604,7 +1608,16 @@ export class CrudRouteBuilder {
                 const expectedType = options?.resourceType || routeResourceType;
 
                 // JSON:API 리소스 구조 검증
-                if (!this.validateJsonApiResource(requestData, expectedType, req, res, true)) {
+                if (
+                    !this.validateJsonApiResource(
+                        requestData,
+                        expectedType,
+                        req,
+                        res,
+                        true,
+                        primaryKey,
+                    )
+                ) {
                     return;
                 }
 

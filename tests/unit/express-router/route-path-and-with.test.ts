@@ -108,8 +108,8 @@ describe('ExpressRouter 라우트 API (라우터 단독)', () => {
         expect(res.body.params.boardId).toBe('b1');
     });
 
-    it('WITH() 는 바로 다음 라우트 1건에만 붙는다', async () => {
-        const router = new ExpressRouter();
+    it("withScope: 'route' 면 WITH() 는 바로 다음 라우트 1건에만 붙고 뒤의 무보호 라우트도 허용된다", async () => {
+        const router = new ExpressRouter({ withScope: 'route' });
         router
             .WITH('mwA' as any)
             .GET(ok, { path: '/a' })
@@ -143,7 +143,7 @@ describe('ExpressRouter 라우트 API (라우터 단독)', () => {
             DependencyInjector: { getInstance: () => injector },
         }));
         const Router = loadExpressRouter();
-        const router = new Router();
+        const router = new Router({ withScope: 'route' });
         router
             .WITH('first' as any)
             .WITH('second' as any)
@@ -159,6 +159,102 @@ describe('ExpressRouter 라우트 API (라우터 단독)', () => {
         const router = new ExpressRouter();
         router.GET(ok).WITH('mwA' as any);
         expect(() => router.build()).toThrow(/\[kusto\] WITH\(\)/);
+    });
+
+    it('보호된 라우트 뒤의 WITH() 없는 라우트는 build() 에서 거부된다 (fail closed)', () => {
+        const router = new ExpressRouter();
+        router
+            .WITH('mwA' as any)
+            .GET(ok, { path: '/a' })
+            .GET(ok, { path: '/b' })
+            .POST(ok);
+        let message = '';
+        try {
+            router.build();
+        } catch (e: any) {
+            message = e.message;
+        }
+        expect(message).toMatch(/^\[kusto\]/);
+        expect(message).toContain('GET /b');
+        expect(message).toContain('POST /');
+        expect(message).not.toContain('GET /a');
+        expect(message).toContain('withScope');
+        expect(message).toContain('USE()');
+        expect(message).toContain('middleware.ts');
+    });
+
+    it('첫 보호 라우트보다 앞에 등록된 무보호 라우트는 허용된다', async () => {
+        const router = new ExpressRouter();
+        router
+            .GET(ok, { path: '/public' })
+            .WITH('mwA' as any)
+            .GET(ok, { path: '/a' })
+            .WITH('mwA' as any)
+            .POST(ok, { path: '/a' });
+        const app = appWith(router.build());
+        const pub = await request(app).get('/public');
+        const a = await request(app).get('/a');
+        expect(pub.headers['x-mw-a']).toBeUndefined();
+        expect(a.headers['x-mw-a']).toBe('1');
+    });
+
+    it('USE()/MIDDLEWARE() 는 라우트 등록이 아니라 검사에 영향을 주지 않는다', () => {
+        const router = new ExpressRouter();
+        router
+            .WITH('mwA' as any)
+            .GET(ok, { path: '/a' })
+            .USE((_req: any, _res: any, next: any) => next());
+        expect(() => router.build()).not.toThrow();
+    });
+
+    describe('확장 메서드', () => {
+        afterEach(() => ExpressRouter.clearExtensionMethods());
+
+        it('WITH() 뒤 확장 메서드는 생성 라우트에 큐를 붙이고, head 등록에도 붙는다', async () => {
+            ExpressRouter.registerMethod('GET_EXT', (ctx: any, p: string) => {
+                ctx.router.get(p, (_req: any, res: any) => res.status(200).end());
+                // head 단독 경로: GET 폴백이 아니라 패치된 router.head 가 큐를 붙였는지 본다
+                ctx.router.head(`${p}-head`, (_req: any, res: any) => res.status(204).end());
+            });
+            const router = new ExpressRouter();
+            router.WITH('mwA' as any).GET_EXT('/e');
+            const app = appWith(router.build());
+            expect((await request(app).get('/e')).headers['x-mw-a']).toBe('1');
+            const head = await request(app).head('/e-head');
+            expect(head.status).toBe(204);
+            expect(head.headers['x-mw-a']).toBe('1');
+        });
+
+        it('무보호 확장 호출이 보호된 라우트 뒤에 오면 확장 이름으로 거부된다', () => {
+            ExpressRouter.registerMethod('GET_EXT', (ctx: any) => {
+                ctx.router.get('/e', ok);
+            });
+            const router = new ExpressRouter();
+            router
+                .WITH('mwA' as any)
+                .GET(ok, { path: '/a' })
+                .GET_EXT();
+            expect(() => router.build()).toThrow(/GET_EXT/);
+        });
+
+        it('큐가 있는 동안 확장이 router.route() 를 쓰면 던진다', () => {
+            ExpressRouter.registerMethod('ROUTE_EXT', (ctx: any) => {
+                ctx.router.route('/r').get(ok);
+            });
+            const router = new ExpressRouter();
+            expect(() => router.WITH('mwA' as any).ROUTE_EXT()).toThrow(
+                /\[kusto\] ROUTE_EXT: router\.route\(\)/,
+            );
+        });
+
+        it('큐가 비어 있으면 확장의 router.route() 는 그대로 동작한다', async () => {
+            ExpressRouter.registerMethod('ROUTE_EXT', (ctx: any) => {
+                ctx.router.route('/r').get(ok);
+            });
+            const router = new ExpressRouter();
+            router.ROUTE_EXT();
+            expect((await request(appWith(router.build())).get('/r')).status).toBe(200);
+        });
     });
 
     it('POST_SINGLE_FILE 은 UTF-8 파일명을 그대로 보존한다', async () => {
@@ -211,5 +307,41 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
         expect(index.headers['x-mw-a']).toBe('1');
         expect(show.status).toBe(200);
         expect(show.headers['x-mw-a']).toBe('1');
+    });
+
+    it('WITH().CRUD() 뒤의 무보호 라우트는 build() 에서 거부된다', () => {
+        applyPrismaManagerMock(fixture);
+        mockInjectorWithMwA();
+        const Router = loadExpressRouter();
+        const router = new Router();
+        router
+            .WITH('mwA' as any)
+            .CRUD('default' as any, 'User' as any)
+            .GET(ok, { path: '/x' });
+        expect(() => router.build()).toThrow(/GET \/x/);
+    });
+
+    it('부모 경로에 :id 가 있어도 커스텀 primaryKey 로 등록된 CRUD 업데이트는 PK 파라미터로 ID 를 대조한다', async () => {
+        applyPrismaManagerMock(fixture);
+        mockInjectorWithMwA();
+        const Router = loadExpressRouter();
+
+        await fixture.prisma.user.create({
+            data: { id: 'u1', email: 'alice-key', name: 'Alice' },
+        });
+
+        const router = new Router();
+        router.CRUD('default' as any, 'User' as any, { primaryKey: 'email' });
+        const app = express();
+        app.use(express.json({ type: ['application/json', 'application/vnd.api+json'] }));
+        app.use('/parents/:id/users', router.build());
+
+        const res = await request(app)
+            .patch('/parents/p9/users/alice-key')
+            .send({ data: { type: 'users', id: 'alice-key', attributes: { name: 'Bob' } } })
+            .set('Content-Type', 'application/vnd.api+json');
+        expect(res.status).toBe(200);
+        const updated = await fixture.prisma.user.findUnique({ where: { email: 'alice-key' } });
+        expect(updated.name).toBe('Bob');
     });
 });

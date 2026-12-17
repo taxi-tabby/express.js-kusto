@@ -272,6 +272,21 @@ router
 - `WITH()` 가 큐에 쌓은 미들웨어는 다음 라우트 등록(동사 · `*_SLUG` · `*_VALIDATED` · `*_FILE` · `NOTFOUND` · `STATIC*` · `MIDDLE_PROXY_ROUTE*` · 확장 메서드)이 통째로 소비합니다.
 - `CRUD()` 와 확장 메서드(예: `GET_REACT`)는 한 번의 호출로 여러 라우트를 만들므로, 앞선 `WITH()` 는 **생성되는 라우트 전체**에 붙습니다. CRUD 의 특정 액션만 거르려면 `options.middleware.{index,show,...}` 를 씁니다.
 - 어떤 라우트에도 소비되지 않은 `WITH()` 가 남은 채 `build()` 하면 `[kusto] WITH() ...` 에러를 던집니다(조용히 사라지는 가드를 부팅 실패로 바꿈).
+- **보호된 라우트 뒤의 무보호 라우트는 `build()` 에서 거부됩니다(fail closed).** 0.2.8 까지 쓰인 `router.WITH('authJwtRequired').GET(a).POST(b)` 같은 파일은 업데이트 후 `b` 가 조용히 인증을 잃게 되므로, 한 라우터에서 `WITH()` 를 소비한 라우트 등록 **뒤에** `WITH()` 없이 등록된 라우트가 있으면 `build()` 가 `[kusto] ...` 에러로 그 라우트들(`POST /` 처럼 `METHOD 경로`, CRUD 는 `CRUD <모델>`, 확장은 메서드 이름)을 나열합니다. 해결은 둘 중 하나입니다.
+  - 파일 전체를 보호하려던 것이면 → `USE()`/`MIDDLEWARE()` 또는 폴더 `middleware.ts` 로 옮깁니다(아래 4-1).
+  - 정말 라우트 단위가 의도라면 → `new ExpressRouter({ withScope: 'route' })` 로 명시해 검사를 끕니다.
+  - 첫 보호 라우트보다 **앞에** 등록된 무보호 라우트는 검사 대상이 아닙니다. `USE()`/`MIDDLEWARE()`/`USE_HANDLER()` 는 라우트 등록으로 세지 않으며, `CRUD()`/확장 메서드 호출은 1건으로 셉니다.
+- `STATIC` / `STATIC_SLUG` / `MIDDLE_PROXY_ROUTE*` 는 `router.use()` 기반이라 그 경로 접두사로 들어오는 **모든 요청**에 먼저 실행됩니다. 따라서 그 앞의 `WITH()` 는 정적 파일이나 프록시가 처리하지 않고 **뒤 라우트로 흘러가는 요청에도** 적용됩니다(덜 막는 쪽이 아니라 더 막는 쪽 — fail closed).
+- `CRUD()`/확장 메서드가 `WITH()` 큐를 받은 상태에서 내부적으로 `router.route(path)` 를 직접 쓰면 큐를 붙일 수 없으므로 `[kusto] ...` 에러를 던집니다(`router.<verb>(path, ...)` 를 쓰세요).
+
+```typescript
+// 라우트 단위 WITH() 가 의도일 때 — 보호 없는 라우트가 보호된 라우트 뒤에 와도 허용
+const router = new ExpressRouter({ withScope: 'route' });
+router
+    .WITH('authJwtRequired')
+    .POST(createHandler)                       // 보호
+    .GET(publicListHandler, { path: '/public' }); // 의도적으로 공개
+```
 
 #### 4-1. 파일 전체에 미들웨어 걸기 — `USE()` / `middleware.ts`
 
@@ -1026,7 +1041,7 @@ router
 
 - **`USE`** - Express 기본 미들웨어를 등록합니다. 즉시 `router.use()` 되므로 그 뒤에 등록되는 라우트 전체에 적용됩니다(파일 전체 미들웨어의 자리).
 - **`MIDDLEWARE`** - 커스텀(6-인자 프레임워크) 미들웨어 함수를 등록합니다. 적용 범위는 `USE` 와 같습니다.
-- **`WITH`** - Injectable 미들웨어를 **바로 다음 라우트 등록 1건**에 붙입니다 (의존성 주입 지원). 첫 인자는 `injectable/` 에 등록된 미들웨어의 이름 문자열, 두 번째 인자는 옵션. arrow function 직접 전달은 지원하지 않음. 연속 `WITH()` 는 같은 라우트에 순서대로 붙고, `CRUD()`/확장 메서드 앞이면 생성 라우트 전체에 붙으며, 소비되지 않은 채 `build()` 하면 에러를 던집니다.
+- **`WITH`** - Injectable 미들웨어를 **바로 다음 라우트 등록 1건**에 붙입니다 (의존성 주입 지원). 첫 인자는 `injectable/` 에 등록된 미들웨어의 이름 문자열, 두 번째 인자는 옵션. arrow function 직접 전달은 지원하지 않음. 연속 `WITH()` 는 같은 라우트에 순서대로 붙고, `CRUD()`/확장 메서드 앞이면 생성 라우트 전체에 붙으며, 소비되지 않은 채 `build()` 하면 에러를 던집니다. 보호된 라우트 뒤에 무보호 라우트가 오면 `build()` 가 거부합니다(`new ExpressRouter({ withScope: 'route' })` 로 명시하면 허용).
 - **`USE_HANDLER`** _(deprecated)_ — `HandlerFunction` 타입의 미들웨어를 등록한다. next 함수가 없어 다음으로 넘어가지 못하므로 일반적으로 사용하지 않는다. 대부분의 경우 `MIDDLEWARE` 또는 `USE` 를 사용한다.
 
 ### 프록시 및 정적 파일 메서드

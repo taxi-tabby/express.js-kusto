@@ -206,15 +206,20 @@ router
 - 여러 라우트를 보호하려면 각 라우트 앞에 `WITH()` 를 다시 씁니다.
 - `CRUD()` 나 확장 메서드(예: `GET_REACT`) 앞의 `WITH()` 는 그 호출이 생성하는 라우트 전체에 붙습니다.
 - 소비되지 않은 `WITH()` 가 남은 채 `build()` 하면 `[kusto] WITH() ...` 에러가 납니다.
+- `WITH()` 로 보호된 라우트 **뒤에** `WITH()` 없는 라우트가 등록되면 `build()` 가 그 라우트를 나열하며 에러를 던집니다(fail closed — 0.2.8 의 파일 전체 의미론으로 쓰인 파일이 업데이트 후 조용히 열리지 않게). 라우트 단위가 의도라면 `new ExpressRouter({ withScope: 'route' })` 로 명시합니다.
 - **파일/폴더 전체**에 걸고 싶다면 `WITH()` 대신 폴더의 `middleware.ts` 또는 파일 맨 앞의 `USE()`/`MIDDLEWARE()` 를 씁니다(자세한 내용은 [라우팅 시스템](./02-routing-system.md) 의 "파일 전체에 미들웨어 걸기").
 
 ```typescript
 router
+    .GET(publicHandler, { path: '/public' }) // WITH() 없음 → 인증 미적용 (보호 라우트보다 앞이라 허용)
     .WITH('authJwtRequired')
     .GET(listHandler)            // 인증 적용
     .WITH('authJwtRequired')
-    .POST(createHandler)         // 인증 적용
-    .GET(publicHandler, { path: '/public' }); // WITH() 없음 → 인증 미적용
+    .POST(createHandler);        // 인증 적용
+
+// 보호 라우트 뒤에 공개 라우트를 두려면 의도를 명시한다
+const scoped = new ExpressRouter({ withScope: 'route' });
+scoped.WITH('authJwtRequired').POST(createHandler).GET(publicHandler, { path: '/public' });
 ```
 
 ### Injectable 모듈 접근 방법

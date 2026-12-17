@@ -129,7 +129,10 @@ export class RequestHandler {
 
             // Body 검증
             if (config.body) {
-                const bodyResult = Validator.validateBody(req.body, config.body);
+                // Express 5 / body-parser 2: 본문이 없거나 Content-Type 이 파서와 맞지 않으면
+                // `req.body` 는 `{}` 가 아니라 undefined 다. 빈 본문으로 보고 검증해 필수 필드는
+                // 422 로 거절한다(undefined 를 그대로 넘기면 필드 접근에서 TypeError → 500).
+                const bodyResult = Validator.validateBody(req.body ?? {}, config.body);
                 if (!bodyResult.isValid) {
                     errors.push(...bodyResult.errors.map((err) => ({ ...err, source: 'body' })));
                 } else {

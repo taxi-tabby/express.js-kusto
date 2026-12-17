@@ -22,6 +22,24 @@ export function kustoInitMiddleware(req: Request, _res: Response, next: NextFunc
 }
 
 /**
+ * 에러가 명시한 HTTP 상태(`statusCode` → `status`)를 고른다. 4xx/5xx 정수가 아니면 500.
+ *
+ * Express 5 의 `res.status()` 는 100–999 정수가 아니면 던진다. 라이브러리가 문자열이나 범위 밖
+ * 값을 `status` 로 붙인 에러가 오면, 에러 핸들러 자신이 던져 JSON:API 본문 대신 Express 기본
+ * HTML 핸들러로 새어 나간다. 에러 응답으로 의미가 있는 범위(400–599)만 존중한다.
+ */
+function errorStatusOf(err: unknown): number {
+    const e = err as { statusCode?: unknown; status?: unknown } | undefined;
+    const candidate = e?.statusCode ?? e?.status;
+    return typeof candidate === 'number' &&
+        Number.isInteger(candidate) &&
+        candidate >= 400 &&
+        candidate <= 599
+        ? candidate
+        : 500;
+}
+
+/**
  * 전역 에러 핸들러(4-arg). 라우트 등록 이후 맨 뒤에 마운트된다(Core 가 처리).
  *
  * 에러가 명시한 HTTP 상태를 존중하고, ErrorHandler 를 경유해 NODE_ENV 기준으로 민감정보를
@@ -50,10 +68,7 @@ export function globalErrorMiddleware(
         res.status(err.status).json(rejectionToBody(err));
         return;
     }
-    const status =
-        (err as { statusCode?: number; status?: number })?.statusCode ??
-        (err as { status?: number })?.status ??
-        500;
+    const status = errorStatusOf(err);
     const body = ErrorHandler.handleError(err, {
         format: ErrorResponseFormat.JSON_API,
         context: { path: req.originalUrl, method: req.method, status },

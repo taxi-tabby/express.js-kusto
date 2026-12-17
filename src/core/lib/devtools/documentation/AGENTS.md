@@ -35,7 +35,7 @@ documentation/
 - **Depends on**: none (pure types).
 
 ### pathConverter.ts
-- **Role**: converts an Express router path to an OpenAPI path (`:foo` → `{foo}`), and derives the Swagger group tag and a stable `operationId` from the path. Strips the capture groups of regex parameters via normalization.
+- **Role**: converts an Express router path to an OpenAPI path (`:foo` → `{foo}`; Express 5 wildcards `*foo` / `{*foo}` → `{foo}` with `isWildcard`; legacy `:foo*` → `{foo}` with `isWildcard` and `:foo(regex)` → `{foo}` with `pattern`, so no `*`/`(` leaks into the OpenAPI path), and derives the Swagger group tag and a stable `operationId` from the path. Strips the capture groups of regex parameters via normalization.
 - **Main exports**: `PathConversionResult` (interface), `toOpenApiPath()`, `deriveResourceTag()`, `deriveOperationId()`.
 - **Depends on**: none (pure functions).
 

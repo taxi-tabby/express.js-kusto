@@ -12,12 +12,12 @@ describe('convertFolderToUrlSegment', () => {
         expect(convertFolderToUrlSegment('[userId]')).toBe(':userId');
     });
 
-    it('[^paramName] 패턴일 때 정규식 제약이 있는 :paramName([^/]+) 으로 변환된다', () => {
-        expect(convertFolderToUrlSegment('[^slug]')).toBe(':slug([^/]+)');
+    it('[^paramName] 패턴일 때 한 세그먼트 :paramName 으로 변환된다 (Express 5 는 문자열 경로의 정규식을 거부)', () => {
+        expect(convertFolderToUrlSegment('[^slug]')).toBe(':slug');
     });
 
-    it('..[^paramName] 패턴일 때 wildcard :paramName* 으로 변환된다', () => {
-        expect(convertFolderToUrlSegment('..[^path]')).toBe(':path*');
+    it('..[^paramName] 패턴일 때 Express 5 와일드카드 *paramName 으로 변환된다', () => {
+        expect(convertFolderToUrlSegment('..[^path]')).toBe('*path');
     });
 
     it('빈 문자열이 들어올 때 빈 문자열을 반환한다', () => {

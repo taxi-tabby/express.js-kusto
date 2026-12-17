@@ -226,6 +226,15 @@ import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
  */
 const MULTIPART_PARAM_CHARSET = 'utf8';
 
+/**
+ * Express 5(path-to-regexp v8) 경로 문법. v8 은 이름 없는 `*` 와 문자열 경로 안의 `?`·`(`·`)` 를
+ * 거부한다 — 와일드카드에는 반드시 이름이 있어야 하고, 그 값은 세그먼트 배열(`string[]`)이다.
+ *  - `SLUG_WILDCARD_PATH`: 슬러그 `'*'` — 한 개 이상의 세그먼트(`req.params.wildcard`).
+ *  - `NOTFOUND_PATH`: `{...}` 가 선택 그룹이라 마운트 루트 `/` 와 모든 깊은 경로에 매치한다.
+ */
+const SLUG_WILDCARD_PATH = '/*wildcard';
+const NOTFOUND_PATH = '/{*notFound}';
+
 /** 라우트에 선택적으로 붙이는 OpenAPI 문서 메타데이터(verb 옵션 인자로 전달). */
 export interface RouteDocOptions {
     /** Swagger operation summary(한 줄 요약). 미지정 시 "<METHOD> <path>". */
@@ -714,13 +723,26 @@ export class ExpressRouter {
     /**
      * # convertSlugsToPath - 슬러그를 경로로 변환하는 헬퍼
      * 슬러그 배열을 Express 경로 형식으로 변환
+     * 슬러그 `'*'` 는 Express 5(path-to-regexp v8) 의 이름 있는 와일드카드 `/*wildcard` 가 된다 —
+     * 한 개 이상의 세그먼트에 매치하고 `req.params.wildcard` 는 `string[]` 이다. (v8 은 이름 없는
+     * `*` 를 거부한다.)
      * @param slugs - 슬러그 배열
      * @returns 변환된 경로 문자열
      */
     private convertSlugsToPath(slugs: string[]): string {
-        const pathSegments = slugs.map((slug) => (slug === '*' ? '*' : `/:${slug}`));
+        const pathSegments = slugs.map((slug) => (slug === '*' ? SLUG_WILDCARD_PATH : `/:${slug}`));
         const path = pathSegments.join('');
         return path;
+    }
+
+    /**
+     * `*_SLUG_VALIDATED_EXACT` 계열의 RegExp 경로. Express 5 도 RegExp 경로는 그대로 받는다.
+     * `:name` → 한 세그먼트 캡처, `/*wildcard` → 한 개 이상의 세그먼트 캡처. 캡처는 이름이 없어
+     * `req.params[0]`, `req.params[1]`, … 로 읽힌다(Express 4 와 같다).
+     */
+    private toExactRegExp(exactPath: string): RegExp {
+        const source = exactPath.replace(/\/\*\w+/g, '/(.+)').replace(/:\w+/g, '([^/]+)');
+        return new RegExp(`^${source}$`);
     }
 
     /**
@@ -1591,12 +1613,18 @@ export class ExpressRouter {
 
     /**
      * # NOTFOUND
+     * 이 라우터 마운트 아래의 모든 메서드·경로(마운트 루트 포함)를 잡는 catch-all.
+     * 경로는 `NOTFOUND_PATH`(`/{*notFound}`) — Express 5 는 `'*'` 문자열 경로를 거부한다.
      * @param handler
      * @param options
      * @returns
      */
     public NOTFOUND(handler: HandlerFunction, _options?: object): ExpressRouter {
-        this.router.all('*', ...this.consumeWith('NOTFOUND', '*'), this.wrapHandler(handler));
+        this.router.all(
+            NOTFOUND_PATH,
+            ...this.consumeWith('NOTFOUND', NOTFOUND_PATH),
+            this.wrapHandler(handler),
+        );
         return this;
     }
 
@@ -2420,7 +2448,7 @@ export class ExpressRouter {
 
         const exactPath = this.convertSlugsToPath(slug);
         this.router.patch(
-            new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
+            this.toExactRegExp(exactPath),
             ...this.consumeWith('PATCH', exactPath),
             ...middlewares,
         );
@@ -2491,7 +2519,7 @@ export class ExpressRouter {
         // 정확한 경로 매칭을 위해 '$' 앵커 사용하는 대신 정규식 패턴으로 처리
         const exactPath = this.convertSlugsToPath(slug);
         this.router.get(
-            new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
+            this.toExactRegExp(exactPath),
             ...this.consumeWith('GET', exactPath),
             ...middlewares,
         );
@@ -2522,7 +2550,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
 
         this.router.post(
-            new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
+            this.toExactRegExp(exactPath),
             ...this.consumeWith('POST', exactPath),
             ...middlewares,
         );
@@ -2629,7 +2657,7 @@ export class ExpressRouter {
 
         const exactPath = this.convertSlugsToPath(slug);
         this.router.put(
-            new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
+            this.toExactRegExp(exactPath),
             ...this.consumeWith('PUT', exactPath),
             ...middlewares,
         );
@@ -2736,7 +2764,7 @@ export class ExpressRouter {
 
         const exactPath = this.convertSlugsToPath(slug);
         this.router.delete(
-            new RegExp(`^${exactPath.replace(/:\w+/g, '([^/]+)')}$`),
+            this.toExactRegExp(exactPath),
             ...this.consumeWith('DELETE', exactPath),
             ...middlewares,
         );

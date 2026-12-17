@@ -317,9 +317,10 @@ export function convertToVirtualPath(filePath: string): string {
 }
 
 /**
- * 폴더명 segment 를 Express URL segment 로 변환.
- * `..[^name]` → `:name*` (wildcard)
- * `[^name]` → `:name([^/]+)` (regex 제약)
+ * 폴더명 segment 를 Express URL segment 로 변환 (Express 5 / path-to-regexp v8 문법).
+ * `..[^name]` → `*name` (wildcard — 한 개 이상의 세그먼트, `req.params.name` 은 `string[]`)
+ * `[^name]` → `:name` (한 세그먼트. v8 은 문자열 경로 안의 정규식 `([^/]+)` 를 거부하며,
+ *   `:name` 이 이미 `/` 를 넘지 않는 한 세그먼트라 같은 의미다)
  * `[name]` → `:name` (named param)
  * 그 외는 그대로 반환.
  *
@@ -331,8 +332,8 @@ export function convertFolderToUrlSegment(folder: string): string {
     const dynamicMatch = folder.match(ROUTE_PATTERNS.dynamic);
     const namedMatch = folder.match(ROUTE_PATTERNS.namedParam);
 
-    if (regexMatch) return `:${regexMatch[1]}([^/]+)`;
-    if (dynamicMatch) return `:${dynamicMatch[1]}*`;
+    if (regexMatch) return `:${regexMatch[1]}`;
+    if (dynamicMatch) return `*${dynamicMatch[1]}`;
     if (namedMatch) return `:${namedMatch[1]}`;
     return folder;
 }

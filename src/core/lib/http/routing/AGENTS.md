@@ -2,6 +2,8 @@
 
 The entry sub-tier of the http tier, providing a fluent route builder, folder-convention-based route auto-discovery, framework middleware wrapping, and a dependency-free reverse proxy.
 
+**Express 5 (0.2.9).** Every string path registered here follows path-to-regexp v8 syntax: wildcards must be named (`/*name`, value is `string[]`), optional parts use `{...}`, and a bare `*`, `?`, or inline regex `(...)` in a string path throws at registration. RegExp paths are still accepted.
+
 ## Structure
 
 ```
@@ -22,9 +24,9 @@ The framework's core public routing API. Defines routes via method chaining and 
 
 - **Key exports**:
   - `class ExpressRouter` — constructor `new ExpressRouter({ tag?, description?, withScope? })` (`withScope: 'route'` disables the fail-closed unguarded-after-`WITH()` build check; any other value keeps it on). Methods:
-    - HTTP verb: `GET` / `POST` / `PUT` / `PATCH` / `DELETE` / `HEAD` / `NOTFOUND`. `HEAD(handler, options?)` registers an explicit HEAD handler (no `serialize`; must be registered before the GET for the same path, since a GET route registered first also answers HEAD)
-    - `_SLUG` variants: `GET_SLUG` / `POST_SLUG` / `PUT_SLUG` / `PATCH_SLUG` / `DELETE_SLUG` (+ `MIDDLE_PROXY_ROUTE_SLUG` / `STATIC_SLUG`)
-    - `_VALIDATED` family: `GET_VALIDATED` / `POST_VALIDATED` / `PUT_VALIDATED` / `PATCH_VALIDATED` / `DELETE_VALIDATED` and each `_SLUG_VALIDATED` (+ `_EXACT`) variant
+    - HTTP verb: `GET` / `POST` / `PUT` / `PATCH` / `DELETE` / `HEAD` / `NOTFOUND`. `NOTFOUND` registers `router.all(NOTFOUND_PATH)` with `NOTFOUND_PATH = '/{*notFound}'` (matches the mount root and every deeper path; its fail-closed label is `NOTFOUND /{*notFound}`). `HEAD(handler, options?)` registers an explicit HEAD handler (no `serialize`; must be registered before the GET for the same path, since a GET route registered first also answers HEAD)
+    - `_SLUG` variants: `GET_SLUG` / `POST_SLUG` / `PUT_SLUG` / `PATCH_SLUG` / `DELETE_SLUG` (+ `MIDDLE_PROXY_ROUTE_SLUG` / `STATIC_SLUG`). `convertSlugsToPath` maps each slug to `/:slug` and the slug `'*'` to `SLUG_WILDCARD_PATH = '/*wildcard'` (one or more segments, `req.params.wildcard: string[]`)
+    - `_VALIDATED` family: `GET_VALIDATED` / `POST_VALIDATED` / `PUT_VALIDATED` / `PATCH_VALIDATED` / `DELETE_VALIDATED` and each `_SLUG_VALIDATED` (+ `_EXACT`) variant. `*_SLUG_VALIDATED_EXACT` registers a RegExp built by `toExactRegExp` (`:name` → `([^/]+)`, `/*wildcard` → `/(.+)`, anchored `^…$`); captures are unnamed (`req.params[0]`, …)
     - File upload (multer): `POST_SINGLE_FILE` / `POST_ARRAY_FILE` / `POST_FIELD_FILE` / `POST_ANY_FILE` (PUT equivalents)
     - Middleware: `WITH(name, params?)` / `MIDDLEWARE(fn)` / `USE(fn)` / `USE_HANDLER(fn)`. **`WITH()` is route-scoped** (0.2.9, breaking): it pushes onto a private `pendingWith` queue that the **next** route registration consumes whole (`consumeWith()`, spread between path and handlers) — every verb / `*_SLUG` / `*_VALIDATED` / `*_FILE` / `NOTFOUND` / `STATIC*` / `MIDDLE_PROXY_ROUTE*` method consumes it. Consecutive `WITH()`s stack on that same route in order. `CRUD()` and extension methods run under `withQueueAppliedDuring()`, which temporarily wraps `this.router.{get,post,put,delete,patch,all,use}` so the queue is inserted into **every** route they generate. `build()` throws `[kusto] WITH() ...` if the queue is unconsumed (`assertNoPendingWith`). **Fail-closed guard** (`assertNoUnguardedAfterWith`): `consumeWith(method, path)` records, per router, whether any registration consumed a non-empty queue; every later registration that consumes an EMPTY queue is recorded as `METHOD path` (CRUD → `CRUD <model>`, extension → its method name), and `build()` throws `[kusto] ...` listing them with both fixes (move file-wide guards to `USE()`/directory `middleware.ts`, or `new ExpressRouter({ withScope: 'route' })`). Unguarded routes registered before the first guarded one are not flagged; `CRUD()`/extension calls count as one registration (`withRegistrationDepth` suppresses their inner registrations); `USE`/`MIDDLEWARE`/`USE_HANDLER` are not registrations. While a non-empty queue is injected, `withQueueAppliedDuring` also patches `head`/`options`, and a direct `router.route(...)` call from the CRUD/extension body throws (Express's own internal `route()` call from a verb is allowed). `STATIC*`/`MIDDLE_PROXY_ROUTE*` are `router.use`-based, so a `WITH()` before them also runs for requests that fall through to later routes (fails closed). `USE`/`MIDDLEWARE`/`USE_HANDLER` call `router.use()` immediately (file-wide for routes registered after them) and do not consume the queue
     - Proxy/static: `MIDDLE_PROXY_ROUTE(options)` / `STATIC(path, options?)`
@@ -43,7 +45,7 @@ At bootstrap, scans the route directory to discover `route.ts`/`middleware.ts`, 
 
 - **Key exports**:
   - `default loadRoutes(app: Express, dir?: string): Promise<void>` — entry point for route auto-discovery/mounting
-  - `convertFolderToUrlSegment(folder): string` — `[^name]` → `:name([^/]+)`, `[name]` → `:name`, everything else unchanged (regex → dynamic → namedParam precedence, using `ROUTE_PATTERNS`)
+  - `convertFolderToUrlSegment(folder): string` — `..[^name]` → `*name` (Express 5 wildcard, one or more segments, `req.params.name` is `string[]` — deliberately not normalized), `[^name]` → `:name` (one segment; v8 rejects the old `:name([^/]+)`), `[name]` → `:name`, everything else unchanged (regex → dynamic → namedParam precedence, using `ROUTE_PATTERNS`)
   - `convertToVirtualPath(filePath): string` — webpack-build path normalizer (identity outside `WEBPACK_BUILD=true`). An absolute path without a real routes-root marker (`/src/app/routes/`, `/app/routes/`) is treated as an already-virtual path produced by the loader itself and only has its `route|middleware.(ts|js)` file name stripped, so route folders named `app`/`src`/`routes` are not truncated; real file-system paths keep only what follows the routes root
   - `clearCache(): void` — clears the middleware/route/file-existence/module-resolution caches
 - **Dependencies**: `@ext/winston` (logging), `@ext/util` (`normalizeSlash`/`getElapsedTimeInString`), `@lib/devtools/documentation/documentationGenerator` (dev documentation collection), Node `fs`/`path`. The mounted routes are `Router` instances produced by `expressRouter`.
@@ -63,7 +65,7 @@ Framework-essential middleware registered by `Core` (not user-overridable).
 
 - **Key exports**:
   - `kustoInitMiddleware` — injects `req.kusto` before every handler.
-  - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` (default 500) and is formatted as JSON:API via `ErrorHandler.handleError` (sanitized in production); a 5xx is logged at Error level with the same `errorId` as `errors[0].id`, since the production body no longer carries the cause.
+  - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` when it is an integer in 400–599, else 500 (`errorStatusOf` — Express 5's `res.status()` throws on non-integer / out-of-range codes, which would otherwise escape to Express's HTML handler) and is formatted as JSON:API via `ErrorHandler.handleError` (sanitized in production); a 5xx is logged at Error level with the same `errorId` as `errors[0].id`, since the production body no longer carries the cause.
 - **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`, `@ext/winston`.
 
 ### globalMiddleware.ts
@@ -83,7 +85,7 @@ Core-owned essential middleware (registered by `Core` right after `kustoInitMidd
 - **Note**: loopback gates (`/__kusto/metrics`, `/api/schema`) must not use `req.ip` — they use `isLocalRequest` (socket peer, exact match) from `@lib/devtools/monitor/monitorSetup`.
 
 ### proxyMiddleware.ts
-A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies. Handles hop-by-hop header removal, `X-Forwarded-*` setup (using the actual TCP peer), body re-serialization (content-type symmetry when body-parser has consumed the body), and single-settle handling of timeouts/failures.
+A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies. Handles hop-by-hop header removal, `X-Forwarded-*` setup (using the actual TCP peer), body re-serialization (content-type symmetry when body-parser has consumed the body — detected by `req._body === true` (body-parser 1) or `req.readableEnded && req.body !== undefined` (body-parser 2 / Express 5 no longer sets `_body`)), and single-settle handling of timeouts/failures.
 
 - **Key exports**:
   - `interface ProxyOptions` — `target` (required), `changeOrigin?`, `pathRewrite?`, `headers?`, `secure?`, `timeout?`, `onProxyReq?`/`onProxyRes?`/`onError?`

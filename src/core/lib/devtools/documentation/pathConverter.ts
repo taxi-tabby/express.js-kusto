@@ -10,18 +10,41 @@ export interface PathConversionResult {
 /**
  * Express 라우터 경로 표기를 OpenAPI 3.1 경로 표기로 변환한다.
  * - `:foo` → `{foo}`
+ * - Express 5(path-to-regexp v8) 와일드카드 `*foo` · 선택 와일드카드 `{*foo}` → `{foo}` (`isWildcard`)
+ * - 레거시(Express 4) 표기 `:foo*` → `{foo}` (`isWildcard`), `:foo(regex)` → `{foo}` (`pattern`)
+ *   — OpenAPI 경로에 `*` · `(` 가 새지 않게 한다.
  * - 추출된 파라미터들의 메타데이터도 함께 반환.
  *
- * OpenAPI 경로 변환은 단순 `:name` 만 처리한다. regex param/wildcard 의
- * 식별자 추출은 태그·operationId 파생(normalizePathForDerivation 등)에서 다룬다.
+ * 태그·operationId 파생의 식별자 추출은 별도(normalizePathForDerivation 등)에서 다룬다.
  */
+const EXPRESS_PARAM_TOKEN =
+    /\{\*([A-Za-z_][A-Za-z0-9_]*)\}|\*([A-Za-z_][A-Za-z0-9_]*)|:([A-Za-z_][A-Za-z0-9_]*)(?:\(([^)]*)\))?(\*)?/g;
+
 export function toOpenApiPath(expressPath: string): PathConversionResult {
     const parameters: PathConversionResult['parameters'] = [];
 
-    const path = expressPath.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, (_match, name) => {
-        parameters.push({ name });
-        return `{${name}}`;
-    });
+    const path = expressPath.replace(
+        EXPRESS_PARAM_TOKEN,
+        (
+            _match,
+            optionalWildcard?: string,
+            wildcard?: string,
+            name?: string,
+            pattern?: string,
+            legacyStar?: string,
+        ) => {
+            const wildcardName = optionalWildcard ?? wildcard;
+            if (wildcardName) {
+                parameters.push({ name: wildcardName, isWildcard: true });
+                return `{${wildcardName}}`;
+            }
+            const param: PathConversionResult['parameters'][number] = { name: name! };
+            if (pattern !== undefined) param.pattern = pattern;
+            if (legacyStar) param.isWildcard = true;
+            parameters.push(param);
+            return `{${name}}`;
+        },
+    );
 
     return { path, parameters };
 }

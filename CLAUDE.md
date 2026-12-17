@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Express.js-Kusto is a TypeScript framework for building REST APIs using Convention over Configuration. It wraps Express.js with a fluent routing API, multi-database Prisma management, dependency injection, and JSON:API v1.1 compliant CRUD generation. (Current version: see `package.json`.)
+Express.js-Kusto is a TypeScript framework for building REST APIs using Convention over Configuration. It wraps Express 5 (path-to-regexp v8 route syntax; since 0.2.9) with a fluent routing API, multi-database Prisma management, dependency injection, and JSON:API v1.1 compliant CRUD generation. (Current version: see `package.json`.)
 
 **Language**: Korean is used in commit messages and some documentation. Follow this convention. (Exception: every `AGENTS.md` is written in English — see the **AGENTS.md** rule under Architecture.)
 
@@ -130,7 +130,8 @@ These provide type-safe access to `injected.*`, `repo.*`, `db.*` in route handle
 
 Folder structure under `src/app/routes/` maps directly to URL paths:
 - `routes/users/[userId]/posts/route.ts` → `/users/:userId/posts`
-- `[paramName]` → `:paramName`, `[^paramName]` → regex param, `..[^paramName]` → wildcard
+- `[paramName]` → `:paramName`, `[^paramName]` → `:paramName` (one segment), `..[^paramName]` → `*paramName` (Express 5 wildcard: one or more segments, `req.params.paramName` is `string[]`)
+- Explicit paths (`options.path`) use Express 5 syntax: named wildcards `/*name`, optional groups `{...}`; bare `*`, `?`, and inline regex `(...)` are rejected. `NOTFOUND` registers `/{*notFound}`. Core keeps the `'extended'` (qs) query parser; `req.body` is `undefined` when no body parser matched.
 
 **Only `route.ts` and `middleware.ts` files are auto-discovered.** Other `.ts` files in route folders are ignored by the loader.
 

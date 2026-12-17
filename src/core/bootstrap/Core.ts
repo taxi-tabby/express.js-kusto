@@ -143,6 +143,12 @@ export class Core {
         // Set trust proxy
         this._app.set('trust proxy', this._config.trustProxy ? 1 : 0);
 
+        // Express 5 의 기본 query parser 는 'simple'(node:querystring)이라 `filter[name_like]=a` 가
+        // `{ 'filter[name_like]': 'a' }` 처럼 평평한 키로 남는다. CRUD 의 JSON:API 쿼리
+        // (`filter[...]`/`page[...]`/`fields[...]`)와 `*_VALIDATED` 의 중첩 query 는 qs 의
+        // 중첩 객체를 전제로 하므로 Express 4 의 기본값('extended', qs)을 유지한다.
+        this._app.set('query parser', 'extended');
+
         // JSON parsing middleware is handled by global middleware.ts
         // No need to add express.json() here as it's already in src/app/routes/middleware.ts
 
@@ -289,7 +295,20 @@ export class Core {
         const serverHost = host || this._config.host;
 
         return new Promise<Server>((resolve, reject) => {
-            this._server = this._app.listen(serverPort, serverHost, () => {
+            // Express 5 의 `app.listen` 은 listen 오류(EADDRINUSE 등)를 같은 콜백의 인자로 넘긴다 —
+            // Express 4 처럼 콜백을 '성공' 으로만 읽으면 포트 점유 시에도 성공 로그를 찍고 resolve 한다.
+            const server: Server = this._app.listen(serverPort, serverHost, (error?: Error) => {
+                if (error) {
+                    log.Error('Server failed to start', {
+                        error,
+                        port: serverPort,
+                        host: serverHost,
+                    });
+                    // 실패한 서버를 붙들지 않는다 — 그래야 start() 를 다시 부를 수 있다.
+                    if (this._server === server) this._server = undefined;
+                    reject(error);
+                    return;
+                }
                 // **Node's 5s keep-alive default is wrong behind a reverse proxy.**
                 //
                 // Almost every deployment of this framework sits behind one (a load balancer, a
@@ -307,29 +326,28 @@ export class Core {
                 //
                 // Both are overridable per deployment; the point of the defaults is that a
                 // consumer who configures nothing does not inherit a race.
-                this._server!.keepAliveTimeout = Number(
-                    process.env.KEEP_ALIVE_TIMEOUT_MS ?? 65_000,
+                server.keepAliveTimeout = Number(process.env.KEEP_ALIVE_TIMEOUT_MS ?? 65_000);
+                server.headersTimeout = Number(
+                    process.env.HEADERS_TIMEOUT_MS ?? server.keepAliveTimeout + 5_000,
                 );
-                this._server!.headersTimeout = Number(
-                    process.env.HEADERS_TIMEOUT_MS ?? this._server!.keepAliveTimeout + 5_000,
-                );
+                // listen 이후의 서버 오류는 기동 실패가 아니다 — 기록만 한다. (Express 가 건 1회용
+                // 'error' 리스너는 listen 시점용이라, 리스너가 없으면 이후 오류가 프로세스를 죽인다.)
+                server.on('error', (runtimeError) => {
+                    log.Error('Server error', { error: runtimeError });
+                });
                 log.Info('Server started successfully', {
                     port: serverPort,
                     host: serverHost,
                     environment: process.env.NODE_ENV || 'development',
-                    keepAliveTimeout: this._server!.keepAliveTimeout,
-                    headersTimeout: this._server!.headersTimeout,
+                    keepAliveTimeout: server.keepAliveTimeout,
+                    headersTimeout: server.headersTimeout,
                 });
-                resolve(this._server!);
+                resolve(server);
             });
-
-            this._server.on('error', (error) => {
-                log.Error('Server failed to start', { error, port: serverPort, host: serverHost });
-                reject(error);
-            });
+            this._server = server;
 
             // 진행 중 응답을 센다 — `drain()` 이 기다리는 대상이다(그 메서드 주석).
-            this.trackInFlight(this._server);
+            this.trackInFlight(server);
         });
     }
 
@@ -677,8 +695,11 @@ export class Core {
 
     /** Express 라우터 스택에서 등록된 라우트 수(best-effort). */
     private countRoutes(): number {
-        const stack = (this._app as unknown as { _router?: { stack?: Array<{ route?: unknown }> } })
-            ._router?.stack;
+        // Express 5 는 `app.router`(lazy 생성 getter), Express 4 는 `app._router` 였다.
+        const app = this._app as unknown as {
+            router?: { stack?: Array<{ route?: unknown }> };
+        };
+        const stack = app.router?.stack;
         if (!Array.isArray(stack)) return 0;
         return stack.filter((l) => l.route).length;
     }

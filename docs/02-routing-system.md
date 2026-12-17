@@ -28,8 +28,17 @@ Express.js-Kusto 프레임워크는 **계층적 라우팅 시스템**을 구현�
 **명명 규칙:**
 1. **일반 폴더**: `foldername` → `/foldername`
 2. **파라미터 폴더**: `[paramName]` → `/:paramName`
-3. **정규식 파라미터**: `[^paramName]` → `/:paramName([^/]+)`
-4. **동적 파라미터**: `..[^paramName]` → `/:paramName*`
+3. **한 세그먼트 파라미터**: `[^paramName]` → `/:paramName` (Express 4 시절의 `/:paramName([^/]+)` — Express 5 는 문자열 경로 안의 정규식을 거부하므로 같은 의미의 `:paramName` 이 된다)
+4. **와일드카드 파라미터**: `..[^paramName]` → `/*paramName` — **한 개 이상의** 세그먼트에 매치하고, `req.params.paramName` 은 **`string[]`** 이다
+
+> **Express 5 이행 (0.2.9, 깨지는 변경)** — 프레임워크는 Express 5(path-to-regexp v8)를 쓴다.
+> - `..[^path]` 폴더의 `req.params.path` 는 이제 문자열이 아니라 **세그먼트 배열**이다: `GET /files/a/b/c` → `['a', 'b', 'c']`. 프레임워크는 이것을 문자열로 정규화하지 않는다(Express 5 의미 그대로). 문자열이 필요하면 `req.params.path.join('/')`.
+> - Express 4 의 `:path*` 는 0 개 세그먼트(`/files`)에도 매치했지만, `*path` 는 한 개 이상이어야 한다. `/files` 자체에 응답하려면 `files/route.ts` 를 따로 둔다.
+> - 코드로 등록하는 경로(`options.path`)도 Express 5 문법을 따른다: 이름 없는 `*`, `?`(선택 파라미터 → `{/:x}`), 문자열 안의 정규식 `(...)` 은 거부된다. 와일드카드는 `/*name`, 선택 구간은 `{...}`.
+> - 슬러그 `'*'` (`GET_SLUG(['id', '*'])`)는 `/:id/*wildcard` 가 되어 `req.params.wildcard` 가 `string[]` 이다. `NOTFOUND` 는 `/{*notFound}` 로 등록되어 마운트 루트와 모든 하위 경로를 잡는다.
+> - query 는 Express 4 와 같이 `'extended'`(qs) 로 파싱된다(Core 가 설정 — Express 5 기본값 `'simple'` 이 아님). `filter[name]=a` → `{ filter: { name: 'a' } }`.
+> - body-parser 2: 본문이 없거나 Content-Type 이 맞지 않으면 `req.body` 는 `{}` 가 아니라 **`undefined`** 다. 핸들러에서 `req.body.x` 를 바로 읽지 말고 `req.body?.x` 로 읽는다(`*_VALIDATED` 는 빈 본문으로 보고 422 를 준다).
+> - 핸들러가 reject 한 Promise 는 Express 5 가 에러 미들웨어로 넘긴다. `req.query` 는 읽기 전용 getter 이며 `res.status()` 는 100–999 정수가 아니면 던진다.
 
 **예시 구조:**
 ```
@@ -43,10 +52,10 @@ src/app/routes/
 │           └── [postId]/
 │               └── route.ts        # /users/:userId/posts/:postId
 ├── api/
-│   └── [^version]/                 # /api/:version([^/]+) - 정규식 제약
+│   └── [^version]/                 # /api/:version - 한 세그먼트
 │       └── route.ts
 └── files/
-    └── ..[^path]/                  # /files/:path* - 동적 경로
+    └── ..[^path]/                  # /files/*path - 와일드카드 (req.params.path: string[])
         └── route.ts
 ```
 
@@ -956,7 +965,7 @@ router
 - **`PATCH_SLUG`** - HTTP PATCH 메서드의 SLUG 동작을 정의합니다.
 - **`HEAD`** - HTTP HEAD 메서드의 동작을 명시적으로 정의합니다(미등록 시 Express 가 GET 으로 응답). 같은 경로의 GET 보다 먼저 등록합니다.
 - 동사 메서드와 `*_VALIDATED` 계열은 옵션 인자의 `path` 로 명시적 경로를 받습니다(`*_SLUG` 계열과 함께 쓰면 등록 시 에러).
-- **`NOTFOUND`** - 지정된 라우터가 없을 때 동작을 정의합니다.
+- **`NOTFOUND`** - 지정된 라우터가 없을 때 동작을 정의합니다. 마운트 경로 아래의 모든 메서드·경로(마운트 루트 포함)를 `/{*notFound}` 로 잡습니다.
 
 ### 파일 업로드 메서드
 > multer 라이브러리를 사용한 파일 업로드 대응 기능입니다.

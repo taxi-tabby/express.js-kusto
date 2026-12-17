@@ -178,7 +178,10 @@ export class SchemaApiRouter {
     /**
      * 특정 데이터베이스의 스키마들 조회
      */
-    private getSchemasByDatabase = async (req: Request, res: Response): Promise<void> => {
+    private getSchemasByDatabase = async (
+        req: Request<{ databaseName: string }>,
+        res: Response,
+    ): Promise<void> => {
         try {
             const { databaseName } = req.params;
             const { format } = req.query;
@@ -222,7 +225,10 @@ export class SchemaApiRouter {
     /**
      * 특정 스키마 상세 조회
      */
-    private getSchemaDetail = async (req: Request, res: Response): Promise<void> => {
+    private getSchemaDetail = async (
+        req: Request<{ databaseName: string; modelName: string }>,
+        res: Response,
+    ): Promise<void> => {
         try {
             const { databaseName, modelName } = req.params;
             const { format } = req.query;

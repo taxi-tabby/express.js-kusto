@@ -10,7 +10,8 @@ routing/
 ├── loadRoutes_V6_Clean.ts    # route.ts/middleware.ts auto-discovery + mounting
 ├── middlewareHelpers.ts      # 6-arg framework middleware → Express RequestHandler wrapping
 ├── proxyMiddleware.ts        # http/https-based zero-dep reverse proxy
-└── frameworkMiddleware.ts    # Core-owned essentials: req.kusto injection + global error handler
+├── frameworkMiddleware.ts    # Core-owned essentials: req.kusto injection + global error handler
+└── clientIpMiddleware.ts     # Core-owned: resolves req.ip via the explicit trust path (TRUSTED_CLIENT_IP_HEADER → trust proxy → socket)
 ```
 
 ## Files
@@ -59,6 +60,17 @@ Framework-essential middleware registered by `Core` (not user-overridable).
   - `kustoInitMiddleware` — injects `req.kusto` before every handler.
   - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` (default 500) and is formatted as JSON:API via `ErrorHandler.handleError` (sanitized in production); a 5xx is logged at Error level with the same `errorId` as `errors[0].id`, since the production body no longer carries the cause.
 - **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`, `@ext/winston`.
+
+### clientIpMiddleware.ts
+Core-owned essential middleware (registered by `Core` right after `kustoInitMiddleware`) that redefines `req.ip` from an **explicit trust path only**. Client-supplied IP headers (`CF-Connecting-IP` / `True-Client-IP` / `X-Real-IP` / `X-Forwarded-For`) are **not trusted by default** — any requester can send them.
+
+- **Resolution order**: (1) the single header named by env `TRUSTED_CLIENT_IP_HEADER` (trimmed, compared lowercase; unset = trust no header) → (2) Express's `trust proxy` value (`Core` sets hop count `1`, so proxy-addr picks the **rightmost** XFF entry — only correct when an XFF-appending proxy really sits in front) → (3) the socket peer. **Every candidate must pass `net.isIP`**, so `req.ip` is a normalized address (`::ffff:` stripped) or `undefined`, never an arbitrary string.
+- **Deployment guidance**: with more than one proxy (e.g. CDN → platform edge → app) the rightmost XFF entry is a proxy, collapsing every client onto one address; set `TRUSTED_CLIENT_IP_HEADER` to the header the **nearest proxy overwrites** (not one it passes through untouched). Breaking change in 0.2.9: deployments that relied on the old header chain must set this env var.
+- **`req.clientIpInfo`** (debug only, never use for security decisions): `{ trusted, trustedHeader, original, socket, headers }` — `headers` is the raw claimed values; the old resolved header-chain value (`resolved`) was removed.
+- **Topology probe**: per process, the first `CLIENT_IP_TOPOLOGY_SAMPLES` (5) requests that carry any proxy header (`x-real-ip` / `cf-connecting-ip` / `x-forwarded-for`) are logged at Info as `client-ip topology sample` with the **shape only** (header name, source branch, XFF hop count, equality/IPv6 booleans) — **no addresses**. Never throws.
+- **Key exports**: `clientIpMiddleware` (also default), `CLIENT_IP_TOPOLOGY_SAMPLES`, `type TrustedIpSource` (`'header' | 'trust-proxy' | 'socket' | 'none'`), `interface ClientIpTopologySample`, `type ClientIpTopologyProbe`, `createClientIpTopologyProbe(limit, sink)`.
+- **Dependencies**: `express` (types), `node:net` (`isIP`), `@ext/winston`.
+- **Note**: loopback gates (`/__kusto/metrics`, `/api/schema`) must not use `req.ip` — they use `isLocalRequest` (socket peer, exact match) from `@lib/devtools/monitor/monitorSetup`.
 
 ### proxyMiddleware.ts
 A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies. Handles hop-by-hop header removal, `X-Forwarded-*` setup (using the actual TCP peer), body re-serialization (content-type symmetry when body-parser has consumed the body), and single-settle handling of timeouts/failures.

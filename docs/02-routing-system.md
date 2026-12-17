@@ -388,7 +388,7 @@ export default [
 프레임워크가 정상 동작하려면 반드시 필요한 미들웨어로, **Core 가 직접 등록**합니다. `src/app` 에 두지 않으므로 사용자가 실수로 지우거나 순서를 깨뜨릴 수 없고, 프레임워크 업데이트로 함께 갱신됩니다.
 
 - **`req.kusto` 주입**(`kustoInitMiddleware`): 모든 요청에 통합 리소스 접근 facade 제공 (라우트보다 먼저)
-- **클라이언트 IP 해석**(`clientIpMiddleware`): Express 의 `trust proxy` 설정과 무관하게 프록시 헤더(CF-Connecting-IP → True-Client-IP → X-Real-IP → X-Forwarded-For, 없으면 소켓)에서 실제 클라이언트 IP 를 추출해 `req.ip` 를 오버라이드
+- **클라이언트 IP 해석**(`clientIpMiddleware`): `req.ip` 를 **명시된 신뢰 경로**에서만 정한다 — `TRUSTED_CLIENT_IP_HEADER` 로 지정한 헤더 하나 → Express `trust proxy` 값(홉 1 = XFF 가장 오른쪽) → 소켓 주소 순이며, 셋 모두 `net.isIP` 를 통과한 값만 쓴다. CF-Connecting-IP · True-Client-IP · X-Real-IP · X-Forwarded-For 는 요청자가 위조할 수 있으므로 **기본으로 신뢰하지 않는다**(0.2.9 의 깨지는 변경). 프록시가 둘 이상인 배포(CDN → 플랫폼 엣지 → 앱)는 가장 가까운 프록시가 *덮어쓰는* 헤더를 `TRUSTED_CLIENT_IP_HEADER` 에 지정한다. 프로세스마다 프록시 헤더를 실은 처음 5개 요청은 주소 없이 모양만 `client-ip topology sample` 로 Info 로그에 남는다
 - **전역 에러 핸들러**(`globalErrorMiddleware`, 4-arg): 모든 라우트/미들웨어 에러를 포착해 `NODE_ENV` 기준으로 민감정보를 redaction 한 JSON:API 응답으로 변환 (**라우트 뒤 맨 마지막**에 마운트)
 
 > 이 미들웨어들은 `@lib/http/routing/{frameworkMiddleware,clientIpMiddleware}.ts` 에 있으며 core 와 함께 배포·업데이트됩니다.

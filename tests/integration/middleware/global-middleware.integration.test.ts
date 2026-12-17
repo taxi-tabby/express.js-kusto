@@ -28,7 +28,10 @@ function buildAppWithRealMiddleware(): express.Express {
     const errs = [globalErrorMiddleware];
 
     const app = express();
-    app.set('trust proxy', true); // clientIpMiddleware 의 XFF 처리를 신뢰
+    // Core.ts 와 같은 값이어야 한다(`trustProxy` 켜짐 → 홉 1). `true`(= 전부 신뢰)면 proxy-addr 가
+    // XFF 의 **가장 왼쪽**(= 요청자가 보낸 값)을 고르므로, 신뢰 모델이 기대는 "가장 오른쪽" 성질을
+    // 이 하네스에서 잴 수 없다.
+    app.set('trust proxy', 1);
     pre.forEach((m) => app.use(m));
 
     app.get('/echo', (req: Request, res: Response) => {
@@ -72,11 +75,47 @@ describe('전역 미들웨어 스택 (실제 middleware.ts) 통합', () => {
         expect(res.body.hasKusto).toBe(true);
     });
 
-    it('clientIp 미들웨어가 req.ip 를 채운다 (XFF 존중)', async () => {
+    it('clientIp 미들웨어가 req.ip 를 채운다 (XFF 한 항목)', async () => {
         const app = buildAppWithRealMiddleware();
         const res = await request(app).get('/echo').set('X-Forwarded-For', '203.0.113.7');
         expect(typeof res.body.ip).toBe('string');
-        expect(res.body.ip).toContain('203.0.113.7');
+        expect(res.body.ip).toBe('203.0.113.7');
+    });
+
+    // 신뢰 모델의 근거: `trust proxy = 1` 이면 XFF 의 **가장 오른쪽**(= 가장 가까운 프록시가 덧붙인
+    // 값)이 선택되고, 요청자가 앞에 끼워 넣은 값은 선택되지 않는다.
+    it('trust proxy = 1 은 XFF 의 가장 오른쪽을 고른다 — 요청자가 앞에 끼운 값이 아니다', async () => {
+        const app = buildAppWithRealMiddleware();
+        const res = await request(app)
+            .get('/echo')
+            .set('X-Forwarded-For', '203.0.113.7, 198.51.100.9');
+        expect(res.body.ip).toBe('198.51.100.9');
+        expect(res.body.ip).not.toBe('203.0.113.7');
+    });
+
+    it('TRUSTED_CLIENT_IP_HEADER 미설정이면 CF-Connecting-IP 는 req.ip 가 되지 않는다', async () => {
+        delete process.env.TRUSTED_CLIENT_IP_HEADER;
+        const app = buildAppWithRealMiddleware();
+        const res = await request(app).get('/echo').set('CF-Connecting-IP', '203.0.113.7');
+        expect(res.status).toBe(200);
+        expect(res.body.ip).not.toBe('203.0.113.7');
+    });
+
+    it('TRUSTED_CLIENT_IP_HEADER=x-real-ip 면 X-Real-IP 값이 req.ip 다', async () => {
+        process.env.TRUSTED_CLIENT_IP_HEADER = 'x-real-ip';
+        const app = buildAppWithRealMiddleware();
+        const res = await request(app)
+            .get('/echo')
+            .set('X-Real-IP', '198.51.100.23')
+            .set('X-Forwarded-For', '203.0.113.7');
+        expect(res.body.ip).toBe('198.51.100.23');
+    });
+
+    it('trust proxy 가 켜져도 XFF 가 주소가 아니면 req.ip 는 소켓 주소다', async () => {
+        delete process.env.TRUSTED_CLIENT_IP_HEADER;
+        const app = buildAppWithRealMiddleware();
+        const res = await request(app).get('/echo').set('X-Forwarded-For', 'not-an-ip');
+        expect(['127.0.0.1', '::1']).toContain(res.body.ip);
     });
 
     it('cookie-parser 가 Cookie 헤더를 파싱한다', async () => {

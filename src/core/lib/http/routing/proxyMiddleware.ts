@@ -75,7 +75,7 @@ function buildOutboundHeaders(
     }
 
     // X-Forwarded-*: 마지막 홉은 위조 불가한 실제 TCP peer(req.socket.remoteAddress)를 사용한다.
-    // (clientIpMiddleware 가 만든 req.ip 는 클라이언트 제어 헤더에서 파생되어 스푸핑 가능하므로 신뢰하지 않는다.)
+    // (req.ip 는 trust proxy/신뢰 헤더 설정에 따라 앞단 프록시가 주장한 값일 수 있다 — 이 홉이 덧붙일 값은 실제 피어다.)
     const prevXff = req.headers['x-forwarded-for'];
     const clientIp = req.socket?.remoteAddress || '';
     headers['x-forwarded-for'] = prevXff ? `${prevXff}, ${clientIp}` : clientIp;

@@ -3,6 +3,8 @@ import { CrudSchemaRegistry } from '@lib/devtools/schema-api/crudSchemaRegistry'
 import { createPaginationCursor } from '@ext/util';
 import { log } from '@ext/winston';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
+// 형제 게이트의 루프백 판정을 그대로 쓴다 — 같은 부류의 게이트를 두 모양으로 두지 않는다.
+import { isLocalRequest } from '@lib/devtools/monitor/monitorSetup';
 
 /**
  * 개발 모드에서만 활성화되는 스키마 API 라우터
@@ -35,14 +37,12 @@ export class SchemaApiRouter {
             return;
         }
 
-        // 로컬호스트 체크 (보안강화)
-        const clientIP = req.ip || req.connection.remoteAddress || req.socket.remoteAddress;
-        const isLocalhost =
-            clientIP === '127.0.0.1' ||
-            clientIP === '::1' ||
-            clientIP === 'localhost' ||
-            clientIP?.includes('127.0.0.1') ||
-            clientIP?.includes('::1');
+        // 로컬호스트 체크 — **소켓 피어만 본다.**
+        // 예전 게이트는 `req.ip` 를 먼저 보고 `includes('127.0.0.1')` 부분 문자열 비교까지 해서
+        // 요청자 헤더(`CF-Connecting-IP: 127.0.0.1` 등)나 `0:0:0:0:0:ffff:127.0.0.1` 같은 값으로
+        // 통과됐다. `req.ip` 는 신뢰 헤더/trust proxy 에서 올 수 있으므로 게이트에 쓸 수 없다.
+        // 모니터 게이트의 `isLocalRequest`(소켓 주소 정확 비교)를 그대로 쓴다.
+        const isLocalhost = isLocalRequest(req);
 
         if (!isLocalhost && process.env.ENABLE_SCHEMA_API !== 'true') {
             res.status(403).json({

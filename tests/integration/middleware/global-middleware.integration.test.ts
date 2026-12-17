@@ -118,6 +118,46 @@ describe('전역 미들웨어 스택 (실제 middleware.ts) 통합', () => {
         expect(['127.0.0.1', '::1']).toContain(res.body.ip);
     });
 
+    it('요청 로그는 응답이 끝난 뒤 상태 코드와 소요 시간을 한 줄로 남긴다', async () => {
+        const { log } = require('@ext/winston');
+        const spy = jest.spyOn(log, 'Footwalk').mockImplementation(() => log);
+        const app = buildAppWithRealMiddleware();
+        app.get('/x', (_req: Request, res: Response) => {
+            res.status(200).json({ ok: true });
+        });
+        await request(app).get('/x');
+        // 응답이 flush 된 뒤 finish 이벤트가 로그를 쓴다.
+        await new Promise((r) => setImmediate(r));
+        const lines = spy.mock.calls.map((c) => String(c[0]));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/\[GET\] i\[.*\] \/x 200 \d+ms/);
+        spy.mockRestore();
+    });
+
+    it('클라이언트가 응답 전에 끊으면 aborted: 로 표시한다', async () => {
+        const { log } = require('@ext/winston');
+        const spy = jest.spyOn(log, 'Footwalk').mockImplementation(() => log);
+        const app = buildAppWithRealMiddleware();
+        app.get('/slow', () => {
+            /* 응답하지 않는다 */
+        });
+        const server = app.listen(0);
+        try {
+            const port = (server.address() as import('net').AddressInfo).port;
+            await new Promise<void>((resolve) => {
+                const req = require('http').get({ port, path: '/slow' });
+                req.on('error', () => resolve());
+                setTimeout(() => req.destroy(), 50);
+            });
+            await new Promise((r) => setTimeout(r, 100));
+        } finally {
+            server.close();
+        }
+        const lines = spy.mock.calls.map((c) => String(c[0]));
+        expect(lines.some((l) => /\/slow aborted:200 \d+ms/.test(l))).toBe(true);
+        spy.mockRestore();
+    });
+
     it('cookie-parser 가 Cookie 헤더를 파싱한다', async () => {
         const app = buildAppWithRealMiddleware();
         const res = await request(app).get('/echo').set('Cookie', 'session=abc123');

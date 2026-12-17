@@ -11,6 +11,7 @@ routing/
 ├── middlewareHelpers.ts      # 6-arg framework middleware → Express RequestHandler wrapping
 ├── proxyMiddleware.ts        # http/https-based zero-dep reverse proxy
 ├── frameworkMiddleware.ts    # Core-owned essentials: req.kusto injection + global error handler
+├── globalMiddleware.ts       # user-overridable policy stack: defaultGlobalMiddleware() (helmet/CORS/cookie/body/request log)
 └── clientIpMiddleware.ts     # Core-owned: resolves req.ip via the explicit trust path (TRUSTED_CLIENT_IP_HEADER → trust proxy → socket)
 ```
 
@@ -43,6 +44,7 @@ At bootstrap, scans the route directory to discover `route.ts`/`middleware.ts`, 
 - **Key exports**:
   - `default loadRoutes(app: Express, dir?: string): Promise<void>` — entry point for route auto-discovery/mounting
   - `convertFolderToUrlSegment(folder): string` — `[^name]` → `:name([^/]+)`, `[name]` → `:name`, everything else unchanged (regex → dynamic → namedParam precedence, using `ROUTE_PATTERNS`)
+  - `convertToVirtualPath(filePath): string` — webpack-build path normalizer (identity outside `WEBPACK_BUILD=true`). An absolute path without a real routes-root marker (`/src/app/routes/`, `/app/routes/`) is treated as an already-virtual path produced by the loader itself and only has its `route|middleware.(ts|js)` file name stripped, so route folders named `app`/`src`/`routes` are not truncated; real file-system paths keep only what follows the routes root
   - `clearCache(): void` — clears the middleware/route/file-existence/module-resolution caches
 - **Dependencies**: `@ext/winston` (logging), `@ext/util` (`normalizeSlash`/`getElapsedTimeInString`), `@lib/devtools/documentation/documentationGenerator` (dev documentation collection), Node `fs`/`path`. The mounted routes are `Router` instances produced by `expressRouter`.
 
@@ -63,6 +65,11 @@ Framework-essential middleware registered by `Core` (not user-overridable).
   - `kustoInitMiddleware` — injects `req.kusto` before every handler.
   - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors its `statusCode`/`status` (default 500) and is formatted as JSON:API via `ErrorHandler.handleError` (sanitized in production); a 5xx is logged at Error level with the same `errorId` as `errors[0].id`, since the production body no longer carries the cause.
 - **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`, `@ext/winston`.
+
+### globalMiddleware.ts
+The user-overridable policy stack (`defaultGlobalMiddleware()`: helmet → CORS → cookie-parser → body-parser → request log).
+
+- **Request log**: one `Footwalk` line is written **after the response**: `[METHOD] i[ip] url <status> <n>ms`. If the client disconnects before `finish`, the `close` event writes `aborted:<status>` instead (never claims a status that was not sent); each request logs at most once. The IP is `req.ip` (resolved by `clientIpMiddleware`).
 
 ### clientIpMiddleware.ts
 Core-owned essential middleware (registered by `Core` right after `kustoInitMiddleware`) that redefines `req.ip` from an **explicit trust path only**. Client-supplied IP headers (`CF-Connecting-IP` / `True-Client-IP` / `X-Real-IP` / `X-Forwarded-For`) are **not trusted by default** — any requester can send them.

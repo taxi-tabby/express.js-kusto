@@ -83,6 +83,12 @@ describe('safeStringify + 민감정보 마스킹', () => {
         expect(s).toContain('"user":"u"');
     });
 
+    it('accountNumber (계좌번호) 는 중첩 객체에서도 [REDACTED]', () => {
+        const s = safeStringify({ payout: { accountNumber: '123' } }, { env: {} });
+        expect(s).toContain('[REDACTED]');
+        expect(s).not.toContain('123');
+    });
+
     it('키 매칭은 대소문자 무시', () => {
         const s = safeStringify({ Authorization: 'Bearer x' }, { env: {} });
         expect(s).toContain('[REDACTED]');

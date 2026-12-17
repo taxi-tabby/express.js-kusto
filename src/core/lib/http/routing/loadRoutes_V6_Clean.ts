@@ -179,16 +179,36 @@ function fileExists(filePath: string): boolean {
     }
 }
 
+/** 실제 파일 시스템의 라우트 뿌리를 가리키는 접두사. 이것이 없는 절대 경로는 로더 자신이 만든 가상 경로다. */
+const REAL_ROUTES_ROOT_MARKERS = ['/src/app/routes/', '/app/routes/'] as const;
+
 /**
  * 실제 파일 경로를 가상 경로로 변환
+ *
+ * **빌드 모드의 로더는 자기가 만든 경로를 다시 받는다.** `getRoutesDirectory()` 가 `/` 를 주므로
+ * `scanDirectories` · `loadRoute` · `collectMiddlewares` 가 건네는 경로는 `/api/app/android/route.ts` 처럼
+ * 이미 가상 경로다. 그런 경로에 아래의 실제 파일 시스템 접두사 추측 — `/routes/` 뒤를 자르기, 마지막
+ * `/app/` 또는 `/src/` 뒤만 남기기 — 을 적용하면 `app` · `src` · `routes` 라는 이름의 라우트 폴더가 깎인다
+ * (예: `/api/app/android` 가 `/android` 가 되어 라우트가 등록되지 않고 404 가 난다. 개발 모드는 실제 FS 를
+ * 읽으므로 이 문제가 드러나지 않는다). 그래서 실제 뿌리 접두사(`REAL_ROUTES_ROOT_MARKERS`)가 없는 절대 경로는
+ * 파일 이름만 떼고 그대로 돌려준다. 추측 분기들은 그 아래에 남아 상대 경로나 드라이브 문자가 붙은 경로만 받는다.
  */
-function convertToVirtualPath(filePath: string): string {
+export function convertToVirtualPath(filePath: string): string {
     if (process.env.WEBPACK_BUILD !== 'true') {
         return filePath;
     }
 
     // 경로 정규화: 백슬래시를 슬래시로 변환하고 연속 슬래시 제거
     let normalizedPath = filePath.replace(/\\/g, '/').replace(/\/+/g, '/');
+
+    // 이미 가상 경로인 절대 경로 — 파일 이름만 뗀다(위 주석).
+    if (
+        normalizedPath.startsWith('/') &&
+        !REAL_ROUTES_ROOT_MARKERS.some((m) => normalizedPath.includes(m))
+    ) {
+        const bare = normalizedPath.replace(/\/(route|middleware)\.(ts|js)$/, '');
+        return bare === '' ? '/' : bare;
+    }
 
     // 라우트 파일인 경우 (route.ts)
     if (normalizedPath.endsWith('/route.ts') || normalizedPath.endsWith('/route.js')) {

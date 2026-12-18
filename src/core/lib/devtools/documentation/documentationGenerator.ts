@@ -14,7 +14,7 @@ import { getPackageInfo } from '@lib/config/packageInfo';
  * responses 만 등록 측 시그니처(ResponseConfig 허용)로 좁혀 재정의한다.
  */
 export interface RouteDocumentation extends Omit<RouteDocumentationLike, 'responses'> {
-    responses?: ResponseConfig | Record<string | number, OpenApiSchemaOrRef>;
+    responses?: ResponseConfig | Record<string | number, OpenApiSchemaOrRef> | undefined;
 }
 
 /** 기존 ApiDocumentation 호환 alias */
@@ -187,7 +187,7 @@ export class DocumentationGenerator {
         for (const index of indicesToUpdate) {
             if (index >= 0 && index < this.routes.length) {
                 const route = this.routes[index];
-                if (!route.path.startsWith(normalizedBasePath)) {
+                if (route && !route.path.startsWith(normalizedBasePath)) {
                     const newPath =
                         route.path === '/'
                             ? normalizedBasePath || '/'

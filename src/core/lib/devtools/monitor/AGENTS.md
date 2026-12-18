@@ -32,10 +32,10 @@ monitor/
 
 ### `monitorSetup.ts`
 - **Responsibility**: `buildSnapshot(ctx)` assembles collector + process (mem/cpu%/event-loop lag via perf_hooks/uptime) + prisma status + repo/DI counts + readiness + env flags + route count. `registerMonitor(app, ctx)` registers the middleware and the endpoint (localhost gate).
-- **Key exports**: `registerMonitor`, `buildSnapshot`, `isMonitorEnabled`, `stopMonitor` (test cleanup), `MonitorContext`.
+- **Key exports**: `registerMonitor`, `buildSnapshot`, `isMonitorEnabled`, `isLocalRequest` (loopback gate — raw socket peer, exact match; also reused by `schema-api/schemaApiRouter`), `stopMonitor` (test cleanup), `MonitorContext`.
 - **Depends on**: `@lib/data/database/prismaManager` (status/provider/reconnect), `@lib/data/database/repositoryManager`, `@lib/data/di/dependencyInjector`, `perf_hooks`, `@ext/winston`. Core (`setupMonitor`) injects the host/port/readiness/routeCount context.
 
 ## Gate / Safety
 
-- `isMonitorEnabled()` = `NODE_ENV !== 'production'`. The endpoint allows loopback IPs only (otherwise 403).
+- `isMonitorEnabled()` = `NODE_ENV !== 'production'`. The endpoint allows loopback IPs only (otherwise 403), judged by `isLocalRequest` on the socket peer — never `req.ip`, which can come from `X-Forwarded-For` (`trust proxy`) or a configured `TRUSTED_CLIENT_IP_HEADER`.
 - Memory upper bound (fixed ring), metrics polling excluded from its own aggregation. The event-loop histogram can be cleaned up via `stopMonitor()`.

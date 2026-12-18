@@ -6,6 +6,7 @@ import { ERROR_CODES, PRISMA_CANONICAL_ERROR_MAP } from '@lib/http/errors/errorC
 import { JSON_API_VERSION } from '@lib/crud/jsonApiConstants';
 import { removeSensitiveInformation, sanitizePrismaMessage } from '@lib/http/errors/errorSanitizer';
 import { isUuid } from '@lib/crud/primaryKeyParsers';
+import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_PRIMARY_KEY, DEFAULT_PAGE_SIZE } from '@lib/crud/crudConstants';
 import { getImplementationString } from '@lib/config/packageInfo';
 
@@ -17,12 +18,12 @@ import { getImplementationString } from '@lib/config/packageInfo';
 const IMPLEMENTATION = getImplementationString();
 
 export interface CrudQueryParams {
-    include?: string[];
-    select?: string[]; // 필드 선택 파라미터 추가
-    fields?: Record<string, string[]>; // JSON:API Sparse Fieldsets
-    sort?: SortParam[];
-    page?: PageParam;
-    filter?: Record<string, any>;
+    include?: string[] | undefined;
+    select?: string[] | undefined; // 필드 선택 파라미터 추가
+    fields?: Record<string, string[]> | undefined; // JSON:API Sparse Fieldsets
+    sort?: SortParam[] | undefined;
+    page?: PageParam | undefined;
+    filter?: Record<string, any> | undefined;
 }
 
 /**
@@ -267,32 +268,31 @@ export class CrudQueryParser {
         const { maxDepth, maxCount, allowed } = policy;
 
         if (maxCount !== undefined && includes.length > maxCount) {
-            const error: any = new Error(
+            throw new CrudClientError(
                 `Too many include parameters: ${includes.length} (maximum: ${maxCount})`,
+                400,
+                ERROR_CODES.INCLUDE_LIMIT_EXCEEDED,
             );
-            error.code = ERROR_CODES.INCLUDE_LIMIT_EXCEEDED;
-            error.statusCode = 400;
-            throw error;
         }
 
         for (const path of includes) {
             if (maxDepth !== undefined) {
                 const depth = path.split('.').length;
                 if (depth > maxDepth) {
-                    const error: any = new Error(
+                    throw new CrudClientError(
                         `Include depth exceeded for "${path}": ${depth} (maximum: ${maxDepth})`,
+                        400,
+                        ERROR_CODES.INCLUDE_DEPTH_EXCEEDED,
                     );
-                    error.code = ERROR_CODES.INCLUDE_DEPTH_EXCEEDED;
-                    error.statusCode = 400;
-                    throw error;
                 }
             }
 
             if (allowed !== undefined && !this.isIncludePathAllowed(path, allowed)) {
-                const error: any = new Error(`Include path not allowed: "${path}"`);
-                error.code = ERROR_CODES.INCLUDE_NOT_ALLOWED;
-                error.statusCode = 400;
-                throw error;
+                throw new CrudClientError(
+                    `Include path not allowed: "${path}"`,
+                    400,
+                    ERROR_CODES.INCLUDE_NOT_ALLOWED,
+                );
             }
         }
     }
@@ -343,7 +343,8 @@ export class CrudQueryParser {
         Object.keys(query).forEach((key) => {
             // fields[type] 패턴 매칭
             const match = key.match(/^fields\[([^\]]+)\]$/);
-            if (match) {
+            // 캡처 그룹은 매치 시 항상 문자열 — 두 번째 조건은 타입 좁히기용(이하 동일 패턴).
+            if (match && match[1] !== undefined) {
                 const resourceType = match[1];
                 const fieldValue = query[key];
 
@@ -405,7 +406,7 @@ export class CrudQueryParser {
         // 2. 플랫 형태 처리 (page[key]=value가 그대로 키로 들어오는 경우)
         Object.keys(query).forEach((key) => {
             const match = key.match(/^page\[(.+)\]$/);
-            if (match) {
+            if (match && match[1] !== undefined) {
                 const pageKey = match[1];
                 const value = parseInt(query[key] as string, 10);
                 if (!isNaN(value)) {
@@ -489,7 +490,7 @@ export class CrudQueryParser {
         Object.keys(query).forEach((key) => {
             // OR 조건 패턴 매칭: filter[or][0][field_op]=value (대소문자 구분 없음)
             const orMatch = key.match(/^filter\[(or|Or|OR)\]\[(\d+)\]\[(.+)\]$/i);
-            if (orMatch) {
+            if (orMatch && orMatch[2] !== undefined && orMatch[3] !== undefined) {
                 const orIndex = parseInt(orMatch[2], 10);
                 const filterExpression = orMatch[3];
                 const value = query[key];
@@ -514,7 +515,7 @@ export class CrudQueryParser {
 
             // 일반 필터 패턴 매칭: filter[field_op]=value
             const match = key.match(/^filter\[(.+)\]$/);
-            if (match) {
+            if (match && match[1] !== undefined) {
                 const filterExpression = match[1];
                 const value = query[key];
 
@@ -595,12 +596,11 @@ export class CrudQueryParser {
      * (index 핸들러의 parseQuery try/catch 가 statusCode 를 그대로 사용한다.)
      */
     private static invalidFilterError(field: string, operator: string): Error {
-        const error: any = new Error(
+        return new CrudClientError(
             `Invalid filter value for field "${field}" (operator "${operator}"): value failed validation`,
+            400,
+            ERROR_CODES.INVALID_FILTER,
         );
-        error.code = ERROR_CODES.INVALID_FILTER;
-        error.statusCode = 400;
-        return error;
     }
 
     /**
@@ -878,7 +878,7 @@ export class CrudQueryParser {
         fieldName: string,
         modelName: string,
         schemaAnalyzer: any,
-    ): { type: string; nativeType?: string } | null {
+    ): { type: string; nativeType?: string | undefined } | null {
         try {
             const model = schemaAnalyzer.getModel(modelName);
             if (!model) return null;
@@ -928,7 +928,7 @@ export class CrudQueryParser {
      */
     private static convertValueByType(
         value: string,
-        fieldTypeInfo: { type: string; nativeType?: string },
+        fieldTypeInfo: { type: string; nativeType?: string | undefined },
     ): any {
         const { type: fieldType, nativeType } = fieldTypeInfo;
 
@@ -1144,7 +1144,8 @@ export class PrismaQueryBuilder {
         selects.forEach((field) => {
             if (field.includes('.')) {
                 // 관계 필드 (author.name, category.title)
-                const [relationField, ...nestedPath] = field.split('.');
+                // split 은 항상 요소 하나 이상 — 기본값 '' 은 적용되지 않는 타입 좁히기용.
+                const [relationField = '', ...nestedPath] = field.split('.');
                 if (!relationFields[relationField]) {
                     relationFields[relationField] = [];
                 }
@@ -1320,7 +1321,7 @@ export class PrismaQueryBuilder {
         conditions: Record<string, any>,
     ) {
         const parts = fieldPath.split('.');
-        const relationField = parts[0];
+        const relationField = parts[0] ?? ''; // split 은 항상 요소 하나 이상 — ?? 는 타입 좁히기용
         const targetField = parts.slice(1).join('.');
 
         if (!where[relationField]) {
@@ -1616,12 +1617,11 @@ export class PrismaQueryBuilder {
         operator: string,
         reason: string,
     ): Error {
-        const error: any = new Error(
+        return new CrudClientError(
             `Filter operator "${operator}" is not applicable to field "${fieldName ?? '?'}": ${reason}`,
+            400,
+            ERROR_CODES.INVALID_FILTER,
         );
-        error.code = ERROR_CODES.INVALID_FILTER;
-        error.statusCode = 400;
-        return error;
     }
 }
 
@@ -2188,12 +2188,12 @@ export class JsonApiTransformer {
         item: any,
         options: {
             resourceType: string;
-            primaryKey?: string;
-            fields?: string[];
-            baseUrl?: string;
-            id?: string;
-            includeMerge?: boolean;
-            jsonFields?: Set<string>;
+            primaryKey?: string | undefined;
+            fields?: string[] | undefined;
+            baseUrl?: string | undefined;
+            id?: string | undefined;
+            includeMerge?: boolean | undefined;
+            jsonFields?: Set<string> | undefined;
         },
     ): JsonApiResource {
         const {
@@ -2492,7 +2492,7 @@ export class JsonApiTransformer {
 
         keys.forEach((k) => {
             const match = k.match(foreignKeyPattern);
-            if (match) {
+            if (match && match[1] !== undefined) {
                 foreignKeys.push(k);
                 // 외래키에서 모델명 추출 (userUuid -> user, roleId -> role)
                 modelNames.push(match[1].toLowerCase());
@@ -2572,16 +2572,16 @@ export class JsonApiTransformer {
         data: any | any[],
         resourceType: string,
         options: {
-            primaryKey?: string;
-            fields?: Record<string, string[]>;
-            include?: string[];
-            baseUrl?: string;
-            links?: JsonApiLinks;
-            meta?: Record<string, any>;
-            included?: JsonApiResource[];
+            primaryKey?: string | undefined;
+            fields?: Record<string, string[]> | undefined;
+            include?: string[] | undefined;
+            baseUrl?: string | undefined;
+            links?: JsonApiLinks | undefined;
+            meta?: Record<string, any> | undefined;
+            included?: JsonApiResource[] | undefined;
             query?: any; // 요청 쿼리 정보 추가
-            includeMerge?: boolean; // includeMerge 옵션 추가
-            jsonFields?: Set<string>; // Json 타입 필드 목록
+            includeMerge?: boolean | undefined; // includeMerge 옵션 추가
+            jsonFields?: Set<string> | undefined; // Json 타입 필드 목록
         } = {},
     ): JsonApiResponse {
         const {
@@ -2732,6 +2732,7 @@ export class JsonApiTransformer {
         }
 
         const relationName = pathParts[currentIndex];
+        if (relationName === undefined) return; // 위 범위 검사로 도달 불가 — 타입 좁히기용
         const relationData = currentData[relationName];
 
         if (!relationData) {

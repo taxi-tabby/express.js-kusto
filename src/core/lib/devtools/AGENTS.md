@@ -27,6 +27,7 @@ devtools/
 
 - **Dependency direction between sub-tiers**: `documentation/` → `schema-api/` (one-way).
   `documentation/dmmfToOpenApi`, `jsonApiSchemas`, and `syncSchemas` consume `schema-api/`'s `PrismaSchemaAnalyzer`/`crudSchemaTypes` (`PrismaModelInfo`, `PrismaFieldMetadata`). There is no reverse dependency.
+- `schema-api/` → `monitor/` (one-way): `schemaApiRouter` reuses `monitorSetup.isLocalRequest` so both loopback gates judge the raw socket peer the same way (never `req.ip`).
 - **Inbound**: Both tiers are invoked by `src/core/Core.ts` during the bootstrap phase (documentation route registration, schema API registration, model synchronization).
 - **Common outbound dependencies**: `@ext/winston` (`log`), `@ext/util` (`pluralize`/`singularize`/`createPaginationCursor`), `@lib/http/*` (validator · errorCodes · requestHandler), `@lib/crud/jsonApiConstants`.
 

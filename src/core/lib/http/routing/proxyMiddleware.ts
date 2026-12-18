@@ -75,7 +75,7 @@ function buildOutboundHeaders(
     }
 
     // X-Forwarded-*: 마지막 홉은 위조 불가한 실제 TCP peer(req.socket.remoteAddress)를 사용한다.
-    // (clientIpMiddleware 가 만든 req.ip 는 클라이언트 제어 헤더에서 파생되어 스푸핑 가능하므로 신뢰하지 않는다.)
+    // (req.ip 는 trust proxy/신뢰 헤더 설정에 따라 앞단 프록시가 주장한 값일 수 있다 — 이 홉이 덧붙일 값은 실제 피어다.)
     const prevXff = req.headers['x-forwarded-for'];
     const clientIp = req.socket?.remoteAddress || '';
     headers['x-forwarded-for'] = prevXff ? `${prevXff}, ${clientIp}` : clientIp;
@@ -144,12 +144,18 @@ function sendProxyError(err: NodeJS.ErrnoException, req: Request, res: Response)
 
 /**
  * 요청 본문을 업스트림으로 전달한다.
- * - 전역 body-parser 가 스트림을 소비한 경우(`req._body === true`): `req.body`를 content-type 에 맞춰
+ * - 전역 body-parser 가 스트림을 소비한 경우: `req.body`를 content-type 에 맞춰
  *   재직렬화하고 Content-Length 를 재계산한다. 빈 객체 `{}`·빈 배열 `[]`·중첩 폼도 정확히 보존된다.
  * - 파싱되지 않은 raw 요청: 스트림을 그대로 파이프한다(원본 Content-Length 유지).
+ *
+ * "소비됨" 판정: body-parser 1.x 는 `req._body = true` 를 남겼지만 2.x(Express 5)는 남기지 않는다.
+ * 그래서 스트림이 이미 끝까지 읽혔는지(`readableEnded`)와 파싱 결과(`req.body`)가 있는지로 본다.
+ * 이미 읽힌 스트림을 파이프하면 업스트림은 빈 본문을 받고 Content-Length 가 어긋나 hang 한다.
  */
 function forwardRequestBody(req: Request, proxyReq: http.ClientRequest): void {
-    const consumed = (req as { _body?: boolean })._body === true;
+    const consumed =
+        (req as { _body?: boolean })._body === true ||
+        (req.readableEnded && req.body !== undefined);
     if (!consumed) {
         req.pipe(proxyReq);
         return;

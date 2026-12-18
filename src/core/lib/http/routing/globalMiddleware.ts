@@ -75,13 +75,36 @@ const DEFAULT_HELMET: Parameters<typeof helmet>[0] = {
     },
 };
 
-/** 요청 로깅(winston Footwalk 레벨). 클라이언트 IP 는 Core 의 clientIp 미들웨어가 채운다. */
-function requestLogMiddleware(req: Request, _res: Response, next: NextFunction): void {
+/**
+ * 요청 로깅(winston Footwalk 레벨). 클라이언트 IP 는 Core 의 clientIp 미들웨어가 채운다.
+ *
+ * **응답이 끝난 뒤에 한 줄을 적는다.** 요청이 들어온 순간에 적으면 로그는 "무엇을 물었는가" 만 알고
+ * "무엇이라 답했는가" 는 모른다. 간헐적인 4xx 를 쫓을 때 그 침묵이 문제가 된다 — 클라이언트가 본 상태
+ * 코드를 로그에서 확인할 수 없으니 앱이 낸 답인지 앞단(프록시·CDN)이 낸 답인지 가릴 수 없다.
+ *
+ * 줄 수를 늘리지 않고 시점만 옮긴 것은 로그 양 때문이다: 요청과 응답을 따로 적으면 요청이 많은 화면에서
+ * 로그가 그대로 두 배가 된다.
+ *
+ * `close` 도 듣는다. 클라이언트가 중간에 끊으면 `finish` 는 오지 않고, 그때 상태 코드만 적으면 보내지
+ * 않은 답을 보냈다고 말하는 것이 된다 — 그래서 그 경우는 `aborted:` 로 따로 표시한다.
+ */
+function requestLogMiddleware(req: Request, res: Response, next: NextFunction): void {
     const method = req.method ?? '?';
     const url = req.originalUrl ?? '?';
-    const ip = req.ip;
-    const ips = req.ips ? req.ips.join(',') : '';
-    log.Footwalk(`[${method}] i[${ip || ips}] ${url}`, {});
+    const startedAt = Date.now();
+    let told = false;
+    const tell = (outcome: string): void => {
+        if (told) return;
+        told = true;
+        const ip = req.ip;
+        const ips = req.ips ? req.ips.join(',') : '';
+        log.Footwalk(
+            `[${method}] i[${ip || ips}] ${url} ${outcome} ${Date.now() - startedAt}ms`,
+            {},
+        );
+    };
+    res.on('finish', () => tell(String(res.statusCode)));
+    res.on('close', () => tell(`aborted:${res.statusCode}`));
     next();
 }
 

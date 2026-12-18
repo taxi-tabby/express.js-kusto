@@ -293,6 +293,17 @@ export function getHttpStatusForErrorCode(errorCode: string): number {
 }
 
 /**
+ * 에러 응답으로 쓸 수 있는 HTTP 상태인가 — 400–599 의 정수. (SSOT)
+ *
+ * Express 5 의 `res.status()` 는 100–999 정수가 아니면 던진다. 에러 객체에 실린 `status` ·
+ * `statusCode`(라이브러리가 붙인 문자열, 범위 밖 값)나 `HttpRejection.status` 를 응답에 쓰기
+ * 전에 이 판정을 거친다 — 통과하지 못하면 호출부는 500 으로 답한다.
+ */
+export function isHttpErrorStatus(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599;
+}
+
+/**
  * HTTP 상태 코드 → 표준 reason phrase 단일 출처 (SSOT).
  * 과거 openApiBuilder(STATUS_TEXT)·errorHandler(getErrorTitle)·proxyMiddleware 가
  * 동일 문구를 각자 들고 있던 것을 한 곳으로 모은다.
@@ -386,3 +397,34 @@ export const PRISMA_CANONICAL_ERROR_MAP: Record<string, { errorCode: string; htt
         }
         return map;
     })();
+
+/**
+ * Multer(`*_FILE` 업로드) 오류 코드 → { HTTP 상태, 공개 문장 } (SSOT).
+ * 크기 초과만 413, 나머지는 클라이언트의 잘못된 요청이므로 400. `detail` 은 프레임워크가 소유한
+ * 고정 문장이다 — 운영 응답에 실리는 문장은 오류 객체의 `message` 가 아니라 항상 이 표에서 온다.
+ * 오류가 multer 의 것인지는 호출부가 `instanceof MulterError` 로 판별한다(이 모듈은 leaf 라 multer 를 import 하지 않는다).
+ */
+export const MULTER_ERROR_TABLE: Record<string, { status: number; detail: string }> = {
+    LIMIT_FILE_SIZE: { status: 413, detail: 'File too large' },
+    LIMIT_PART_COUNT: { status: 400, detail: 'Too many parts' },
+    LIMIT_FILE_COUNT: { status: 400, detail: 'Too many files' },
+    LIMIT_FIELD_KEY: { status: 400, detail: 'Field name too long' },
+    LIMIT_FIELD_VALUE: { status: 400, detail: 'Field value too long' },
+    LIMIT_FIELD_COUNT: { status: 400, detail: 'Too many fields' },
+    LIMIT_FIELD_NESTING: { status: 400, detail: 'Field name nesting too deep' },
+    LIMIT_UNEXPECTED_FILE: { status: 400, detail: 'Unexpected field' },
+    MISSING_FIELD_NAME: { status: 400, detail: 'Field name missing' },
+};
+
+/** multer 코드의 상태·고정 문장. 표에 없는 코드는 400 / 'Invalid file upload'. */
+export function multerErrorStatus(code: unknown): { status: number; detail: string } {
+    if (
+        typeof code === 'string' &&
+        Object.prototype.hasOwnProperty.call(MULTER_ERROR_TABLE, code)
+    ) {
+        // own 키면 값은 항상 객체 — undefined 검사는 타입 좁히기용.
+        const entry = MULTER_ERROR_TABLE[code];
+        if (entry !== undefined) return entry;
+    }
+    return { status: 400, detail: 'Invalid file upload' };
+}

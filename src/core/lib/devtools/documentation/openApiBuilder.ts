@@ -28,25 +28,31 @@ const DEFAULT_CONTENT_TYPE_MODE: ContentTypeMode = 'json';
 export interface RouteDocumentationLike {
     method: string;
     path: string;
-    summary?: string;
-    description?: string;
-    operationId?: string;
-    deprecated?: boolean;
-    parameters?: {
-        query?: Schema;
-        params?: Schema;
-        body?: Schema | OpenApiSchemaOrRef;
-    };
-    responses?: Record<string | number, Schema | OpenApiSchemaOrRef>;
-    tags?: string[];
-    contentType?: ContentTypeMode;
+    summary?: string | undefined;
+    description?: string | undefined;
+    operationId?: string | undefined;
+    deprecated?: boolean | undefined;
+    parameters?:
+        | {
+              query?: Schema | undefined;
+              params?: Schema | undefined;
+              body?: Schema | OpenApiSchemaOrRef | undefined;
+          }
+        | undefined;
+    responses?: Record<string | number, Schema | OpenApiSchemaOrRef> | undefined;
+    tags?: string[] | undefined;
+    contentType?: ContentTypeMode | undefined;
 }
 
 export interface BuildOpenApiInput {
     routes: RouteDocumentationLike[];
     schemas: Record<string, OpenApiSchemaOrRef>;
     env: NodeJS.ProcessEnv;
-    packageJson: { name?: string; version?: string; description?: string };
+    packageJson: {
+        name?: string | undefined;
+        version?: string | undefined;
+        description?: string | undefined;
+    };
     /** 태그명 → 설명. 문서 레벨 tags[] 의 description 으로 사용. */
     tagDescriptions?: Record<string, string>;
 }
@@ -135,6 +141,10 @@ function buildResponses(
     const out: Record<string, OpenApiResponse> = {};
     if (route.responses) {
         for (const [code, schema] of Object.entries(route.responses)) {
+            // 숫자 키만 응답 코드다. `responseConfig` 는 설정 수준 메타 프로퍼티
+            // (`__skipImplementationCheck`)를 가질 수 있고, 그것이 응답으로 문서화되면
+            // 안 된다.
+            if (!/^\d+$/.test(code)) continue;
             const resolved: OpenApiSchemaOrRef = isOpenApiSchemaShape(schema)
                 ? (schema as OpenApiSchemaOrRef)
                 : schemaToOpenApi(schema as Schema);

@@ -6,6 +6,9 @@ import { Injectable } from '@lib/types/generated-injectable-types';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
 import { ResponseSerializer, applyResponseSerializer } from '@lib/http/serialization/serializer';
+import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
+import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
+import { ErrorHandler, GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
 
 export interface RequestConfig {
     body?: Schema;
@@ -15,6 +18,30 @@ export interface RequestConfig {
 
 export interface ResponseConfig {
     [statusCode: number]: Schema;
+
+    /**
+     * 정적 구현 검증(`validateHandlerImplementation`)에서 건너뛸 상태 코드들.
+     *
+     * ── 왜 항목 안이 아니라 여기인가 ────────────────────────────────────────
+     *
+     * 원래 이 마커는 각 항목 안의 `__skipImplementationCheck: true` 였고 런타임은
+     * 지금도 그것을 읽는다(아래 `ResponseConfigEntryMeta`). 그런데 항목의 타입은
+     * `Schema`(`{ [key: string]: FieldSchema }`)라 `boolean` 필드를 받지 못한다 —
+     * 즉 **프레임워크가 문서화한 opt-out 을 타입이 금지하고 있었다.** `as const
+     * satisfies ResponseConfig` 를 쓰는 라우트는 이 기능을 아예 쓸 수 없었다.
+     *
+     * 인덱스 시그니처가 `[statusCode: number]` 라서 문자열 이름의 프로퍼티는
+     * 제약하지 않는다 — 그래서 설정 수준에 목록으로 두면 타입이 깨끗하게 성립하고,
+     * 기존 항목 단위 마커도 그대로 동작한다(둘 중 하나만 있으면 건너뛴다).
+     *
+     * ── 무엇을 잃는지 ───────────────────────────────────────────────────────
+     *
+     * 여기 적힌 코드는 "선언했지만 구현하지 않았다" 검사를 받지 않는다. 라우트가
+     * 그 코드를 더 이상 내지 않게 되어도 부팅은 조용히 성공한다. 그러므로 이것은
+     * **핸들러 소스에 리터럴이 나타날 수 없는 경우**에만 쓴다 — 대표적으로 상태가
+     * 피호출자(모듈)의 예외 타입 안에 있어 소스 스캔이 원리적으로 볼 수 없을 때다.
+     */
+    __skipImplementationCheck?: readonly number[];
 }
 
 /**
@@ -27,12 +54,12 @@ interface ResponseConfigEntryMeta {
 }
 
 export interface HandlerConfig {
-    request?: RequestConfig;
-    response?: ResponseConfig;
-    serialize?: ResponseSerializer<any>;
+    request?: RequestConfig | undefined;
+    response?: ResponseConfig | undefined;
+    serialize?: ResponseSerializer<any> | undefined;
     sourceInfo?: {
         filePath: string;
-        lineNumber?: number;
+        lineNumber?: number | undefined;
     };
 }
 
@@ -81,6 +108,12 @@ export interface ApiResponse {
     data?: any;
     error?: {
         message: string;
+        /**
+         * 기계가 분기하는 코드. `HttpRejection` 을 던지거나 `sendError` 를 코드와 함께
+         * 직접 호출한 응답에만 실린다 — 코드 없이 호출한 기존 자리는 이 필드가 없다
+         * (선택 필드라 하위호환).
+         */
+        code?: string;
         details?: any;
     };
     timestamp: string;
@@ -97,7 +130,10 @@ export class RequestHandler {
 
             // Body 검증
             if (config.body) {
-                const bodyResult = Validator.validateBody(req.body, config.body);
+                // Express 5 / body-parser 2: 본문이 없거나 Content-Type 이 파서와 맞지 않으면
+                // `req.body` 는 `{}` 가 아니라 undefined 다. 빈 본문으로 보고 검증해 필수 필드는
+                // 422 로 거절한다(undefined 를 그대로 넘기면 필드 접근에서 TypeError → 500).
+                const bodyResult = Validator.validateBody(req.body ?? {}, config.body);
                 if (!bodyResult.isValid) {
                     errors.push(...bodyResult.errors.map((err) => ({ ...err, source: 'body' })));
                 } else {
@@ -130,7 +166,7 @@ export class RequestHandler {
             if (errors.length > 0) {
                 // 개발자를 위한 자세한 로깅
                 log.Silly(`Validation errors for ${req.method} ${req.originalUrl}`, { errors });
-                return this.sendError(res, 422, 'Validation failed', errors);
+                return this.sendError(res, 422, 'Validation failed', undefined, errors);
             }
 
             // 검증된 데이터를 request 객체에 저장
@@ -204,10 +240,13 @@ export class RequestHandler {
                 availableCodes: Object.keys(responseConfig),
                 data,
             });
+            // development 가 아니면 고정 문장 — 응답 설정 · 검증 계층의 이름을 밖에 알리지 않는다. 원인은 위 로그에 있다.
             return this.sendError(
                 res,
                 500,
-                `Internal server error - status code ${statusCode} not defined in response config`,
+                ErrorHandler.isSanitizing()
+                    ? GENERIC_SERVER_ERROR
+                    : `Internal server error - status code ${statusCode} not defined in response config`,
             );
         }
 
@@ -223,7 +262,9 @@ export class RequestHandler {
                 return this.sendError(
                     res,
                     500,
-                    'Internal server error - response validation failed',
+                    ErrorHandler.isSanitizing()
+                        ? GENERIC_SERVER_ERROR
+                        : 'Internal server error - response validation failed',
                 );
             }
         }
@@ -239,21 +280,42 @@ export class RequestHandler {
 
     /**
      * 에러 응답 전송
+     *
+     * `code` 는 선택이다(4번째 인자) — 기존 3-arg `(res, status, message)` 호출은 그대로
+     * 컴파일·동작한다(응답에서 `error.code` 필드만 빠진다). 기계가 읽는 코드를 실어야 하는
+     * 호출부는 그것을 `message` 자리에 욱여넣지 않고 이 자리로 넘긴다. `details` 는 5번째로
+     * 밀렸다(개발 모드 전용 진단).
+     *
+     * 0.2.8 호환 shim: 예전 시그니처는 `(res, status, message, details?)` 였다. 그 식으로
+     * `sendError(res, 500, 'x', err)` 를 부르면 에러 객체(Prisma 라면 code/meta/clientVersion)가
+     * `error.code` 로 모든 환경에 실린다. 그래서 문자열이 아닌 4번째 인자는 예전처럼 개발 전용
+     * `details` 로 취급하고 `code` 는 비운다.
+     *
+     * `details` 는 `NODE_ENV === 'development'` 일 때만 싣는다(`ErrorHandler.isSanitizing` 과 같은
+     * 실패 시 닫힘 규칙 — staging/test/미설정은 가린다).
      */
     static sendError(
         res: Response,
         statusCode: number = 500,
         message: string = 'Internal server error',
+        code?: string,
         details?: any,
     ): void {
-        const isDevelopment = process.env.NODE_ENV !== 'production';
+        let publicCode: string | undefined = code;
+        let diagnostic: unknown = details;
+        if (code !== undefined && typeof code !== 'string') {
+            publicCode = undefined;
+            diagnostic = details ?? code;
+        }
+        const exposeDetails = !ErrorHandler.isSanitizing();
 
         const response: ApiResponse = {
             success: false,
             error: {
                 message,
+                ...(publicCode ? { code: publicCode } : {}),
                 // 개발 모드에서만 상세 정보 제공
-                ...(isDevelopment && details ? { details } : {}),
+                ...(exposeDetails && diagnostic ? { details: diagnostic } : {}),
             },
             timestamp: new Date().toISOString(),
         };
@@ -262,19 +324,38 @@ export class RequestHandler {
     }
 
     /**
+     * `HttpRejection` 하나를 응답으로 옮긴다.
+     *
+     * `sendError` 와 갈라 둔 이유는 `details` 의 성격이 다르기 때문이다 — `sendError` 의
+     * `details` 는 개발 모드 전용 진단이고, `HttpRejection.details` 는 환경과 무관하게
+     * 나가는 제품 계약이다(그 필드의 주석 참조). 한 함수에 두 의미를 태우면 어느 쪽이
+     * 프로덕션에서 사라지는지 호출부가 알 수 없게 된다.
+     */
+    static sendRejection(res: Response, rejection: HttpRejection): void {
+        // 봉투 모양은 `rejectionToBody` 한 곳에만 있다 — `globalErrorMiddleware` 도 같은
+        // 함수를 쓰므로, 같은 거절이 라우트 등록 방식에 따라 다르게 보일 수 없다.
+        // 생성자가 상태를 검증하지만, 생성 뒤 망가진 값으로 Express 5 의 res.status() 가 던지지 않게.
+        const status = isHttpErrorStatus(rejection.status) ? rejection.status : 500;
+        res.status(status).json(rejectionToBody(rejection) as unknown as ApiResponse);
+    }
+
+    /**
      * 라우트 핸들러 코드를 정적 분석하여 정의된 응답 상태 코드가 적절하게 구현되어 있는지 검증
      */
     static validateHandlerImplementation(
         responseConfig: ResponseConfig | undefined,
         handlerSource: string,
-        sourceInfo?: { filePath: string; lineNumber?: number },
+        sourceInfo?: { filePath: string; lineNumber?: number | undefined },
     ): string[] {
         if (!responseConfig) return [];
 
         // 개발 환경에서만 실행
         if (process.env.NODE_ENV === 'production') return [];
 
-        const statusCodes = Object.keys(responseConfig);
+        // **숫자 키만 상태 코드다.** `__skipImplementationCheck` 같은 설정 수준 메타
+        // 프로퍼티가 상태 코드로 오인되면 "구현 누락" 오판이 되어 라우트 전체가 부팅
+        // 시점에 500 미들웨어로 바뀐다.
+        const statusCodes = Object.keys(responseConfig).filter((k) => /^\d+$/.test(k));
         if (statusCodes.length <= 1) return []; // 기본 응답 코드만 있으면 검증 불필요
 
         // 기본 200 상태 코드를 제외한 다른 상태 코드들
@@ -287,7 +368,12 @@ export class RequestHandler {
             const entryMeta = responseConfig[code as unknown as number] as
                 | (Schema & ResponseConfigEntryMeta)
                 | undefined;
-            if (entryMeta?.__skipImplementationCheck === true) {
+            // 설정 수준 목록(`ResponseConfig.__skipImplementationCheck`)도 같은 효과다.
+            const skipList = responseConfig.__skipImplementationCheck;
+            if (
+                entryMeta?.__skipImplementationCheck === true ||
+                skipList?.includes(Number(code)) === true
+            ) {
                 continue;
             }
 
@@ -314,6 +400,12 @@ export class RequestHandler {
             const errorHandlerPattern = new RegExp(
                 `sendError.*?(?:${code}|[a-zA-Z_$][a-zA-Z0-9_$]*\\s*(?:===?|==|===)\\s*${code})|` + // sendError 함수 호출 패턴
                     `throw\\s+.*(${code}|(?:new\\s+)?Error|[a-zA-Z_$][a-zA-Z0-9_$]*Error)|` + // throw 문 패턴
+                    // throw new HttpRejection(400, ...) 패턴 — `.status(400)` 리터럴이 아니라
+                    // `throw new HttpRejection(status, code, message)` 로 거절을 내는 핸들러는
+                    // 위 패턴에 걸리지 않을 수 있다(`.` 는 개행을 넘지 못해 같은 줄에 코드
+                    // 숫자나 `...Error` 식별자가 있을 때만 매치한다). `\\s*` 는 개행도
+                    // 포함하므로 Prettier 가 인자를 여러 줄로 접어도(흔한 포맷) 그대로 매치한다.
+                    `throw\\s+new\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*\\(\\s*(?:${code}|[a-zA-Z_$][a-zA-Z0-9_$]*\\s*(?:===?|==|===)\\s*${code})|` +
                     `return\\s+.*(?:${code}|error|[a-zA-Z_$][a-zA-Z0-9_$]*\\s*(?:===?|==|===)\\s*${code})|` + // return 문 패턴
                     `response.*?${code}|` + // response 관련 패턴
                     `code\\s*[\\s:=]*\\s*(?:${code}|[a-zA-Z_$][a-zA-Z0-9_$]*\\s*(?:===?|==|===)\\s*${code})`, // code = 400 패턴
@@ -420,17 +512,42 @@ export class RequestHandler {
                     this.sendSuccess(res, out, statusCode, responseSchema, config.response);
                 }
             } catch (error) {
-                log.Error('Handler error', {
-                    path: req.originalUrl,
-                    method: req.method,
-                    error: error instanceof Error ? error.message : 'Unknown error',
-                    stack: error instanceof Error ? error.stack : undefined,
-                });
+                // 로그는 분기 *안에서* 찍는다 — 분기보다 먼저 무조건 log.Error 를 부르면
+                // `HttpRejection`(400/404/409 같은 의도된 거절)까지 스택 트레이스와 함께
+                // "핸들러 실패"로 기록된다. 비즈니스 거절은 인프라 실패가 아니고, 거절을
+                // `throw` 로 내는 라우트가 늘수록 그 소음이 에러율의 신호를 덮는다.
+                // `sendError` 자신은 로그를 찍지 않으므로 거절이 두 번 기록될 걱정은 없다.
+                if (error instanceof HttpRejection) {
+                    // 이미 상태 코드로 응답에 남고 요청 로그가 잡아준다 — Debug 로 낮춘다.
+                    log.Debug('Handler rejected', {
+                        path: req.originalUrl,
+                        method: req.method,
+                        status: error.status,
+                        code: error.code,
+                        message: error.message,
+                    });
+                } else {
+                    // 일반 예외: 버그·인프라 실패다. 스택과 함께 Error 레벨로 남긴다.
+                    log.Error('Handler error', {
+                        path: req.originalUrl,
+                        method: req.method,
+                        error: error instanceof Error ? error.message : 'Unknown error',
+                        stack: error instanceof Error ? error.stack : undefined,
+                    });
+                }
 
                 if (!res.headersSent) {
-                    const isProduction = process.env.NODE_ENV === 'production';
+                    // HttpRejection 은 라우트가 사용자에게 보여주려고 지은, 이미 안전한
+                    // 메시지다 — 아래 프로덕션 새니타이즈를 거치지 않고 그대로 내보낸다.
+                    if (error instanceof HttpRejection) {
+                        this.sendRejection(res, error);
+                        return;
+                    }
+
+                    // 일반 예외: development 가 아니면 메시지를 감춘다(내부 문구/스택 유출 방지).
+                    // 실패 시 닫힘 — staging/미설정 NODE_ENV 도 가린다(ErrorHandler.isSanitizing).
                     const message =
-                        !isProduction && error instanceof Error
+                        !ErrorHandler.isSanitizing() && error instanceof Error
                             ? error.message
                             : 'Internal server error';
                     this.sendError(res, 500, message);

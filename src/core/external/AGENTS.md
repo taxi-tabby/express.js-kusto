@@ -7,6 +7,7 @@ The leaf tier that provides the logging subsystem — a wrapper around a third-p
 ```
 external/
 ├── winston.ts   # logging subsystem: custom levels/colors/emojis, env-aware console level, safe serialization + sensitive-data masking, log singleton
+├── moduleAliases.ts  # registerModuleAliases(projectRoot): module-alias registration with an explicit base (workspace/monorepo safe)
 └── util.ts      # general-purpose helpers: slash normalization, elapsed-time formatting, pluralize/singularize, pagination cursor
 ```
 
@@ -36,6 +37,11 @@ Main exports:
 - `pluralize(word)` — simple English-rule pluralization (`s`/`x`/`ch`/`sh`→`+es`, `y`→`ies`, otherwise `+s`).
 - `singularize(word)` — singularization by the inverse of `pluralize`'s rules (`ies`→`y`, `ses`/`xes`/`ches`/`shes`→`-es`, strips a trailing `s` except for `ss`).
 - `createPaginationCursor(total)` — generates a base64 pagination cursor in a TypeORM-compatible format.
+
+## moduleAliases.ts — explicit-root module-alias registration (leaf)
+
+- `registerModuleAliases(projectRoot)` calls `require('module-alias')({ base: projectRoot })`, so `_moduleAliases` is read from `projectRoot/package.json` instead of the first `package.json` found upward from `process.cwd()` (which breaks under hoisted workspaces). Runs once per process (first root wins), so the `src/core/index.ts` barrel is a no-op when the entrypoint already registered.
+- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins/`module-alias`. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`, `core/updater/*`) compute the root from their own location and call it before any `@...` import.
 
 ## Import rules / layering
 

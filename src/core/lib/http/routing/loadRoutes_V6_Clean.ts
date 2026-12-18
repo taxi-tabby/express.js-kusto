@@ -5,25 +5,65 @@ import { log } from '@ext/winston';
 import { normalizeSlash, getElapsedTimeInString } from '@ext/util';
 import { DocumentationGenerator } from '@lib/devtools/documentation/documentationGenerator';
 import { defaultGlobalMiddleware } from '@lib/http/routing/globalMiddleware';
+import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
+
+/**
+ * 라우트 폴더의 모듈(`route.ts` · `middleware.ts`) 하나를 싣지 못했다는 실패 — 어느 파일인지를 싣는다.
+ * `loadRoutes()` 가 이것들을 끝까지 모아 `BootFailure`(stage `'route'`)로 던진다.
+ */
+class RouteModuleLoadError extends Error {
+    constructor(
+        public readonly file: string,
+        public readonly cause: unknown,
+    ) {
+        super(`${file}: ${cause instanceof Error ? cause.message : String(cause)}`);
+        this.name = 'RouteModuleLoadError';
+        Object.setPrototypeOf(this, RouteModuleLoadError.prototype);
+    }
+}
+
+/** 빌드 라우트 맵 import 실패에서, 원인 스택이 가리키는 라우트 모듈 경로를 고른다(없으면 맵 자체). */
+const ROUTES_MAP_MODULE = '@core/tmp/routes-map';
+export function routeModuleFromStack(error: unknown): string {
+    const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
+    const m = stack.match(
+        /(?:src[\\/])?app[\\/]routes[\\/][^\s():]*?(?:route|middleware)\.(?:ts|js)/,
+    );
+    return m ? m[0].replace(/\\/g, '/') : ROUTES_MAP_MODULE;
+}
 
 // Webpack 빌드 환경에서 자동 생성된 라우트 맵 가져오기 (빌드 타임에 생성된 파일)
 let routesMap: Record<string, Router> = {};
 let middlewaresMap: Record<string, any[]> = {};
 let directoryStructure: Record<string, string[]> = {};
 
+/** 빌드 라우트 맵 모듈의 모양(`generate-routes-map.js` 가 생성). */
+interface RouteMapModule {
+    routesMap: Record<string, Router>;
+    middlewaresMap: Record<string, any[]>;
+    directoryStructure: Record<string, string[]>;
+}
+
+/** 실제 빌드 라우트 맵 import — webpack 이 정적으로 볼 수 있게 리터럴 경로로 둔다. */
+function importRouteMap(): Promise<RouteMapModule> {
+    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+    // @ts-ignore - 런타임에 생성되는 파일이므로 TypeScript가 찾을 수 없음
+    return import('@core/tmp/routes-map');
+}
+
 /**
- * 동적 라우트 맵 로드 함수
+ * 동적 라우트 맵 로드 함수 (빌드 모드 전용). `importer` 는 시험용 주입점이다 — 기본값이 실제 import.
  */
-async function loadDynamicRouteMap(): Promise<void> {
+export async function loadDynamicRouteMap(
+    importer: () => Promise<RouteMapModule> = importRouteMap,
+): Promise<void> {
     if (process.env.WEBPACK_BUILD !== 'true') {
         return;
     }
 
     try {
         log.Silly(`Loading dynamic route map in webpack build...`);
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore - 런타임에 생성되는 파일이므로 TypeScript가 찾을 수 없음
-        const routeMapModule = await import('@core/tmp/routes-map');
+        const routeMapModule = await importer();
         routesMap = routeMapModule.routesMap;
         middlewaresMap = routeMapModule.middlewaresMap;
         directoryStructure = routeMapModule.directoryStructure;
@@ -37,15 +77,11 @@ async function loadDynamicRouteMap(): Promise<void> {
             `Successfully loaded dynamic route map with ${Object.keys(routesMap).length} routes`,
         );
     } catch (error) {
-        log.Error(`Error loading dynamic route map:`, error);
-        // 빈 맵으로 초기화
-        routesMap = {};
-        middlewaresMap = {};
-        directoryStructure = { '/': [] };
-
-        virtualFS.routes = {};
-        virtualFS.middlewares = {};
-        virtualFS.structure = { '/': [] };
+        // **빈 맵으로 강등하지 않는다.** 빌드 라우트 맵은 모든 route/middleware 모듈을 정적 import 하므로
+        // 모듈 하나가 최상위에서 던지면(옛 Express 4 경로 문법, 소비되지 않은 WITH() 의 build() 등)
+        // 맵 전체 import 가 실패한다. 예전엔 여기서 빈 맵으로 이어 가서 라우트가 전부 사라진 채
+        // 서버가 떴고, readiness 는 Prisma 만 보므로 /healthz 는 200 이었다. 부팅을 멈춘다.
+        throw new BootFailure([{ stage: 'route', name: routeModuleFromStack(error), error }]);
     }
 }
 
@@ -179,16 +215,36 @@ function fileExists(filePath: string): boolean {
     }
 }
 
+/** 실제 파일 시스템의 라우트 뿌리를 가리키는 접두사. 이것이 없는 절대 경로는 로더 자신이 만든 가상 경로다. */
+const REAL_ROUTES_ROOT_MARKERS = ['/src/app/routes/', '/app/routes/'] as const;
+
 /**
  * 실제 파일 경로를 가상 경로로 변환
+ *
+ * **빌드 모드의 로더는 자기가 만든 경로를 다시 받는다.** `getRoutesDirectory()` 가 `/` 를 주므로
+ * `scanDirectories` · `loadRoute` · `collectMiddlewares` 가 건네는 경로는 `/api/app/android/route.ts` 처럼
+ * 이미 가상 경로다. 그런 경로에 아래의 실제 파일 시스템 접두사 추측 — `/routes/` 뒤를 자르기, 마지막
+ * `/app/` 또는 `/src/` 뒤만 남기기 — 을 적용하면 `app` · `src` · `routes` 라는 이름의 라우트 폴더가 깎인다
+ * (예: `/api/app/android` 가 `/android` 가 되어 라우트가 등록되지 않고 404 가 난다. 개발 모드는 실제 FS 를
+ * 읽으므로 이 문제가 드러나지 않는다). 그래서 실제 뿌리 접두사(`REAL_ROUTES_ROOT_MARKERS`)가 없는 절대 경로는
+ * 파일 이름만 떼고 그대로 돌려준다. 추측 분기들은 그 아래에 남아 상대 경로나 드라이브 문자가 붙은 경로만 받는다.
  */
-function convertToVirtualPath(filePath: string): string {
+export function convertToVirtualPath(filePath: string): string {
     if (process.env.WEBPACK_BUILD !== 'true') {
         return filePath;
     }
 
     // 경로 정규화: 백슬래시를 슬래시로 변환하고 연속 슬래시 제거
     let normalizedPath = filePath.replace(/\\/g, '/').replace(/\/+/g, '/');
+
+    // 이미 가상 경로인 절대 경로 — 파일 이름만 뗀다(위 주석).
+    if (
+        normalizedPath.startsWith('/') &&
+        !REAL_ROUTES_ROOT_MARKERS.some((m) => normalizedPath.includes(m))
+    ) {
+        const bare = normalizedPath.replace(/\/(route|middleware)\.(ts|js)$/, '');
+        return bare === '' ? '/' : bare;
+    }
 
     // 라우트 파일인 경우 (route.ts)
     if (normalizedPath.endsWith('/route.ts') || normalizedPath.endsWith('/route.js')) {
@@ -297,9 +353,10 @@ function convertToVirtualPath(filePath: string): string {
 }
 
 /**
- * 폴더명 segment 를 Express URL segment 로 변환.
- * `..[^name]` → `:name*` (wildcard)
- * `[^name]` → `:name([^/]+)` (regex 제약)
+ * 폴더명 segment 를 Express URL segment 로 변환 (Express 5 / path-to-regexp v8 문법).
+ * `..[^name]` → `*name` (wildcard — 한 개 이상의 세그먼트, `req.params.name` 은 `string[]`)
+ * `[^name]` → `:name` (한 세그먼트. v8 은 문자열 경로 안의 정규식 `([^/]+)` 를 거부하며,
+ *   `:name` 이 이미 `/` 를 넘지 않는 한 세그먼트라 같은 의미다)
  * `[name]` → `:name` (named param)
  * 그 외는 그대로 반환.
  *
@@ -311,8 +368,8 @@ export function convertFolderToUrlSegment(folder: string): string {
     const dynamicMatch = folder.match(ROUTE_PATTERNS.dynamic);
     const namedMatch = folder.match(ROUTE_PATTERNS.namedParam);
 
-    if (regexMatch) return `:${regexMatch[1]}([^/]+)`;
-    if (dynamicMatch) return `:${dynamicMatch[1]}*`;
+    if (regexMatch) return `:${regexMatch[1]}`;
+    if (dynamicMatch) return `*${dynamicMatch[1]}`;
     if (namedMatch) return `:${namedMatch[1]}`;
     return folder;
 }
@@ -398,9 +455,9 @@ function loadMiddleware(dir: string): any[] {
         middlewareCache.set(dir, result);
         return result;
     } catch (error) {
-        log.Warn(`Failed to load middleware: ${middlewarePath}`, error);
-        middlewareCache.set(dir, []);
-        return [];
+        // 폴더 middleware.ts 는 대개 그 아래 라우트의 가드다 — 실패를 빈 배열로 삼키면 가드 없이
+        // 라우트가 열린다(fail-open). 부팅 실패로 올린다(`loadRoutes` 가 모아 BootFailure 로 던진다).
+        throw new RouteModuleLoadError(middlewarePath, error);
     }
 }
 
@@ -469,8 +526,7 @@ function loadRoute(filePath: string): Router {
         routeCache.set(filePath, route);
         return route;
     } catch (error) {
-        log.Error(`Failed to load route: ${filePath}`, error);
-        throw error;
+        throw new RouteModuleLoadError(filePath, error);
     }
 }
 
@@ -573,15 +629,17 @@ function collectMiddlewares(
 
         // 깊은 경로부터 상위 경로로 역방향 미들웨어 수집
         let currentPath = '/';
-        if (!excludeGlobal && virtualFS.middlewares[currentPath]) {
-            middlewares.push(...virtualFS.middlewares[currentPath]);
+        const globalMiddlewares = virtualFS.middlewares[currentPath];
+        if (!excludeGlobal && globalMiddlewares) {
+            middlewares.push(...globalMiddlewares);
         }
 
         for (let i = 0; i < pathParts.length; i++) {
             currentPath =
                 currentPath === '/' ? `/${pathParts[i]}` : `${currentPath}/${pathParts[i]}`;
-            if (virtualFS.middlewares[currentPath]) {
-                middlewares.push(...virtualFS.middlewares[currentPath]);
+            const levelMiddlewares = virtualFS.middlewares[currentPath];
+            if (levelMiddlewares) {
+                middlewares.push(...levelMiddlewares);
             }
         }
 
@@ -618,8 +676,23 @@ function collectMiddlewares(
 async function loadRoutes(app: Express, dir?: string): Promise<void> {
     const startTime = process.hrtime();
 
-    // Webpack 빌드 환경에서는 먼저 동적 라우트 맵 로드
+    // Webpack 빌드 환경에서는 먼저 동적 라우트 맵 로드 (실패는 BootFailure 로 부팅을 멈춘다)
     await loadDynamicRouteMap();
+
+    // **라우트 모듈 실패는 부팅 실패다.** 예전엔 route.ts 하나가 던지면 로그만 남기고 그 파일을
+    // 건너뛰어 해당 라우트가 조용히 404 가 됐고(가드 middleware.ts 실패는 가드 없이 열렸다),
+    // `/healthz` 는 ready 였다. 끝까지 싣고 모아서 한 번에 던진다 — 깨진 파일을 한 번에 다 본다.
+    const failures: BootFailureItem[] = [];
+    const recordFailure = (error: unknown, fallbackName: string): void => {
+        const name = error instanceof RouteModuleLoadError ? error.file : fallbackName;
+        const cause = error instanceof RouteModuleLoadError ? error.cause : error;
+        if (failures.some((f) => f.name === name)) return; // 공통 상위 middleware.ts 는 한 번만
+        failures.push({ stage: 'route', name, error: cause });
+    };
+    const throwIfFailed = (): void => {
+        // 로그는 Core.loadRoutes(`Failed to load routes`)와 진입점(`BOOT REFUSED`)이 남긴다.
+        if (failures.length > 0) throw new BootFailure(failures);
+    };
 
     // 환경에 맞는 라우트 디렉토리 사용
     const routesDir = dir || getRoutesDirectory();
@@ -653,8 +726,16 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
         const rootDirectory = directories.find(
             (d) => d.parentRoute === '' || d.parentRoute === '/',
         );
-        const rootMiddlewares =
-            rootDirectory && rootDirectory.hasMiddleware ? loadMiddleware(rootDirectory.path) : [];
+        let rootMiddlewares: any[] = [];
+        try {
+            rootMiddlewares =
+                rootDirectory && rootDirectory.hasMiddleware
+                    ? loadMiddleware(rootDirectory.path)
+                    : [];
+        } catch (error) {
+            // 전역 정책 middleware.ts 실패를 기본 정책으로 바꿔치기하지 않는다 — 부팅 실패.
+            recordFailure(error, rootDirectory?.path ?? routesDir);
+        }
 
         // app/routes/middleware.ts 의 pre-미들웨어(정책)와 4-arg 에러 핸들러를 분리.
         const preMiddlewares = (rootMiddlewares || []).filter(
@@ -698,9 +779,10 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
                     log.Route(`Loaded: ${routeFilePath} (${middlewares.length} middlewares)`);
                 }
             } catch (error) {
-                log.Error(`Failed to load route: ${routeFilePath}`, error);
+                recordFailure(error, routeFilePath);
             }
         }
+        throwIfFailed();
 
         // 3. Express에 라우트 등록 (구체적인 경로 우선)
         const sortedRoutes = routeDirectories.sort((a, b) => {
@@ -730,7 +812,13 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
                 // 문서화 경로 업데이트를 위해 라우트 로드 전후의 등록된 라우트 수 추적
                 const routeCountBefore = DocumentationGenerator.getRouteCount();
 
-                app.use(routePath, ...middlewares, route);
+                try {
+                    app.use(routePath, ...middlewares, route);
+                } catch (error) {
+                    // 폴더명에서 만든 경로를 Express 5(path-to-regexp v8)가 거부하는 경우 등.
+                    recordFailure(error, path.join(dirInfo.path, `route${getFileExtension()}`));
+                    continue;
+                }
 
                 const routeCountAfter = DocumentationGenerator.getRouteCount();
 
@@ -746,6 +834,8 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
                 log.Route(`${routePath} (${middlewares.length} middlewares)`);
             }
         }
+
+        throwIfFailed();
 
         // 3.5. 전역 에러 핸들러(4-arg)를 라우트 등록 이후 맨 뒤에 mount (P1-7)
         if (globalErrorMiddlewares.length > 0) {

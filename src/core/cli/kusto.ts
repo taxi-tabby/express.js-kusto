@@ -1,7 +1,10 @@
-import 'module-alias/register';
+import * as path from 'path';
+import { registerModuleAliases } from '../external/moduleAliases';
+
+registerModuleAliases(path.resolve(__dirname, '../../..'));
+
 import { Command } from 'commander';
 import { spawnSync } from 'child_process';
-import * as path from 'path';
 import { program as dbProgram } from '@core/scripts/kusto-db-cli';
 import { runUpdateCheck } from '@core/updater/compare';
 import { runUpdate } from '@core/updater/update';

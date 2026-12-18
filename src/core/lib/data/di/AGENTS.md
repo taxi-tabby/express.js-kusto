@@ -14,8 +14,9 @@ di/
 
 ### `dependencyInjector.ts`
 - **Responsibility**: Iterates the generated `MODULE_REGISTRY`/`MIDDLEWARE_REGISTRY` to dynamically import `*.module.ts` (service class → instantiated) and `*.middleware.ts` (factory function → executed to produce the middleware object). Resolves various export patterns (default/named/constructor) and converts file paths into camelCase identifiers (e.g. `auth/jwt/export.module.ts` → `authJwtExport`). Singleton.
+- **Boot failure**: a module/middleware whose import or factory throws does not abort the loop; every failure is collected (`stage: 'module' | 'middleware'`) and, if any, `initialize()` throws `BootFailure` at the end and stays uninitialized (no half-loaded container).
 - **Main exports**: `function pathToCamelCaseIdentifier(filePath)`, `class DependencyInjector` (`getInstance`, `initialize`, `getInjectedModules`, `getInjectedMiddlewares`, `getModule`, `getMiddleware`, `registerModule`, `registerMiddleware`, `clear`).
-- **Depends on**: `@lib/types/generated-injectable-types` (`Injectable`/`Middleware`/`MODULE_REGISTRY`/`MIDDLEWARE_REGISTRY`/`ModuleName`/`MiddlewareName`), `@ext/winston`.
+- **Depends on**: `@lib/data/bootFailure` (`BootFailure`/`BootFailureItem`), `@lib/types/generated-injectable-types` (`Injectable`/`Middleware`/`MODULE_REGISTRY`/`MIDDLEWARE_REGISTRY`/`ModuleName`/`MiddlewareName`), `@ext/winston`.
 
 ### `kustoManager.ts`
 - **Responsibility**: The framework's central facade (`req.kusto`). Exposes injected modules via the `injectable` getter, repositories via the `repo` Proxy, and DB clients via the `db` Proxy; the Proxy internals always verify the live state (`repositoryManager.hasRepository`/`prismaManager.isConnected`). The `db` proxy provides dynamic DB-name access (`kusto.db.user`) along with `getClient`/`getClientSync`/`getWrap`/`status`/`healthCheck`. Singleton.

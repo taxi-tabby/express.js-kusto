@@ -187,7 +187,31 @@ app/repos/
 
 > **부팅 정책(P0-1)**: DB(Prisma) 연결 실패는 **non-fatal** 입니다. 서버리스 lazy-reconnect 전제로 서버는 *degraded* 상태로 부팅을 계속합니다. 반면 **RepositoryManager / DependencyInjector 초기화의 top-level 실패는 fail-fast** 로 처리되어 부팅이 중단되고 서버가 listen 하지 않습니다.
 >
+> **라우트 모듈 실패도 부팅 실패입니다(0.2.9).** `route.ts` 나 라우트 폴더의 `middleware.ts`(루트 정책 `middleware.ts` 포함)가 싣는 중에 던지거나, Express 5 가 폴더에서 만든 경로를 거부하면, 로더는 나머지를 끝까지 싣고 실패한 파일을 모두 모아 `BootFailure`(stage `'route'`)로 던집니다 — 진입점은 `BOOT REFUSED` 와 파일 목록을 찍고 `exit(1)` 합니다. 빌드(webpack) 모드에서 라우트 맵 import 가 실패해도(모듈 하나의 최상위 throw 가 맵 전체를 실패시킨다) 빈 맵으로 이어 가지 않고 같은 방식으로 멈춥니다. 전에는 깨진 파일의 라우트만 조용히 404 가 되거나(빌드 모드는 **모든** 라우트), 가드 `middleware.ts` 실패는 가드 없이 열렸고, `/healthz` 는 200 이었습니다. 흔한 원인: Express 4 경로 문법(`'/:id?'`, `'*'`, `'(re)'`), 소비되지 않았거나 보호 없는 라우트가 뒤따르는 `WITH()`(build() 가 던짐).
+>
 > **`GET /healthz`**: readiness 엔드포인트. 정상이면 `200 { status: "ok", ready: true }`, DB 미연결 등으로 degraded 면 `503 { status: "degraded", ready: false }` 를 반환합니다. readiness 는 **생성된(generated) DB** 만 집계하며(미생성 폴더는 제외), 설정된 생성 DB 가 0개면 healthy 로 간주합니다. (`Core.setupHealthCheck`/`getReadiness`, `Application.getHealthStatus`)
+
+### 서버 수명: keep-alive 와 종료 드레인
+
+**keep-alive 기본값 (프록시 뒤).** Node 의 기본 `keepAliveTimeout`(5초)은 리버스 프록시/로드밸런서 뒤에서 틀린 값입니다. 프록시는 앱으로의 연결을 풀링해 재사용하는데, 앱이 먼저 유휴 연결을 닫으면 프록시가 이미 닫힌 소켓에 요청을 써 클라이언트가 전송 계층 오류(재시도되지 않는 POST 실패)를 겪습니다. 그래서 Core 는 `server.keepAliveTimeout = 65000`, `server.headersTimeout = keepAliveTimeout + 5000` 을 기본으로 설정합니다(일반적인 60초 프록시 idle 보다 길게 — 연결을 닫는 쪽이 항상 프록시가 되도록).
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `KEEP_ALIVE_TIMEOUT_MS` | `65000` | 프록시 idle timeout 보다 길게 |
+| `HEADERS_TIMEOUT_MS` | keepAlive + `5000` | 반드시 keepAlive 보다 커야 함 |
+| `SHUTDOWN_DRAIN_MS` | `25000` | 종료 드레인 유예. 0 이상의 정수가 아니면 기본값 |
+
+**종료 드레인.** `Application.drain(graceMs?)` / `Core.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답이 끝나기를 유예까지 기다립니다. 모두 끝나면 `true`, 유예를 넘겨 남은 연결을 끊었으면 `false` 로 풀립니다(두 번 불러도 같은 Promise). 풀리는 시점에는 마지막 응답의 `res.on('close')` 리스너가 이미 돌았으므로, 그 안에서 일하는 코드(예: 응답 바이트 계량)의 결과를 호출자가 안전하게 밀어 낼 수 있습니다. 드레인 중 도착한 요청의 응답은 `Connection: close` 를 달아 풀링 프록시 앞에서도 수렴합니다. `stop()` 과 달리 **DB 연결을 건드리지 않습니다**. 유예는 플랫폼의 SIGTERM→SIGKILL 창보다 짧게 두세요.
+
+프레임워크 진입점(`src/index.ts`)은 SIGTERM 처리기를 설치하지 않습니다(앱 정책). 필요하면 앱이 직접 연결합니다.
+
+```ts
+process.on('SIGTERM', async () => {
+    await app.drain(); // 진행 중 응답 대기 (유예: SHUTDOWN_DRAIN_MS)
+    await app.stop(); // 그 뒤 DB 연결 종료와 서버 정리
+    process.exit(0);
+});
+```
 
 ## 핵심 특징
 

@@ -1,4 +1,8 @@
-import 'module-alias/register';
+import { registerModuleAliases } from '../external/moduleAliases';
+import { PROJECT_ROOT } from './paths';
+
+registerModuleAliases(PROJECT_ROOT);
+
 import * as fs from 'fs';
 import * as https from 'https';
 import { PACKAGE_JSON_PATH } from './paths';
@@ -19,11 +23,13 @@ export interface ComparisonResult {
     currentVersion: string;
     latestVersion: string;
     updateAvailable: boolean;
-    releaseInfo?: ReleaseInfo;
-    downloadUrls?: {
-        package: string;
-        fileMap: string;
-    };
+    releaseInfo?: ReleaseInfo | undefined;
+    downloadUrls?:
+        | {
+              package: string;
+              fileMap: string;
+          }
+        | undefined;
 }
 
 interface PackageJson {
@@ -118,7 +124,7 @@ function fetchLatestRelease(): Promise<ReleaseInfo> {
 function parseVersionFromTag(tagName: string): string | null {
     // framework-v{version}-{timestamp} 형태에서 version 부분 추출
     const match = tagName.match(/framework-v(\d+\.\d+\.\d+)/);
-    return match ? match[1] : null;
+    return match?.[1] ?? null;
 }
 
 /**

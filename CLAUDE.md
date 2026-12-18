@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Express.js-Kusto is a TypeScript framework for building REST APIs using Convention over Configuration. It wraps Express.js with a fluent routing API, multi-database Prisma management, dependency injection, and JSON:API v1.1 compliant CRUD generation. (Current version: see `package.json`.)
+Express.js-Kusto is a TypeScript framework for building REST APIs using Convention over Configuration. It wraps Express 5 (path-to-regexp v8 route syntax; since 0.2.9) with a fluent routing API, multi-database Prisma management, dependency injection, and JSON:API v1.1 compliant CRUD generation. (Current version: see `package.json`.)
 
 **Language**: Korean is used in commit messages and some documentation. Follow this convention. (Exception: every `AGENTS.md` is written in English — see the **AGENTS.md** rule under Architecture.)
 
@@ -19,6 +19,10 @@ npm run serve            # Run production build (dist/server.js)
 # Build
 npm run build            # Production build (db generate → type generate → webpack → clean)
 npm run build:dev        # Development webpack build
+
+# Type check
+npm run typecheck              # tsc on src/** (tsconfig.webpack.json)
+npm run typecheck:core-strict  # src/core/** under exactOptionalPropertyTypes + noUncheckedIndexedAccess (must be 0 errors)
 
 # Type generation (auto-runs in dev mode via nodemon on file changes)
 npm run generate         # Generate types for injectable/repository/db
@@ -45,7 +49,7 @@ npm run updater:update   # Apply update; supports -- --dry-run / --yes / --packa
 npm run updater:generate # Build a release update package  (= kusto update build)
 ```
 
-No test runner is configured in this project.
+Tests run with Jest: `npm test` (all), `npm run test:ci` (CI mode with coverage), `npm run test:unit` / `test:integration` / `test:cli`, `npm run test:watch`. Static checks: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run typecheck:core-strict`.
 
 ## Architecture
 
@@ -130,7 +134,8 @@ These provide type-safe access to `injected.*`, `repo.*`, `db.*` in route handle
 
 Folder structure under `src/app/routes/` maps directly to URL paths:
 - `routes/users/[userId]/posts/route.ts` → `/users/:userId/posts`
-- `[paramName]` → `:paramName`, `[^paramName]` → regex param, `..[^paramName]` → wildcard
+- `[paramName]` → `:paramName`, `[^paramName]` → `:paramName` (one segment), `..[^paramName]` → `*paramName` (Express 5 wildcard: one or more segments, `req.params.paramName` is `string[]`)
+- Explicit paths (`options.path`) use Express 5 syntax: named wildcards `/*name`, optional groups `{...}`; bare `*`, `?`, and inline regex `(...)` are rejected. `NOTFOUND` registers `/{*notFound}`. Core keeps the `'extended'` (qs) query parser; `req.body` is `undefined` when no body parser matched.
 
 **Only `route.ts` and `middleware.ts` files are auto-discovered.** Other `.ts` files in route folders are ignored by the loader.
 
@@ -164,20 +169,21 @@ Method chaining pattern:
 ```typescript
 const router = new ExpressRouter();
 router
-    .WITH('middlewareName', params)
+    .WITH('middlewareName', params)   // guards ONLY the next route (the GET)
     .GET(handler)
+    .GET(handler, { path: '/:id/manifest' })
     .POST_VALIDATED(requestSchema, responseSchema, handler)
     .CRUD('dbName', 'modelName', options);
 export default router.build();
 ```
 
 Key method categories:
-- HTTP verbs: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `NOTFOUND`
+- HTTP verbs: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `NOTFOUND`. Verb and `*_VALIDATED` methods take an explicit path via the last options arg: `{ path: '/:id/manifest' }` (default `/`; passing `path` to a `*_SLUG*` method throws). `HEAD(handler)` overrides Express's GET-based HEAD answer — register it before the GET for the same path. Routers use `mergeParams: true`, so parent folder params (`[parentId]`) are visible in `req.params`.
 - Response serializer (optional): pass `{ serialize }` as the last options arg to verb/`*_VALIDATED`/`*_SLUG` methods to refine the response. `serialize` is a function `(data, req) => shaped` or a declarative `{ pick: [...] }` / `{ omit: [...] }` (typed via `Pick`/`Omit`, arrays applied per-element). When omitted, behavior is unchanged. For `*_VALIDATED`, serialize runs before `responseConfig` validation.
 - OpenAPI/Swagger docs (optional): the `/docs` UI is auto-generated and **every route auto-registers and auto-groups** — the resource tag and `operationId` are derived from the path, `_VALIDATED` request/response schemas become parameters/requestBody/responses, and `*_FILE` get framework summaries. To enrich a route, pass doc fields in the same last options arg (alongside `serialize`): `{ summary?, description?, tags?, operationId?, deprecated? }` — e.g. `router.GET(handler, { summary: 'List users', tags: ['Users'] })`. A file-level default tag (and its Swagger group description) is set once via the constructor: `new ExpressRouter({ tag: 'Users', description: 'User management' })`. Precedence for the tag: per-route `tags` > constructor `tag` > path-derived. All fields are optional/back-compatible (docs only render in dev when `AUTO_DOCS=true`).
 - Validated variants: `GET_VALIDATED`, `POST_VALIDATED`, etc. — require all defined status codes to be handled
-- File uploads: `POST_SINGLE_FILE`, `POST_ARRAY_FILE`, `POST_FIELD_FILE`
-- Middleware: `WITH(name, params?)`, `MIDDLEWARE(fn)`, `USE(fn)`
+- File uploads: `POST_SINGLE_FILE`, `POST_ARRAY_FILE`, `POST_FIELD_FILE` (multipart params decoded as UTF-8 — non-ASCII filenames preserved)
+- Middleware: `WITH(name, params?)`, `MIDDLEWARE(fn)`, `USE(fn)`. **`WITH()` is route-scoped:** it applies to the NEXT route registration only; consecutive `WITH()`s stack on that route in order; before `CRUD()`/an extension method it applies to every route that call generates; an unconsumed `WITH()` makes `build()` throw. **Fail closed:** a route registered without `WITH()` after a `WITH()`-guarded route in the same router makes `build()` throw (listing `METHOD path`), so pre-0.2.9 files that relied on file-wide `WITH()` cannot silently open routes; opt out with `new ExpressRouter({ withScope: 'route' })` when per-route scope is intended. For file-wide middleware use `USE()`/`MIDDLEWARE()` at the top of the file (applies to routes registered after it) or the folder's `middleware.ts`.
 - Proxy: `MIDDLE_PROXY_ROUTE`, `STATIC`
 - CRUD: `CRUD(dbName, modelName, options?)` — generates full JSON:API v1.1 REST endpoints
 
@@ -270,7 +276,7 @@ When `NODE_ENV !== production`, `Core.setupMonitor()` registers a request-metric
 **Single source of truth: `tsconfig.json` `compilerOptions.paths`.** Everything else derives from it so they can't drift:
 - **jest** (`jest.config.ts`): `moduleNameMapper` is generated via `pathsToModuleNameMapper(tsconfig.paths)`.
 - **webpack** (`webpack.config.js`): `resolve.alias` is built from tsconfig paths by `buildAliasesFromTsconfig()`.
-- **runtime** (`package.json` `_moduleAliases`, used by `module-alias`): the only hand-maintained copy — kept in lockstep by the guard test `tests/unit/config/alias-consistency.test.ts`. The entrypoints `src/index.ts`, `src/core/scripts/kusto-db-cli.ts`, `src/core/cli/kusto.ts`, and `src/core/updater/{generate,compare,update}.ts` register it via `import 'module-alias/register'`.
+- **runtime** (`package.json` `_moduleAliases`, used by `module-alias`): the only hand-maintained copy — kept in lockstep by the guard test `tests/unit/config/alias-consistency.test.ts`. The entrypoints `src/index.ts`, `src/core/scripts/kusto-db-cli.ts`, `src/core/cli/kusto.ts`, and `src/core/updater/{generate,compare,update}.ts` register it via `registerModuleAliases(projectRoot)` (`src/core/external/moduleAliases.ts`), which passes an explicit `base` to `module-alias` so aliases resolve from the project's own `package.json` regardless of cwd or hoisted `node_modules` (workspace/monorepo). Each entrypoint computes the root from its own location (`path.resolve(__dirname, '..')` for `src/index.ts`/`dist/server.js`; `PROJECT_ROOT` for the updater).
 
 **To add an alias:** add it to `tsconfig.json` paths **and** `package.json` `_moduleAliases` (jest/webpack pick it up automatically; the guard test enforces the pair). Use `@lib/...` (not `@core/lib/...`) — `@lib` is the canonical spelling for `src/core/lib`.
 

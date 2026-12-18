@@ -15,6 +15,7 @@ import { SchemaApiSetup } from '@lib/devtools/schema-api/schemaApiSetup';
 import { registerMonitor } from '@lib/devtools/monitor/monitorSetup';
 import { kustoInitMiddleware, globalErrorMiddleware } from '@lib/http/routing/frameworkMiddleware';
 import { clientIpMiddleware } from '@lib/http/routing/clientIpMiddleware';
+import { ErrorHandler } from '@lib/http/errors/errorHandler';
 import loadExtensions from '@lib/extensions/loadExtensions';
 import { extensionRegistry } from '@lib/extensions/extensionRegistry';
 import type { ExtensionInitContext } from '@lib/extensions/extensionTypes';
@@ -49,7 +50,7 @@ export function resolveServerDefaults(): { port: number; host: string } {
 export class Core {
     private static instance: Core;
     private _app: Express;
-    private _server?: Server;
+    private _server?: Server | undefined;
     private _config: Required<CoreConfig>;
     private _isInitialized = false;
     // P0-1: DB 연결 실패는 서버리스 lazy-reconnect 를 위해 부팅을 막지 않되(non-fatal),
@@ -142,6 +143,20 @@ export class Core {
     private setupExpress(): void {
         // Set trust proxy
         this._app.set('trust proxy', this._config.trustProxy ? 1 : 0);
+        // 진입점(src/index.ts)은 TRUST_PROXY 가 'false' 가 아니면 trust proxy 를 켠다 — 즉 미설정이면
+        // 켜진다. 직접 노출된 호스트에서 그대로 두면 요청자가 X-Forwarded-For 로 req.ip 를 고른다.
+        // 그 결정이 기본값으로 내려졌다는 사실을 부팅 때 한 번 알린다(설정하면 사라진다).
+        if (this._config.trustProxy === true && (process.env.TRUST_PROXY ?? '').trim() === '') {
+            log.Warn(
+                'TRUST_PROXY is not set; trusting one proxy hop for req.ip. Set TRUST_PROXY=true behind a proxy or TRUST_PROXY=false on directly exposed hosts.',
+            );
+        }
+
+        // Express 5 의 기본 query parser 는 'simple'(node:querystring)이라 `filter[name_like]=a` 가
+        // `{ 'filter[name_like]': 'a' }` 처럼 평평한 키로 남는다. CRUD 의 JSON:API 쿼리
+        // (`filter[...]`/`page[...]`/`fields[...]`)와 `*_VALIDATED` 의 중첩 query 는 qs 의
+        // 중첩 객체를 전제로 하므로 Express 4 의 기본값('extended', qs)을 유지한다.
+        this._app.set('query parser', 'extended');
 
         // JSON parsing middleware is handled by global middleware.ts
         // No need to add express.json() here as it's already in src/app/routes/middleware.ts
@@ -289,19 +304,58 @@ export class Core {
         const serverHost = host || this._config.host;
 
         return new Promise<Server>((resolve, reject) => {
-            this._server = this._app.listen(serverPort, serverHost, () => {
+            // Express 5 의 `app.listen` 은 listen 오류(EADDRINUSE 등)를 같은 콜백의 인자로 넘긴다 —
+            // Express 4 처럼 콜백을 '성공' 으로만 읽으면 포트 점유 시에도 성공 로그를 찍고 resolve 한다.
+            const server: Server = this._app.listen(serverPort, serverHost, (error?: Error) => {
+                if (error) {
+                    log.Error('Server failed to start', {
+                        error,
+                        port: serverPort,
+                        host: serverHost,
+                    });
+                    // 실패한 서버를 붙들지 않는다 — 그래야 start() 를 다시 부를 수 있다.
+                    if (this._server === server) this._server = undefined;
+                    reject(error);
+                    return;
+                }
+                // **Node's 5s keep-alive default is wrong behind a reverse proxy.**
+                //
+                // Almost every deployment of this framework sits behind one (a load balancer, a
+                // PaaS edge, nginx). Those proxies pool connections to the app and reuse them.
+                // If the app closes an idle connection first, there is a window where the proxy
+                // writes a request onto a socket the app has already decided to close: the client
+                // sees a transport-level failure, not an HTTP status. Browsers do not retry a
+                // POST, so it surfaces to the user as "the request was not sent".
+                //
+                // The remedy is the one AWS documents for ALB and every proxy vendor repeats:
+                // **the app's keep-alive must outlive the proxy's idle timeout**, so the proxy is
+                // always the side that closes. 65s clears the common 60s proxy defaults.
+                // `headersTimeout` must stay above `keepAliveTimeout` or Node ends connections
+                // while headers are still arriving on a reused socket.
+                //
+                // Both are overridable per deployment; the point of the defaults is that a
+                // consumer who configures nothing does not inherit a race.
+                const timeouts = resolveServerTimeouts();
+                server.keepAliveTimeout = timeouts.keepAliveTimeout;
+                server.headersTimeout = timeouts.headersTimeout;
+                // listen 이후의 서버 오류는 기동 실패가 아니다 — 기록만 한다. (Express 가 건 1회용
+                // 'error' 리스너는 listen 시점용이라, 리스너가 없으면 이후 오류가 프로세스를 죽인다.)
+                server.on('error', (runtimeError) => {
+                    log.Error('Server error', { error: runtimeError });
+                });
                 log.Info('Server started successfully', {
                     port: serverPort,
                     host: serverHost,
                     environment: process.env.NODE_ENV || 'development',
+                    keepAliveTimeout: server.keepAliveTimeout,
+                    headersTimeout: server.headersTimeout,
                 });
-                resolve(this._server!);
+                resolve(server);
             });
+            this._server = server;
 
-            this._server.on('error', (error) => {
-                log.Error('Server failed to start', { error, port: serverPort, host: serverHost });
-                reject(error);
-            });
+            // 진행 중 응답을 센다 — `drain()` 이 기다리는 대상이다(그 메서드 주석).
+            this.trackInFlight(server);
         });
     }
 
@@ -309,12 +363,9 @@ export class Core {
      * Stop the server gracefully
      */
     public async stop(): Promise<void> {
-        if (!this._server) {
-            log.Debug('Server is not running');
-            return;
-        }
-
-        // Disconnect all Prisma clients first
+        // Prisma 는 서버 유무와 무관하게 끊는다 — `drain()` 이 서버를 닫으며 `_server` 를 비운 뒤
+        // `stop()` 을 부르는 것이 문서의 종료 순서다(`await app.drain(); await app.stop();`).
+        // 서버가 없다고 일찍 돌아가면 DB 연결이 남는다. `disconnectAll()` 은 두 번 불려도 안전하다.
         try {
             log.Debug('Disconnecting Prisma Manager...');
             await prismaManager.disconnectAll();
@@ -323,13 +374,137 @@ export class Core {
             log.Error('Error disconnecting Prisma Manager', { error });
         }
 
+        const server = this._server;
+        if (!server) {
+            log.Debug('Server is not running');
+            return;
+        }
+
         return new Promise((resolve) => {
-            this._server!.close(() => {
+            server.close(() => {
                 log.Info('Server stopped gracefully');
-                this._server = undefined;
+                if (this._server === server) this._server = undefined;
                 resolve();
             });
         });
+    }
+
+    // ── 종료 드레인 ─────────────────────────────────────────────────
+    //
+    // 아래 필드들은 `drain()` 전용 상태라 그 메서드 곁에 둔다. 클래스 머리로 올리지 않는다 —
+    // 이 파일의 `initialize()` · `setupExpress()` 위쪽 줄 번호를 인용하는 주석이 있을 수 있어,
+    // 클래스 머리에 줄을 더하면 그 인용이 조용히 틀린다(core/bootstrap/AGENTS.md 「Shutdown drain」).
+
+    /** 응답이 아직 `close` 되지 않은 요청 수. `start()` 가 서버에 건 `request` 리스너가 센다. */
+    private _inFlight = 0;
+    /** `drain()` 이 시작됐는가 — 그 뒤에 도착한 요청의 응답은 `Connection: close` 를 단다. */
+    private _draining = false;
+    /** 드레인 중 `_inFlight` 가 0 이 되면 부를 콜백. */
+    private _onInFlightZero?: (() => void) | undefined;
+    private _drainPromise?: Promise<boolean> | undefined;
+
+    /**
+     * 진행 중 응답을 센다. **서버 수준 리스너이고 Express 보다 앞이다**(`prependListener`) —
+     * `express.static` 처럼 라우트보다 먼저 답하는 응답도 세어야 하고, 드레인 중에 도착한 요청에는
+     * 응답이 시작되기 전에 `Connection: close` 를 달아야 하기 때문이다.
+     */
+    private trackInFlight(server: Server): void {
+        // 새 서버는 새 드레인을 받는다(`restart()` 뒤에 `drain()` 을 부르는 경우).
+        this._draining = false;
+        this._drainPromise = undefined;
+        server.prependListener('request', (_req, res) => {
+            this._inFlight += 1;
+            if (this._draining && !res.headersSent) res.setHeader('Connection', 'close');
+            res.once('close', () => {
+                this._inFlight -= 1;
+                if (this._inFlight === 0) this._onInFlightZero?.();
+            });
+        });
+    }
+
+    /**
+     * **종료 드레인.** 새 연결을 받지 않고, 진행 중 응답이 끝나기를 `graceMs` 까지 기다린다
+     * (기본 `resolveShutdownDrainMs()` — `SHUTDOWN_DRAIN_MS`, 25초). 다 끝나면 `true`, 유예가
+     * 지나 남은 연결을 끊었으면 `false` 로 풀린다. 서버가 없으면 바로 `true` 다. 두 번 불러도
+     * 드레인은 하나다(같은 Promise).
+     *
+     * **풀리는 시점은 마지막 응답의 `close` 리스너가 전부 돈 뒤다** — 이 메서드의 계약이다.
+     * `res.on('close')` 리스너 안에서 일하는 코드(예: 응답 바이트 계량)가 있을 수 있고,
+     * 호출자는 풀린 뒤에 그 결과를 밀어 낸다(예: 버퍼 flush). 유예가 지나
+     * 끊은 경우도 같다: 연결을 끊으면 진행 중이던 응답의 `close` 가 불리고(그래서 이미 나간
+     * 바이트까지는 계량된다), 그것이 다 돈 뒤에 `false` 로 풀린다.
+     *
+     * **`stop()` 을 쓰지 않는 이유 셋.** ① 그것은 Prisma 를 **먼저** 끊는다 — 진행 중 응답과
+     * 드레인 뒤의 마지막 적재가 DB 를 써야 한다. ② `server.close()` 콜백만 기다리고 상한이 없다.
+     * ③ 그 콜백은 이 계약의 신호로 쓸 수 없다. keep-alive 연결은 응답이 끝나도 남아서
+     * `keepAliveTimeout`(65초)까지 콜백이 오지 않고 — `close()` 뒤에 끝난 응답에도 Node 는
+     * `Connection: keep-alive` 를 붙여 보낸다 — 연결을 강제로 끊으면 반대로 콜백이 **응답의
+     * `close` 보다 먼저** 온다. 둘 다 Node 24 로 실측했다. 그래서 응답을 직접 센다.
+     *
+     * 수렴시키는 장치 둘: 드레인 중 도착한 요청의 응답은 `Connection: close` 를 달고(프록시가
+     * 풀링해 둔 연결로 계속 보내도 응답 하나 뒤에 닫힌다), 진행 중이 0 이 되면 남은 유휴 연결을
+     * 닫는다.
+     *
+     * **유예는 the platform's SIGTERM→SIGKILL window 보다 짧아야 한다.** 이 메서드의
+     * 상한은 유예 + `FORCED_CLOSE_SETTLE_MS`(1초)이고, 창 안에는 그 뒤 호출자의 마무리(계량
+     * flush)까지 들어야 한다. 창을 아는 배포 환경이라면 `SHUTDOWN_DRAIN_MS` 를 그 창에서 유도해 넣는다.
+     */
+    public drain(graceMs: number = resolveShutdownDrainMs()): Promise<boolean> {
+        if (this._drainPromise) return this._drainPromise;
+        const server = this._server;
+        if (!server) return Promise.resolve(true);
+
+        this._draining = true;
+        const startedAt = Date.now();
+        log.Info('Draining HTTP server: no new connections, waiting for in-flight responses', {
+            inFlight: this._inFlight,
+            graceMs,
+        });
+
+        this._drainPromise = new Promise<boolean>((resolve) => {
+            let forced = false;
+            let settled = false;
+            const timers: NodeJS.Timeout[] = [];
+            const settle = (): void => {
+                if (settled) return;
+                settled = true;
+                timers.forEach(clearTimeout);
+                this._onInFlightZero = undefined;
+                // 남은 것은 응답이 없는 keep-alive 연결뿐이다. 닫아야 `server.close()` 가 끝난다.
+                server.closeIdleConnections();
+                const elapsedMs = Date.now() - startedAt;
+                if (forced) {
+                    log.Warn('Drain grace expired; cut the remaining connections', {
+                        graceMs,
+                        elapsedMs,
+                        stillInFlight: this._inFlight,
+                    });
+                } else {
+                    log.Info('HTTP server drained', { elapsedMs });
+                }
+                // 한 틱 미룬다 — 마지막 `close` 에 걸린 나머지 리스너가 다 돈 뒤에 풀리게.
+                setImmediate(() => resolve(!forced));
+            };
+
+            this._onInFlightZero = settle;
+            timers.push(
+                setTimeout(() => {
+                    forced = true;
+                    // 남은 연결을 끊는다 → 진행 중 응답마다 `close` 가 불린다 → 0 이 되면 settle.
+                    server.closeAllConnections();
+                    // 소켓에 아직 붙지 않은 응답(파이프라인으로 줄 선 것)은 `close` 가 오지 않을 수
+                    // 있다. 그래도 매달리지 않게 한 번 더 기다린 뒤 놓는다.
+                    timers.push(setTimeout(settle, FORCED_CLOSE_SETTLE_MS));
+                }, graceMs),
+            );
+
+            // 새 연결을 받지 않는다. 콜백은 마지막 연결이 닫힐 때 온다 — 이 Promise 의 신호가 아니다(위 ③).
+            server.close(() => {
+                if (this._server === server) this._server = undefined;
+            });
+            if (this._inFlight === 0) settle();
+        });
+        return this._drainPromise;
     }
 
     /**
@@ -415,8 +590,8 @@ export class Core {
                 repositories: status.repositories,
             });
         } catch (error) {
-            // P0-1: Repository 매니저는 개별 repo 로드 실패를 내부 루프에서 이미 흡수한다.
-            // 여기까지 올라온 top-level throw 는 레지스트리/코드 구조 결함이므로,
+            // P0-1: 개별 repo 로드 실패도 매니저가 끝까지 모아 BootFailure 로 던진다.
+            // 여기까지 올라온 throw 는 레지스트리/코드 결함이거나 그 BootFailure 이므로,
             // 부팅을 green 으로 위장하지 말고 fail-fast 한다 (요청 시점 500 대신 명확한 부팅 실패).
             log.Error('Failed to initialize Repository Manager — aborting startup', { error });
             throw error;
@@ -432,8 +607,8 @@ export class Core {
             await DependencyInjector.getInstance().initialize();
             log.Info('Dependency Injector initialization complete');
         } catch (error) {
-            // P0-1: DI 컨테이너도 개별 모듈 로드 실패를 내부 루프에서 흡수한다.
-            // top-level throw 는 구조 결함이므로 fail-fast 한다.
+            // P0-1: DI 컨테이너도 개별 모듈·미들웨어 실패를 모아 BootFailure 로 던진다.
+            // 그것도 top-level throw 도 fail-fast 한다 — src/index.ts 가 BOOT REFUSED 로 끝낸다.
             log.Error('Failed to initialize Dependency Injector — aborting startup', { error });
             throw error;
         }
@@ -456,7 +631,12 @@ export class Core {
     public getReadiness(): {
         ready: boolean;
         status: 'healthy' | 'degraded';
-        prisma: { connected: number; total: number; unconnected: string[]; error?: string };
+        prisma: {
+            connected: number;
+            total: number;
+            unconnected: string[];
+            error?: string | undefined;
+        };
     } {
         const prismaStatus = prismaManager.getStatus();
         const generated = (prismaStatus.databases ?? []).filter((d) => d.generated);
@@ -490,10 +670,15 @@ export class Core {
     private setupHealthCheck(): void {
         this._app.get('/healthz', (_req, res) => {
             const readiness = this.getReadiness();
+            // 운영에서는 상태 둘만 — `prisma` 칸은 ORM 이름 · DB 폴더 이름 · 부팅 오류 원문(호스트 ·
+            // 포트 · 환경변수 이름)을 싣는다. 원인은 `initializePrismaManager` 의 로그와
+            // `getReadiness()`(모니터 · getHealthStatus)에 남는다. 프록시/CDN 이 상태를 캐시하지 않게 no-store.
+            res.set('Cache-Control', 'no-store');
             res.status(readiness.ready ? 200 : 503).json({
                 status: readiness.ready ? 'ok' : 'degraded',
                 ready: readiness.ready,
-                prisma: readiness.prisma,
+                // 실패 시 닫힘 — NODE_ENV 가 정확히 'development' 일 때만 상세를 싣는다(에러 본문과 같은 규칙).
+                ...(ErrorHandler.isSanitizing() ? {} : { prisma: readiness.prisma }),
             });
         });
     }
@@ -527,11 +712,72 @@ export class Core {
 
     /** Express 라우터 스택에서 등록된 라우트 수(best-effort). */
     private countRoutes(): number {
-        const stack = (this._app as unknown as { _router?: { stack?: Array<{ route?: unknown }> } })
-            ._router?.stack;
+        // Express 5 는 `app.router`(lazy 생성 getter), Express 4 는 `app._router` 였다.
+        const app = this._app as unknown as {
+            router?: { stack?: Array<{ route?: unknown }> };
+        };
+        const stack = app.router?.stack;
         if (!Array.isArray(stack)) return 0;
         return stack.filter((l) => l.route).length;
     }
+}
+
+// ── 종료 드레인의 유예 ───────────────────────────────────────────
+
+/** `SHUTDOWN_DRAIN_MS` 가 없거나 읽을 수 없을 때의 유예. */
+const DEFAULT_SHUTDOWN_DRAIN_MS = 25_000;
+/** 유예가 지나 연결을 끊은 뒤, 끊긴 응답의 `close` 를 기다리는 상한(`Core.drain()`). */
+const FORCED_CLOSE_SETTLE_MS = 1_000;
+
+/**
+ * 종료 드레인의 유예(ms)를 `process.env.SHUTDOWN_DRAIN_MS` 에서 해석한다.
+ *
+ * 0 이상의 정수가 아니면 기본값(25초)이다 — 오타가 유예를 0 으로 만들어 진행 중 응답을 바로
+ * 끊는 것보다, 기본값만큼 기다리는 쪽이 덜 나쁘다. 0 은 유효하다(기다리지 않고 바로 끊는다).
+ *
+ * 정책 값이 아니라 환경값이다: 상한을 정하는 것은 우리 판단이 아니라 플랫폼이 SIGTERM 뒤
+ * SIGKILL 을 보내기까지의 창이라는 **배포 환경의 사실**이고, 그 창보다 길게 잡으면 SIGKILL 이
+ * 먼저 와서 드레인 뒤의 일까지 통째로 잃는다. `KEEP_ALIVE_TIMEOUT_MS` 와 같은 부류다.
+ *
+ * 기본값 25초는 **그 창을 아무도 알려 주지 않은 실행**의 값이다. 창을 아는 배포 환경(엔트리포인트
+ * 스크립트 등)은 그 창에서 유도한 값을 `SHUTDOWN_DRAIN_MS` 로 넣어 이 기본값을 대체한다.
+ */
+export function resolveShutdownDrainMs(): number {
+    const raw = process.env.SHUTDOWN_DRAIN_MS;
+    if (raw === undefined || raw.trim() === '') return DEFAULT_SHUTDOWN_DRAIN_MS;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : DEFAULT_SHUTDOWN_DRAIN_MS;
+}
+
+// ── 서버 수명 타임아웃 ───────────────────────────────────────────
+
+/** `KEEP_ALIVE_TIMEOUT_MS` 가 없거나 읽을 수 없을 때 — 흔한 프록시 idle(60초)보다 길게. */
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+/** `HEADERS_TIMEOUT_MS` 미지정 시 keepAlive 위로 두는 여유. */
+const HEADERS_TIMEOUT_MARGIN_MS = 5_000;
+
+/** 0 이상의 정수 문자열만 받는다. 없음/빈 문자열/그 밖은 `undefined`(호출자가 기본값을 쓴다). */
+function parseNonNegativeIntEnv(raw: string | undefined): number | undefined {
+    if (raw === undefined || raw.trim() === '') return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+/**
+ * `server.keepAliveTimeout` / `server.headersTimeout` 를 `KEEP_ALIVE_TIMEOUT_MS` /
+ * `HEADERS_TIMEOUT_MS` 에서 해석한다(`resolveShutdownDrainMs` 와 같은 규칙).
+ *
+ * 0 이상의 정수가 아니면 기본값이다 — `''` 이 `Number('')` = 0 으로, 오타가 `NaN` 으로 서버에
+ * 들어가 keep-alive 경합을 되살리거나 타임아웃을 끄지 않도록. 기본값: keepAlive 65000,
+ * headers = keepAlive + 5000(headers 는 keepAlive 보다 커야 재사용 소켓에서 헤더 수신 중에 끊기지 않는다).
+ */
+export function resolveServerTimeouts(): { keepAliveTimeout: number; headersTimeout: number } {
+    const keepAliveTimeout =
+        parseNonNegativeIntEnv(process.env.KEEP_ALIVE_TIMEOUT_MS) ?? DEFAULT_KEEP_ALIVE_TIMEOUT_MS;
+    const headersTimeout =
+        parseNonNegativeIntEnv(process.env.HEADERS_TIMEOUT_MS) ??
+        keepAliveTimeout + HEADERS_TIMEOUT_MARGIN_MS;
+    return { keepAliveTimeout, headersTimeout };
 }
 
 // Export singleton instance

@@ -20,7 +20,7 @@ export interface MonitorContext {
     host: string;
     port: number;
     /** Core.getReadiness 를 모니터 형태로 adapt 한 값(상세 타입 결합 회피). */
-    getReadiness: () => { ready: boolean; degraded?: string };
+    getReadiness: () => { ready: boolean; degraded?: string | undefined };
     getRouteCount: () => number;
 }
 
@@ -38,8 +38,10 @@ export function isMonitorEnabled(): boolean {
  * 요청이 루프백(로컬호스트)에서 온 것인지 — 신뢰할 수 없는 프록시 헤더(req.ip/X-Forwarded-For)가
  * 아니라 실제 TCP 피어 주소(req.socket.remoteAddress)만 본다.
  *
- * 주의: trust proxy 가 켜지면(기본값) req.ip 는 클라이언트가 보낸 XFF 에서 파생되므로,
- * req.ip 로 게이트를 걸면 원격 클라이언트가 `X-Forwarded-For: 127.0.0.1` 로 우회할 수 있다.
+ * 주의: trust proxy 가 켜지면(Core 단독 기본은 꺼짐이지만, 프레임워크 진입점 `src/index.ts` 는
+ * `TRUST_PROXY=false` 가 아니면 켠다) req.ip 는 클라이언트가 보낸 XFF 에서 파생될 수 있으므로, req.ip 로 게이트를 걸면 원격
+ * 클라이언트가 `X-Forwarded-For: 127.0.0.1` 로 우회할 수 있다. `TRUSTED_CLIENT_IP_HEADER` 를
+ * 명시한 배포에서도 req.ip 는 그 헤더에서 오므로 같은 이유로 게이트에 쓸 수 없다.
  * 따라서 raw 소켓 주소만 정확히(exact) 비교한다(substring/endsWith 금지).
  */
 export function isLocalRequest(req: Pick<Request, 'socket'>): boolean {
@@ -97,7 +99,7 @@ export function buildSnapshot(ctx: MonitorContext): MonitorSnapshot {
 
     const readiness = safe(() => ctx.getReadiness(), { ready: false } as {
         ready: boolean;
-        degraded?: string;
+        degraded?: string | undefined;
     });
     const repoCount = safe(() => RepositoryManager.getInstance().getStatus().repositoryCount, 0);
     const injCount = safe(

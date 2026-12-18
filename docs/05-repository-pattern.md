@@ -106,6 +106,18 @@ export default class ItemRepository extends BaseRepository<'product'> {
 | `$runDistributedTransaction()` | `public async` | 분산 트랜잭션 실행, 실패 시 자동 롤백 처리 (⚠️ 사용 권장하지 않음) | `await this.$runDistributedTransaction(operations)` |
 | `$batchOperation()` | `public async` | 배치 작업 처리 | `await this.$batchOperation(items, processor)` |
 
+#### `$transaction()` 에러 전달과 `isExpectedError`
+
+콜백 안에서 던진 에러는 **원본 객체 그대로** 호출부에 전달됩니다. 도메인 에러 클래스(`class DomainRejected extends Error`)를 던지면 호출부 `catch` 에서 `instanceof DomainRejected` 판정이 유지되며, `transactionId`/`attempts` 속성이 best-effort 로 덧붙여집니다(`Object.freeze` 된 에러는 그대로 던져집니다). `Error` 가 아닌 원시값만 `Error` 로 감싸집니다.
+
+409 성격의 "예상된 업무 거절"이 인프라 장애와 같은 `log.Error` 로 찍히는 것을 막으려면 `isExpectedError` 옵션으로 옵트인하세요. `true` 를 돌려주는 에러는 `log.Debug` 로만 기록되고, 그 외(옵션 없음 포함)는 기존처럼 `log.Error` 입니다. 프레임워크는 에러 메시지를 보고 추측하지 않습니다.
+
+```typescript
+await this.$transaction(async (tx) => { /* ... throw new DomainRejected(...) */ }, {
+    isExpectedError: (e) => e instanceof DomainRejected,
+});
+```
+
 #### 분산 트랜잭션 제약사항
 
 `$runDistributedTransaction()` 메서드는 다중 DB 환경에서 수동 회귀(rollback) 구현을 위해 제공되지만, **실제 사용을 권장하지 않습니다**:

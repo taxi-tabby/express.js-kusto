@@ -1,8 +1,12 @@
 ﻿// Module alias 등록 (다른 import보다 먼저 실행되어야 함)
-import 'module-alias/register';
+import * as path from 'path';
+import { registerModuleAliases } from './core/external/moduleAliases';
+
+// dist/server.js(webpack) 와 src/index.ts(ts-node) 모두 루트의 직속 하위 폴더에 있다.
+registerModuleAliases(path.resolve(__dirname, '..'));
 
 import { EnvironmentLoader } from './core/lib/config/environmentLoader';
-import { Application, log } from './core';
+import { Application, BootFailure, log } from './core';
 import { resolveServerDefaults } from './core/bootstrap/Core';
 
 // 환경변수 로드 (가장 먼저 실행)
@@ -23,7 +27,10 @@ const app = new Application({
     routesPath: './src/app/routes',
     viewsPath: './src/app/views',
     viewEngine: 'ejs',
-    trustProxy: true,
+    // TRUST_PROXY 를 따른다 — 명시적으로 'false' 가 아니면 켠다(기존 단일 프록시 배포 호환).
+    // 프록시 없이 직접 노출되는 호스트는 TRUST_PROXY=false 로 꺼야 요청자가 XFF 로 req.ip 를 고르지 못한다.
+    // (Core 단독 기본값은 꺼짐 — TRUST_PROXY === 'true' 일 때만 켠다.)
+    trustProxy: process.env.TRUST_PROXY !== 'false',
 });
 
 // 보안 헤더 설정
@@ -35,6 +42,12 @@ app.start()
         log.Info('API Service started successfully!');
     })
     .catch((error: any) => {
+        if (error instanceof BootFailure) {
+            // Boot loaders (repository/module/middleware/route) collect every failed item, then refuse boot.
+            log.Error('BOOT REFUSED', {
+                failures: error.failures.map((f) => ({ stage: f.stage, name: f.name })),
+            });
+        }
         log.Error('Failed to start API Service', { error });
         process.exit(1);
     });

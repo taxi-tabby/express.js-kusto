@@ -24,14 +24,14 @@ export interface TransactionParticipant<T extends DatabaseNamesUnion = DatabaseN
     database: T;
     operation: (prisma: DatabaseClientMap[T]) => Promise<any>;
     state: TransactionState;
-    transactionId?: string; // 실제 데이터베이스 트랜잭션 ID
-    preparedAt?: Date;
-    committedAt?: Date;
-    error?: Error;
-    timeout?: number; // 개별 타임아웃 설정 가능
-    requiredLocks?: string[]; // 특정 리소스에 대한 락 요구사항
-    rollbackOperation?: (prisma: DatabaseClientMap[T]) => Promise<void>; // 보상 트랜잭션
-    priority?: number; // 커밋 우선순위 (높을수록 먼저 커밋)
+    transactionId?: string | undefined; // 실제 데이터베이스 트랜잭션 ID
+    preparedAt?: Date | undefined;
+    committedAt?: Date | undefined;
+    error?: Error | undefined;
+    timeout?: number | undefined; // 개별 타임아웃 설정 가능
+    requiredLocks?: string[] | undefined; // 특정 리소스에 대한 락 요구사항
+    rollbackOperation?: ((prisma: DatabaseClientMap[T]) => Promise<void>) | undefined; // 보상 트랜잭션
+    priority?: number | undefined; // 커밋 우선순위 (높을수록 먼저 커밋)
 }
 
 /**
@@ -56,9 +56,9 @@ export interface TransactionCommitResult<T = any> {
     phase1Duration: number;
     phase2Duration: number;
     totalDuration: number;
-    error?: Error;
-    compensationResults?: any[]; // 보상 트랜잭션 결과
-    partialSuccess?: boolean; // 부분 성공 여부
+    error?: Error | undefined;
+    compensationResults?: any[] | undefined; // 보상 트랜잭션 결과
+    partialSuccess?: boolean | undefined; // 부분 성공 여부
 }
 
 /**
@@ -575,8 +575,9 @@ export class TransactionCommitManager {
                 `;
 
                 return Number(result[0]?.lock_count || 0) > 0;
-            } else if (lockType === 'record' && recordId) {
+            } else if (lockType === 'record' && recordId && tableName !== undefined) {
                 // 레코드 레벨 락 확인 (advisory lock 사용)
+                // (recordId 가 있으면 tableName 도 있다 — 세 번째 조건은 타입 좁히기용)
                 const lockKey = this.generateAdvisoryLockKey(tableName, recordId);
 
                 const result = await client.$queryRaw`

@@ -521,9 +521,10 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
             // datasource 블록 내의 provider 값만 추출
             const dsBlock = schemaContent.match(/datasource\s+\w+\s*{([\s\S]*?)}/m);
-            if (dsBlock) {
+            // 캡처 그룹은 매치 시 항상 문자열 — undefined 검사는 타입 좁히기용.
+            if (dsBlock && dsBlock[1] !== undefined) {
                 const providerMatch = dsBlock[1].match(/provider\s*=\s*["']([^"']+)["']/);
-                if (providerMatch) return providerMatch[1];
+                if (providerMatch && providerMatch[1] !== undefined) return providerMatch[1];
             }
         } catch (error: any) {
             // schema.prisma 파싱 실패 시 잘못된 driver adapter 가 선택될 수 있음 — 가시화.
@@ -666,7 +667,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                 const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
                 const providerMatch = schemaContent.match(/provider\s*=\s*["']([^"']+)["']/);
 
-                const provider = providerMatch ? providerMatch[1] : 'unknown';
+                const provider = providerMatch?.[1] ?? 'unknown';
 
                 providers.push({
                     database: config.name,
@@ -705,7 +706,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             const schemaPath = path.join(getAppDbBasePath(), databaseName, 'schema.prisma');
             const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
             const providerMatch = schemaContent.match(/provider\s*=\s*["']([^"']+)["']/);
-            const provider = providerMatch ? providerMatch[1] : 'unknown';
+            const provider = providerMatch?.[1] ?? 'unknown';
             this.providerCache.set(databaseName, provider);
             return provider;
         } catch (error) {
@@ -1016,7 +1017,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
      * Extract caller source information from stack trace for hint tracking
      * @returns Object containing file path and line number information
      */
-    private getCallerSourceInfo(): { filePath: string; lineNumber?: number } {
+    private getCallerSourceInfo(): { filePath: string; lineNumber?: number | undefined } {
         const stack = new Error().stack;
         let filePath = 'Unknown';
         let lineNumber: number | undefined;
@@ -1032,7 +1033,8 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                 callerLine.match(/\(([a-zA-Z]:\\[^:]+|\/?[^:]+):(\d+):(\d+)\)/) ||
                 callerLine.match(/at\s+([a-zA-Z]:\\[^:]+|\/?[^:]+):(\d+):(\d+)/);
 
-            if (fileMatch) {
+            // Both capture groups are always set on a match — the extra checks only narrow the type.
+            if (fileMatch && fileMatch[1] !== undefined && fileMatch[2] !== undefined) {
                 filePath = fileMatch[1];
                 lineNumber = parseInt(fileMatch[2], 10);
             }

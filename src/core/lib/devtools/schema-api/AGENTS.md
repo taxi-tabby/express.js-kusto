@@ -37,9 +37,9 @@ schema-api/
 - **Dependencies**: `@lib/devtools/schema-api/crudSchemaTypes`, `@lib/devtools/schema-api/prismaSchemaAnalyzer`, `@lib/devtools/schema-api/relationshipConfig`, `@ext/util` (`pluralize`, `createPaginationCursor`), `@ext/winston` (`log`).
 
 ### schemaApiRouter.ts
-- **Role**: The Express router defining the `/api/schema/*` GET endpoints. It applies the enablement gate + localhost restriction via `developmentOnlyMiddleware`, and responds with the schema list/detail/stats/health/help from the registry. Routes: `/`, `/databases`, `/database/:databaseName`, `/database/:databaseName/:modelName`, `/:databaseName/:modelName`, `/auto-registered`, `/manual-registered`, `/meta/health`, `/meta/help`, `/meta/stats`.
+- **Role**: The Express router defining the `/api/schema/*` GET endpoints. It applies the enablement gate + localhost restriction via `developmentOnlyMiddleware` (the localhost check uses `isLocalRequest` from `@lib/devtools/monitor/monitorSetup` — the raw socket peer with exact matching, never `req.ip`, which may come from a trusted header or `trust proxy`), and responds with the schema list/detail/stats/health/help from the registry. Routes: `/`, `/databases`, `/database/:databaseName`, `/database/:databaseName/:modelName`, `/:databaseName/:modelName`, `/auto-registered`, `/manual-registered`, `/meta/health`, `/meta/help`, `/meta/stats`. The param-reading handlers type their request as `Request<{ databaseName: string; modelName?: … }>` (Express 5 types widen untyped `req.params` values to `string | string[]`).
 - **Main exports**: `SchemaApiRouter` (class — sets up routes in the constructor, returns the Express `Router` via `getRouter()`).
-- **Dependencies**: `express`, `@lib/devtools/schema-api/crudSchemaRegistry`, `@ext/util` (`createPaginationCursor`), `@ext/winston` (`log`), `@lib/http/errors/errorCodes` (`ERROR_CODES`).
+- **Dependencies**: `express`, `@lib/devtools/schema-api/crudSchemaRegistry`, `@lib/devtools/monitor/monitorSetup` (`isLocalRequest`), `@ext/util` (`createPaginationCursor`), `@ext/winston` (`log`), `@lib/http/errors/errorCodes` (`ERROR_CODES`).
 
 ### schemaApiSetup.ts
 - **Role**: A helper that mounts `SchemaApiRouter` on the Express app. It delegates the enablement decision to `CrudSchemaRegistry.isSchemaApiEnabled()`, prevents duplicate registration with a static flag, and prints a registration log.
@@ -52,5 +52,5 @@ The canonical import path is `@lib/devtools/schema-api/<file>` (single `@lib` ro
 
 **Layering direction**:
 - **Inbound**: `src/core/Core.ts` (at bootstrap, `SchemaApiSetup.registerSchemaApi` + `CrudSchemaRegistry.autoRegisterAllModels`), the CRUD router (analyzes models via `PrismaSchemaAnalyzer`), `@lib/devtools/documentation/*` (`dmmfToOpenApi`/`jsonApiSchemas`/`syncSchemas` consume `PrismaSchemaAnalyzer`·`crudSchemaTypes`).
-- **Outbound**: Depends only on `@ext/util`, `@ext/winston`, `@lib/http/errors/errorCodes`. **This tier does not depend on the `documentation/` tier (one-way — documentation → schema-api).**
+- **Outbound**: Depends only on `@ext/util`, `@ext/winston`, `@lib/http/errors/errorCodes`, and the sibling `@lib/devtools/monitor/monitorSetup` (`isLocalRequest`, shared loopback gate). **This tier does not depend on the `documentation/` tier (one-way — documentation → schema-api).**
 - **Internal dependency graph**: `crudSchemaTypes` (type source) ← `prismaSchemaAnalyzer`/`relationshipConfig` ← `crudSchemaRegistry` ← `schemaApiRouter` ← `schemaApiSetup`.

@@ -21,6 +21,7 @@
 | 8 | **[📋 CRUD 스키마 API](./08-crud-schema-api.md)** | 10분 | ⭐⭐ | 개발 모드 전용 스키마 정보 조회 API |
 | 9 | **[📊 실시간 모니터(kusto monitor)](./09-dev-monitor.md)** | 5분 | ⭐ | 실행 중인 dev 서버를 htop 형 TUI 로 실시간 관찰 |
 | 10 | **[🧩 확장 시스템](./10-extension-system.md)** | 10분 | ⭐⭐⭐ | 코어 수정 없이 ExpressRouter 메서드/라이프사이클/빌드 훅을 추가하는 CoC 확장 |
+| 11 | **[⬆️ 0.2.9 마이그레이션](./11-migration-0.2.9.md)** | 10분 | ⭐⭐ | Express 5 · `WITH()` 라우트 단위 · 클라이언트 IP 기본 불신 등 0.2.8 → 0.2.9 깨지는 변경 이행 |
 
 
 

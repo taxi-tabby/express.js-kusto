@@ -23,5 +23,33 @@ describe('pathConverter', () => {
             const result = toOpenApiPath('/');
             expect(result).toEqual({ path: '/', parameters: [] });
         });
+
+        it('Express 5 와일드카드 *name 은 {name} 으로, isWildcard 로 표시된다', () => {
+            const result = toOpenApiPath('/files/*path');
+            expect(result.path).toBe('/files/{path}');
+            expect(result.parameters).toEqual([{ name: 'path', isWildcard: true }]);
+        });
+
+        it('선택 와일드카드 /{*name} 도 {name} 이다', () => {
+            const result = toOpenApiPath('/nf/{*notFound}');
+            expect(result.path).toBe('/nf/{notFound}');
+            expect(result.parameters).toEqual([{ name: 'notFound', isWildcard: true }]);
+        });
+
+        it('슬러그 와일드카드 /:id/*wildcard 를 둘 다 변환한다', () => {
+            const result = toOpenApiPath('/slug/:id/*wildcard');
+            expect(result.path).toBe('/slug/{id}/{wildcard}');
+            expect(result.parameters).toEqual([
+                { name: 'id' },
+                { name: 'wildcard', isWildcard: true },
+            ]);
+        });
+
+        it('레거시 표기 :name* 와 :name(정규식) 도 {name} 으로 정리한다 (경로에 * · ( 가 새지 않는다)', () => {
+            expect(toOpenApiPath('/files/:path*').path).toBe('/files/{path}');
+            const regex = toOpenApiPath('/api/:version([^/]+)/things');
+            expect(regex.path).toBe('/api/{version}/things');
+            expect(regex.parameters).toEqual([{ name: 'version', pattern: '[^/]+' }]);
+        });
     });
 });

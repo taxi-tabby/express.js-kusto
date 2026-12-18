@@ -26,6 +26,29 @@ describe('openApiBuilder', () => {
             expect(doc.components?.schemas).toEqual({});
         });
 
+        it('responseConfig 의 설정 수준 메타 키(__skipImplementationCheck)는 응답으로 문서화되지 않는다', () => {
+            const doc = buildOpenApiDocument({
+                routes: [
+                    {
+                        method: 'GET',
+                        path: '/users',
+                        responses: {
+                            200: { data: { type: 'array', required: true } },
+                            409: { reason: { type: 'string', required: true } },
+                            __skipImplementationCheck: [409],
+                        } as any,
+                    },
+                ],
+                schemas: {},
+                env: process.env,
+                packageJson: { name: 'test-api', version: '1.0.0' },
+            });
+            expect(Object.keys(doc.paths['/users']?.get?.responses ?? {}).sort()).toEqual([
+                '200',
+                '409',
+            ]);
+        });
+
         it('GET /users 라우트 1개일 때 paths 에 등록된다', () => {
             const doc = buildOpenApiDocument({
                 routes: [

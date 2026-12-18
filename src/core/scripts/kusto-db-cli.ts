@@ -2,10 +2,13 @@
 // filepath: r:\project\express.js-kusto\src\core\scripts\kusto-db-cli.ts
 
 // 경로 별칭(@lib 등)을 ts-node 런타임에서 해석할 수 있도록 등록. (앱 진입점 src/index.ts 와 동일)
-import 'module-alias/register';
+import * as path from 'path';
+import { registerModuleAliases } from '../external/moduleAliases';
+
+registerModuleAliases(path.resolve(__dirname, '../../..'));
+
 import { Command } from 'commander';
 import * as fs from 'fs';
-import * as path from 'path';
 import { exec, spawn } from 'child_process';
 import * as util from 'util';
 import * as dotenv from 'dotenv';
@@ -265,7 +268,7 @@ export function getMigrationDirectories(dbName: string): string[] {
  */
 export function parseMigrationName(migrationDir: string): { timestamp: string; name: string } {
     const parts = migrationDir.split('_');
-    const timestamp = parts[0];
+    const timestamp = parts[0] ?? ''; // split 은 항상 요소 하나 이상 — ?? 는 타입 좁히기용
     const name = parts.slice(1).join('_');
     return { timestamp, name };
 }
@@ -323,7 +326,7 @@ export function validateMigrationTarget(dbName: string, target: string): string 
     if (/^\d+$/.test(target)) {
         const index = parseInt(target) - 1;
         if (index >= 0 && index < migrations.length) {
-            return migrations[index];
+            return migrations[index] ?? null; // 범위 검사 통과 — ?? 는 타입 좁히기용
         } else {
             console.error(
                 `❌ Invalid migration index: ${target}. Valid range: 1-${migrations.length}`,
@@ -447,7 +450,7 @@ export function generateRollbackSQL(forwardSQL: string): string {
  */
 export function extractTableName(createTableSQL: string): string | null {
     const match = createTableSQL.match(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?(\w+)["`]?/i);
-    return match ? match[1] : null;
+    return match?.[1] ?? null;
 }
 
 /**
@@ -461,8 +464,8 @@ export function extractAlterAddColumn(alterSQL: string): {
         /ALTER TABLE\s+["`]?(\w+)["`]?\s+ADD\s+(?:COLUMN\s+)?["`]?(\w+)["`]?/i,
     );
     return {
-        tableName: match ? match[1] : null,
-        columnName: match ? match[2] : null,
+        tableName: match?.[1] ?? null,
+        columnName: match?.[2] ?? null,
     };
 }
 
@@ -473,7 +476,7 @@ export function extractIndexName(createIndexSQL: string): string | null {
     const match = createIndexSQL.match(
         /CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF NOT EXISTS\s+)?["`]?(\w+)["`]?/i,
     );
-    return match ? match[1] : null;
+    return match?.[1] ?? null;
 }
 
 /**
@@ -592,7 +595,11 @@ async function executePrismaCommand(dbName: string, command: string): Promise<vo
 
     // Commands that require interactive mode (user input)
     const interactiveCommands = ['migrate dev', 'migrate reset', 'studio'];
-    const needsInteractive = interactiveCommands.some((cmd) => command.includes(cmd.split(' ')[1]));
+    // String(): includes() 가 인자에 적용하던 ToString 을 그대로 명시(타입만 맞춤, 동작 동일).
+    // 주의: 'studio' 처럼 공백이 없으면 split(' ')[1] 이 undefined → 'undefined' 검색이 된다(기존 동작).
+    const needsInteractive = interactiveCommands.some((cmd) =>
+        command.includes(String(cmd.split(' ')[1])),
+    );
 
     try {
         if (needsInteractive) {

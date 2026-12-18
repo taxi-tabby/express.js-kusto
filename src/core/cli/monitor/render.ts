@@ -29,7 +29,7 @@ export interface RenderOptions {
     rows: number;
     url: string;
     intervalMs: number;
-    lastError?: string;
+    lastError?: string | undefined;
 }
 
 const TWO_COL_MIN = 88; // 이 폭 이상이면 2단 레이아웃

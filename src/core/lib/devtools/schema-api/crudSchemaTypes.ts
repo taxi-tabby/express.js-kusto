@@ -45,10 +45,10 @@ export interface PrismaFieldMetadata {
     isGenerated: boolean;
     isUpdatedAt: boolean;
     default?: any;
-    relationName?: string;
-    relationFromFields?: string[];
-    relationToFields?: string[];
-    documentation?: string;
+    relationName?: string | undefined;
+    relationFromFields?: string[] | undefined;
+    relationToFields?: string[] | undefined;
+    documentation?: string | undefined;
     nativeType?: any; // @db.Uuid, @db.VarChar 등의 네이티브 타입 정보
 }
 
@@ -59,20 +59,20 @@ export interface PrismaRelationInfo {
     name: string;
     type: 'one-to-one' | 'one-to-many' | 'many-to-one' | 'many-to-many';
     model: string;
-    fields?: string[];
-    references?: string[];
-    onDelete?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault';
-    onUpdate?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault';
+    fields?: string[] | undefined;
+    references?: string[] | undefined;
+    onDelete?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault' | undefined;
+    onUpdate?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault' | undefined;
 }
 
 /**
  * Prisma 인덱스 정보
  */
 export interface PrismaIndexInfo {
-    name?: string;
+    name?: string | undefined;
     fields: string[];
-    type?: 'unique' | 'normal' | 'fulltext';
-    map?: string;
+    type?: 'unique' | 'normal' | 'fulltext' | undefined;
+    map?: string | undefined;
 }
 
 /**
@@ -80,19 +80,21 @@ export interface PrismaIndexInfo {
  */
 export interface PrismaModelInfo {
     name: string;
-    dbName?: string;
+    dbName?: string | undefined;
     fields: PrismaFieldMetadata[];
     relations: PrismaRelationInfo[];
     indexes: PrismaIndexInfo[];
-    primaryKey?: {
-        name?: string;
-        fields: string[];
-    };
+    primaryKey?:
+        | {
+              name?: string | undefined;
+              fields: string[];
+          }
+        | undefined;
     uniqueConstraints: Array<{
-        name?: string;
+        name?: string | undefined;
         fields: string[];
     }>;
-    documentation?: string;
+    documentation?: string | undefined;
 }
 
 /**
@@ -126,14 +128,16 @@ export interface CrudSchemaInfo {
     //   endpoints: CrudEndpointInfo[];
     model: PrismaModelInfo;
     options: {
-        softDelete?: {
-            enabled: boolean;
-            field: string;
-        };
-        includeMerge?: boolean;
-        middleware?: Record<string, string[]>;
-        validation?: Record<string, any>;
-        hooks?: Record<string, string>;
+        softDelete?:
+            | {
+                  enabled: boolean;
+                  field: string;
+              }
+            | undefined;
+        includeMerge?: boolean | undefined;
+        middleware?: Record<string, string[]> | undefined;
+        validation?: Record<string, any> | undefined;
+        hooks?: Record<string, string> | undefined;
     };
     createdAt: Date;
     isAutoRegistered?: boolean; // 자동 등록된 모델인지 표시

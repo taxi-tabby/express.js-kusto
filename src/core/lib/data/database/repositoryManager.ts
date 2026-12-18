@@ -5,6 +5,7 @@ import {
     GetRepositoryType,
 } from '@lib/types/generated-repository-types';
 import { PrismaManager } from '@lib/data/database/prismaManager';
+import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
 
 export class RepositoryManager {
     private static instance: RepositoryManager;
@@ -24,7 +25,10 @@ export class RepositoryManager {
     }
 
     /**
-     * Initialize the repository manager by loading all repositories from the repository registry
+     * Initialize the repository manager by loading all repositories from the repository registry.
+     *
+     * 리포지토리 하나가 실패해도 나머지를 끝까지 싣고, 실패가 하나라도 있으면 `BootFailure` 를
+     * 던진다(`initialized` 는 false 로 남는다) — `@lib/data/bootFailure` 의 주석.
      */
     public async initialize(): Promise<void> {
         if (this.initialized) {
@@ -32,7 +36,11 @@ export class RepositoryManager {
         }
 
         try {
-            await this.loadRepositories();
+            const failures: BootFailureItem[] = [];
+            await this.loadRepositories(failures);
+            if (failures.length > 0) {
+                throw new BootFailure(failures);
+            }
             this.initialized = true;
             log.Info(
                 `Repository manager initialized with ${Object.keys(this.repositories).length} repositories`,
@@ -46,7 +54,7 @@ export class RepositoryManager {
     /**
      * Load all repositories from the repository registry
      */
-    private async loadRepositories(): Promise<void> {
+    private async loadRepositories(failures: BootFailureItem[]): Promise<void> {
         const repositoryNames = Object.keys(REPOSITORY_REGISTRY) as RepositoryName[];
 
         for (const repositoryName of repositoryNames) {
@@ -71,10 +79,16 @@ export class RepositoryManager {
                     this.repositories[repositoryName] = repositoryInstance;
                     log.Debug(`Loaded repository: ${repositoryName}`);
                 } else {
-                    log.Warn(`Repository ${repositoryName} is not a constructor function`);
+                    // 생성자가 아니면 `getRepository` 가 요청 시점에 던진다 — 예외와 같은 실패로 센다.
+                    const error = new Error(
+                        `Repository ${repositoryName} is not a constructor function`,
+                    );
+                    log.Error(error.message);
+                    failures.push({ stage: 'repository', name: repositoryName, error });
                 }
             } catch (error) {
                 log.Error(`Failed to load repository ${repositoryName}:`, error);
+                failures.push({ stage: 'repository', name: repositoryName, error });
             }
         }
     }

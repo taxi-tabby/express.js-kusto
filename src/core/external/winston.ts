@@ -134,6 +134,8 @@ const SUBSTRING_TOKENS = [
     'sessionid',
     'creditcard',
     'cardnumber',
+    // 은행 계좌번호. 중첩 객체(`payout.accountNumber`)나 봉한 값(`accountNumberEnc`)이 로그 메타에 통째로 실려도 값이 남지 않게 한다.
+    'accountnumber',
 ];
 // 너무 짧아 부분일치 시 오탐(className 의 'ssn' 등)이 큰 토큰은 전체-단어로만 매칭.
 const WORD_TOKENS = new Set(['pwd', 'ssn', 'jwt']);
@@ -168,7 +170,7 @@ interface SafeJsonOptions {
     /** 민감키 매처. 매칭되는 키의 값은 [REDACTED] 로 치환. */
     isSensitive?: ((key: string) => boolean) | null;
     /** 중첩 깊이 한계(초과 시 [Object]/[Array] 로 절단). 기본 8. */
-    maxDepth?: number;
+    maxDepth?: number | undefined;
 }
 
 /**

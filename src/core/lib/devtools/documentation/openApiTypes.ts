@@ -5,13 +5,7 @@
  */
 
 export type OpenApiPrimitiveType =
-    | 'string'
-    | 'number'
-    | 'integer'
-    | 'boolean'
-    | 'object'
-    | 'array'
-    | 'null';
+    'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
 
 export interface OpenApiSchema {
     type?: OpenApiPrimitiveType | OpenApiPrimitiveType[];

@@ -366,8 +366,7 @@ export class RequestHandler {
             //        알려진 오탐은 해당 응답 설정에 `__skipImplementationCheck: true` 로
             //        명시적으로 opt-out 하여, STRICT 모드 전체를 끄지 않고 개별 코드만 건너뛴다.
             const entryMeta = responseConfig[code as unknown as number] as
-                | (Schema & ResponseConfigEntryMeta)
-                | undefined;
+                (Schema & ResponseConfigEntryMeta) | undefined;
             // 설정 수준 목록(`ResponseConfig.__skipImplementationCheck`)도 같은 효과다.
             const skipList = responseConfig.__skipImplementationCheck;
             if (

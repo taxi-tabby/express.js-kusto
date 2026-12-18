@@ -38,15 +38,13 @@ async function applyWithIdPreserved(
 ): Promise<unknown> {
     const filtered = await applyResponseSerializer(node, sz, req);
     const restore = (orig: any, filt: any) => {
-        if (
-            !(
-                filt &&
-                typeof filt === 'object' &&
-                !Array.isArray(filt) &&
-                orig &&
-                typeof orig === 'object'
-            )
-        ) {
+        if (!(
+            filt &&
+            typeof filt === 'object' &&
+            !Array.isArray(filt) &&
+            orig &&
+            typeof orig === 'object'
+        )) {
             return filt;
         }
         const idKey = identityKeyFor(orig, primaryKey);

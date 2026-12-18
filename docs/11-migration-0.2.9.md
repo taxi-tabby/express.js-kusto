@@ -156,11 +156,13 @@ throw new HttpRejection(409, 'DUPLICATE_NAME', '이미 사용 중인 이름입�
 `kusto update` 는 `src/core/` 만 갱신하고 **소비 프로젝트의 `package.json` 을 수정하지 않습니다.** 아래를 직접 올리세요(해당 시 `@expressjs-kusto/react` 포함).
 
 ```bash
-npm install express@^5.3.0 body-parser@^2.4.0 multer@^2.0.1
+npm install express@^5.3.0 body-parser@^2.4.0 multer@^2.5.0
 npm install -D @types/express@^5.0.6 @types/multer@^2.0.0
 # React 확장을 쓰는 경우
-npm install @expressjs-kusto/react@^0.9.0
+npm install @expressjs-kusto/react@^0.9.0 react-router-dom@^7.18.8
 ```
+
+> **multer 는 `^2.5.0` 이상으로 올리세요.** 2.5.0 미만에는 `*_FILE` 업로드 경로에서 터지는 DoS 취약점이 여러 건 있습니다(조작된 필드 이름·배열 인덱스, 중단된 업로드의 파일 디스크립터 누수·고아 디스크 쓰기, 요청 종료 뒤 대기하는 비동기 `fileFilter`). 범위가 `^2.0.1` 이어도 lockfile 이 낮은 버전에 고정돼 있으면 그대로 남으므로, 위 명령으로 명시적으로 올리세요(0.2.10 에서 정정).
 
 그 밖의 변경:
 

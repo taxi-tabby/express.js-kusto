@@ -143,10 +143,7 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
         callback: (prisma: DatabaseClientMap[T]) => Promise<R>,
         options?: {
             isolationLevel?:
-                | 'ReadUncommitted'
-                | 'ReadCommitted'
-                | 'RepeatableRead'
-                | 'Serializable';
+                'ReadUncommitted' | 'ReadCommitted' | 'RepeatableRead' | 'Serializable';
             maxWait?: number;
             timeout?: number;
             retryAttempts?: number;
@@ -538,10 +535,7 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
             commitTimeout?: number;
             enableLogging?: boolean;
             isolationLevel?:
-                | 'ReadUncommitted'
-                | 'ReadCommitted'
-                | 'RepeatableRead'
-                | 'Serializable';
+                'ReadUncommitted' | 'ReadCommitted' | 'RepeatableRead' | 'Serializable';
             skipValidation?: boolean; // 검증 단계를 건너뛸지 여부
         } = {},
     ): Promise<{

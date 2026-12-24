@@ -271,6 +271,70 @@ describe('CRUD 관계와 scope (통합)', () => {
         }
     });
 
+    describe('다른 모델의 행이 외래 키를 가진다', () => {
+        const comments = (...ids: string[]) => ({
+            data: ids.map((id) => ({ type: 'comment', id })),
+        });
+        const posts = () =>
+            buildTestApp(
+                fixture,
+                { scope: () => ({ authorId: 'u1' }), atomic: true },
+                'Post',
+                '/posts',
+            );
+        const postOf = async (id: string) =>
+            (await fixture.prisma.comment.findUnique({ where: { id } })).postId;
+        beforeEach(async () => {
+            const { prisma } = fixture;
+            await prisma.post.create({ data: { id: 'p2', title: 'mine', authorId: 'u1' } });
+            await prisma.post.create({ data: { id: 'secret', title: 'x', authorId: 'u2' } });
+            for (const [id, postId] of [
+                ['mine', 'p2'],
+                ['theirs', 'secret'],
+            ] as const) {
+                await prisma.comment.create({ data: { id, body: id, authorId: 'u1', postId } });
+            }
+        });
+
+        const create = {
+            type: 'post',
+            attributes: { title: 'new', authorId: 'u1' },
+            relationships: { comments: comments('theirs') },
+        };
+        it.each([
+            ['관계 추가', 'post', '/posts/p1/relationships/comments', comments('theirs')],
+            ['목록 교체', 'patch', '/posts/p1/relationships/comments', comments('theirs')],
+            [
+                '수정',
+                'patch',
+                '/posts/p1',
+                { data: { type: 'post', id: 'p1', relationships: create.relationships } },
+            ],
+            ['생성', 'post', '/posts', { data: create }],
+            [
+                'atomic',
+                'post',
+                '/posts/atomic',
+                { 'atomic:operations': [{ op: 'add', data: create }] },
+            ],
+        ] as const)(
+            '%s: scope 밖의 행에 속한 것을 가져오지 못한다',
+            async (_name, method, url, body) => {
+                const res = await send(posts(), method, url, body);
+                expect(await postOf('theirs')).toBe('secret');
+                expect(res.status).toBe(422);
+                expect(await fixture.prisma.post.count()).toBe(3);
+            },
+        );
+
+        it('scope 안의 행끼리는 옮길 수 있다', async () => {
+            const url = '/posts/p1/relationships/comments';
+            expect((await send(posts(), 'post', url, comments('mine'))).status).toBe(204);
+            expect(await postOf('mine')).toBe('p1');
+            expect((await send(posts(), 'patch', url, comments('mine'))).status).toBe(204);
+        });
+    });
+
     describe('열을 나눠 쓰는 외래 키', () => {
         const papers = (options: any = {}) => buildTestApp(fixture, options, 'Paper', '/papers');
         const paper = (id: string) => fixture.prisma.paper.findUnique({ where: { id } });

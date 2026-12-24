@@ -445,26 +445,34 @@ async function assertTargetsInScope(
         const reachable = await count({ AND: [targets, scope] });
         if (reachable < new Set(write.targets).size) throw unknown();
     }
-    const holder = write.value.connect && currentHolder(rt, name, write.value.connect, id);
-    if (holder && (await count(holder)) > (await count({ AND: [holder, scope] }))) throw unknown();
+    for (const holder of currentHolders(rt, name, write, id)) {
+        if ((await count(holder)) > (await count({ AND: [holder, scope] }))) throw unknown();
+    }
 }
 
 /**
- * 1:1 관계를 이으면 Prisma 가 말없이 떼어내는, 지금 그 자리를 차지한 이 모델의 행.
- * 외래 키가 이 행에 있으면 같은 대상을 가리키는 행이고, 반대편에 있으면 이 행을 가리키는 행이다.
+ * 관계를 이으면 Prisma 가 말없이 떼어내는, 지금 그 자리를 차지한 이 모델의 행.
+ * 대상이 하나의 행에만 속할 수 있으면 지금 대상을 가진 행이고, 1:1 자기 관계의 외래 키가 반대편에
+ * 있으면 이 행을 가리키는 행이다. 같은 모델의 대상이 외래 키를 가지면 바뀌는 것은 대상뿐이고,
+ * 대상은 이미 `scope` 로 확인했다.
  */
-function currentHolder(
+function currentHolders(
     rt: CrudRuntime,
     name: string,
-    target: Record<string, any>,
+    { value, targets = [] }: RelationWrite,
     id: unknown,
-): Where | undefined {
+): Where[] {
     const relation = rt.graph.relation(rt.modelName, name);
     const opposite = rt.graph.opposite(rt.modelName, name);
-    if (!relation || relation.isList || !opposite || opposite.isList) return undefined;
-    if (ownedKeys(rt, name).length > 0) return { [name]: { is: target } };
-    if (id === undefined || !rt.graph.sameModel(relation.type, rt.modelName)) return undefined;
-    return { [opposite.name]: { is: rt.whereId(id) } };
+    const key = relation && rt.linkKey(relation.type);
+    if (!relation || !opposite || opposite.isList || !key) return [];
+    if (value.disconnect || targets.length === 0) return [];
+    if (ownedKeys(rt, name).length > 0 || !rt.graph.sameModel(relation.type, rt.modelName)) {
+        const target = { [key]: { in: targets } };
+        return [{ [name]: { [relation.isList ? 'some' : 'is']: target } }];
+    }
+    if (relation.isList || id === undefined) return [];
+    return [{ [opposite.name]: { is: rt.whereId(id) } }];
 }
 
 /** 반대편이 외래 키를 가진 1:1 관계를 비울 때, 보이지 않는 행과의 연결은 목록처럼 그대로 둔다. */

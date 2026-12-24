@@ -274,6 +274,16 @@ describe('CRUD scope 와 쓰기 결과 (통합)', () => {
             }
         });
 
+        it('행 자체가 범위를 벗어나는 요청과 섞어도 구별할 수 없다', async () => {
+            for (const id of ['nope', 'theirs']) {
+                const res = await patchComment('mine', {
+                    attributes: { authorId: 'u2', replyToId: id },
+                });
+                expect(res.status).toBe(422);
+                expect(res.body.errors[0].source.pointer).toBe('/data/attributes/replyToId');
+            }
+        });
+
         it('다른 외래 키의 오류는 그대로 알린다', async () => {
             const res = await patchComment('mine', {
                 attributes: { replyToId: 'reply', postId: 'nope' },

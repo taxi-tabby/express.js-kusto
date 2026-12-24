@@ -4,7 +4,7 @@ import { CrudFieldPolicy, type CrudFieldPolicyOptions } from '@lib/crud/crudFiel
 import { CrudModelGraph } from '@lib/crud/crudModelGraph';
 import { PrismaQueryBuilder } from '@lib/crud/crudHelpers';
 import { CrudRuntime } from '@lib/crud/crudRuntime';
-import { prepareRelationChange } from '@lib/crud/crudWrites';
+import { prepareCreate, prepareRelationChange, prepareUpdate } from '@lib/crud/crudWrites';
 
 // 통합 테스트의 sqlite 스키마에는 Int/BigInt/Uuid 키와 목록·Json 필드가 없어 여기서 확인한다.
 const SCHEMA = `
@@ -42,6 +42,17 @@ model Node {
   parentId Int?
   parent   Node?  @relation("tree", fields: [parentId], references: [id])
   children Node[] @relation("tree")
+}
+
+model Area {
+  id         Int    @id
+  tenant     Int    @default(1)
+  code       Int
+  parentCode Int?
+  parent     Area?  @relation("nest", fields: [tenant, parentCode], references: [tenant, code])
+  inner      Area[] @relation("nest")
+
+  @@unique([tenant, code])
 }
 `;
 const UUID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -211,6 +222,46 @@ describe('자기 참조 관계와 scope', () => {
         await expect(
             prepareRelationChange(build(node([1])), { ...req }, 'parent', 'replace'),
         ).resolves.toBeDefined();
+    });
+
+    describe('복합 외래 키의 일부만 보냈을 때의 외래 키 위반', () => {
+        const violation = Object.assign(new Error('fk'), { code: 'P2003' });
+        /** 저장된 행은 `{ id: 1, tenant: 7 }`, 범위 안의 부모는 `{ tenant: 7, code: 5 }` 뿐인 모델 */
+        const areas = () =>
+            new CrudRuntime(
+                'default',
+                {
+                    area: {
+                        findFirst: jest.fn(async ({ where }: any) => {
+                            const target = where.AND?.[0];
+                            if (where.id === 1) return { id: 1, tenant: 7 };
+                            return target?.tenant === 7 && target.code === 5 ? { id: 2 } : null;
+                        }),
+                    },
+                },
+                'area',
+                { scope: () => ({ tenant: 7 }) },
+            );
+        const request = (attributes: object, id?: string) =>
+            ({
+                params: { id },
+                query: {},
+                body: { data: { type: 'area', ...(id && { id }), attributes } },
+            }) as any;
+
+        it('update 는 나머지 키를 저장된 행에서 채워 판단한다', async () => {
+            const missing = await prepareUpdate(areas(), request({ parentCode: 9 }, '1'));
+            expect(await missing.explain(violation)).toMatchObject({ statusCode: 422 });
+            const other = await prepareUpdate(areas(), request({ parentCode: 5 }, '1'));
+            expect(await other.explain(violation)).toBe(violation);
+            const cleared = await prepareUpdate(areas(), request({ parentCode: null }, '1'));
+            expect(await cleared.explain(violation)).toBe(violation);
+        });
+
+        it('create 에서 키를 다 알 수 없으면 원래 오류를 드러내지 않는다', async () => {
+            const write = await prepareCreate(areas(), request({ code: 1, parentCode: 9 }));
+            expect(await write.explain(violation)).toMatchObject({ statusCode: 422 });
+        });
     });
 
     it('단일 관계로 불러온 범위 밖의 행은 null 이 된다', async () => {

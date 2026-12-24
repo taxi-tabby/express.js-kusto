@@ -359,7 +359,8 @@ const unknownReference = (attribute: string): CrudClientError =>
 
 /**
  * 외래 키 위반(P2003)이 같은 모델의 없는 행 때문이면, 범위 밖의 행을 보냈을 때와 같은 오류로 바꾼다.
- * 다른 외래 키 때문이면 원래 오류를 둔다.
+ * 다른 외래 키 때문이면 원래 오류를 둔다. 복합 키의 일부만 보냈으면 나머지는 저장된 행(`id`)의
+ * 값이고, 그래도 다 알 수 없으면 원래 오류를 드러내지 않는 쪽을 택한다.
  */
 async function explainReference(
     rt: CrudRuntime,
@@ -367,12 +368,20 @@ async function explainReference(
     data: Record<string, any>,
     scope: Where | undefined,
     clientFields: ReadonlySet<string>,
+    id?: unknown,
 ): Promise<unknown> {
     if (error?.code !== 'P2003' || !scope) return error;
     for (const { keys, references, sent } of sentSelfReferences(rt, clientFields)) {
-        if (keys.some((key) => data[key] === undefined || data[key] === null)) continue;
+        let row = data;
+        if (id !== undefined && keys.some((key) => data[key] === undefined)) {
+            const sentValues = Object.entries(data).filter(([, value]) => value !== undefined);
+            const stored = await rt.model.findFirst({ where: rt.whereId(id, scope) });
+            row = { ...stored, ...Object.fromEntries(sentValues) };
+        }
+        if (keys.some((key) => row[key] === null)) continue;
+        if (keys.some((key) => row[key] === undefined)) return unknownReference(sent);
         const target = Object.fromEntries(
-            keys.map((key, index) => [references[index], data[key]] as const),
+            keys.map((key, index) => [references[index], row[key]] as const),
         );
         if (!(await rt.model.findFirst({ where: { AND: [target, scope] } }))) {
             return unknownReference(sent);
@@ -395,6 +404,11 @@ async function assertStoredInScope(
 ): Promise<void> {
     const within = (condition: Where): Promise<any> =>
         tx[rt.modelName].findFirst({ where: rt.whereId(row[rt.primaryKey], condition) });
+    // 외래 키가 먼저다: 없는 대상은 저장할 때 이미 거부되므로, 403 이 앞서면 둘이 구별된다.
+    for (const { name, keys, sent } of sentSelfReferences(rt, clientFields)) {
+        if (keys.some((key) => row[key] === null)) continue;
+        if (!(await within({ [name]: { is: scope } }))) throw unknownReference(sent);
+    }
     if (!(await within(scope))) {
         throw new CrudClientError(
             `${rt.modelName} would be outside the allowed scope`,
@@ -402,10 +416,6 @@ async function assertStoredInScope(
             ERROR_CODES.OPERATION_NOT_ALLOWED,
             { pointer: '/data' },
         );
-    }
-    for (const { name, keys, sent } of sentSelfReferences(rt, clientFields)) {
-        if (keys.some((key) => row[key] === null)) continue;
-        if (!(await within({ [name]: { is: scope } }))) throw unknownReference(sent);
     }
 }
 
@@ -532,7 +542,11 @@ async function prepareUpdateData(
             return row;
         },
         explain: async (error) =>
-            rt.explainMiss(await explainReference(rt, error, data, scope, clientFields), id, scope),
+            rt.explainMiss(
+                await explainReference(rt, error, data, scope, clientFields, id),
+                id,
+                scope,
+            ),
         after: (result) => hook(rt, 'afterUpdate', result, req),
     };
 }

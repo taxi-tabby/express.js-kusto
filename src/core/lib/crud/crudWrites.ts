@@ -284,9 +284,13 @@ function relationWrite(
 /**
  * 같은 모델을 가리키는 관계(부모 · 자식 등)로 `scope` 밖의 행을 끌어오거나 떼어내지 못하게 한다.
  * 아예 없는 대상은 저장할 때 드러난다 (`/atomic` 의 앞선 작업이 만들 수도 있다).
+ *
+ * 두 번 부른다: 훅이 돌기 전에 한 번, 그리고 그 사이 대상이 범위를 벗어났을 수 있으므로
+ * 저장하는 트랜잭션(`client`)에서 다시 한 번.
  */
 async function assertTargetsInScope(
     rt: CrudRuntime,
+    client: any,
     name: string,
     write: RelationWrite,
     scope: Where | undefined,
@@ -298,8 +302,8 @@ async function assertTargetsInScope(
     if (key === undefined) return;
     const targets = { [key]: { in: write.targets } };
     const [existing, reachable] = await Promise.all([
-        rt.model.count({ where: targets }),
-        rt.model.count({ where: { AND: [targets, scope] } }),
+        client[rt.modelName].count({ where: targets }),
+        client[rt.modelName].count({ where: { AND: [targets, scope] } }),
     ]);
     if (reachable < existing) {
         throw invalidRelationship(`Relationship "${name}" refers to an unknown resource`, name);
@@ -452,7 +456,7 @@ async function prepareUpdateData(
         assertAllowed(rt, name, `/data/relationships/${name}`);
         const write = relationWrite(rt, name, linkage, change);
         if (!write) continue;
-        await assertTargetsInScope(rt, name, write, scope);
+        await assertTargetsInScope(rt, rt.client, name, write, scope);
         writes.set(name, write);
         data[name] = write.value;
     }
@@ -479,6 +483,9 @@ async function prepareUpdateData(
     return {
         needsTransaction: tasks.length > 0 || scope !== undefined,
         async execute(tx) {
+            for (const [name, write] of writes) {
+                await assertTargetsInScope(rt, tx, name, write, scope);
+            }
             for (const task of tasks) await task(tx);
             const row = await tx[rt.modelName].update({
                 where: rt.whereId(id, scope, rt.aliveCondition),
@@ -528,11 +535,13 @@ export async function prepareCreate(
     }
     const scope = await rt.scope(req);
     const clientFields = new Set(Object.keys(data));
+    const writes = new Map<string, RelationWrite>();
     for (const [name, linkage] of linkagesOf(resource.relationships)) {
         assertAllowed(rt, name, `/data/relationships/${name}`);
         const write = relationWrite(rt, name, linkage, 'add');
         if (!write) continue;
-        await assertTargetsInScope(rt, name, write, scope);
+        await assertTargetsInScope(rt, rt.client, name, write, scope);
+        writes.set(name, write);
         data[name] = write.value;
     }
     data = await hook(rt, 'beforeCreate', data, req);
@@ -540,6 +549,9 @@ export async function prepareCreate(
     return {
         needsTransaction: scope !== undefined,
         async execute(tx) {
+            for (const [name, write] of writes) {
+                await assertTargetsInScope(rt, tx, name, write, scope);
+            }
             const row = await tx[rt.modelName].create({ data, ...(include && { include }) });
             if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
             return row;

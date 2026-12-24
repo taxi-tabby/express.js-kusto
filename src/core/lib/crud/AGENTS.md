@@ -26,7 +26,7 @@ crud/
 
 - **One rule, every entrance.** Relation reads are `show`; relationship writes are `update`; `/atomic` runs each operation as its own action. All go through `CrudRuntime` and `crudWrites`, so never call the model directly from a new route.
 - **Relations are not a side door.** Soft-deleted rows disappear from list relations and `scope` applies wherever a path returns to the root model (`relationGuard` in Prisma `where`, `hideOutOfScope` for to-one).
-- **Writes end inside the scope.** With `scope`, create/update run in a transaction and the stored row is re-checked (`assertStoredInScope`: 403 and rollback), hook-produced values included. Same-model links to rows outside the scope are refused (422), also through a foreign key attribute; list replacement leaves unseen links alone, decided inside the write transaction (`replaceVisible`, `softReplace`).
+- **Writes end inside the scope.** With `scope`, create/update run in a transaction and the stored row is re-checked (`assertStoredInScope`: 403 and rollback), hook-produced values included. Same-model links to rows outside the scope are refused (422), also through a foreign key attribute, and re-checked inside the write transaction (`assertTargetsInScope`); list replacement leaves unseen links alone, decided inside the write transaction (`replaceVisible`, `softReplace`).
 - **Function serializers see full rows.** `select` is applied after them (`projection`).
 - **Hooks run only for reachable rows** (`assertReachable`).
 - **Hidden means unusable.** A field removed by a serializer must not be usable in filter or sort, and is rejected with the same sentence as a missing field.

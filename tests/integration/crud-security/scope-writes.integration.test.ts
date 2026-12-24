@@ -174,6 +174,46 @@ describe('CRUD scope 와 쓰기 결과 (통합)', () => {
             },
         );
 
+        const replies = { replies: { data: [{ type: 'comment', id: 'other' }] } };
+        const soft = { softDelete: { enabled: true, field: 'hiddenAt' } };
+        const newComment = { id: 'cx', body: 'x', postId: 'p1', authorId: 'u1' };
+        it.each<[string, any, 'post' | 'patch', string, any]>([
+            ['추가', {}, 'post', '/comments/mine/relationships/replies', replies.replies],
+            ['교체', {}, 'patch', '/comments/mine/relationships/replies', replies.replies],
+            [
+                'soft delete 교체',
+                soft,
+                'patch',
+                '/comments/mine/relationships/replies',
+                replies.replies,
+            ],
+            [
+                'create',
+                {},
+                'post',
+                '/comments',
+                { data: { type: 'comment', attributes: newComment, relationships: replies } },
+            ],
+        ])(
+            '준비와 저장 사이에 범위를 벗어난 행은 잇지 않는다 (%s)',
+            async (_name, extra, method, url, body) => {
+                const { prisma } = fixture;
+                await prisma.comment.create({ data: { ...newComment, id: 'other' } });
+                const moveAway = async () => {
+                    await prisma.comment.update({
+                        where: { id: 'other' },
+                        data: { authorId: 'u2' },
+                    });
+                };
+                const hooks = { beforeUpdate: moveAway, beforeCreate: moveAway };
+                const res = await send(comments({ ...extra, hooks }), method, url, body);
+                expect(res.status).toBe(422);
+                expect((await comment('other')).replyToId).toBeNull();
+                expect((await comment('reply')).hiddenAt).toBeNull();
+                expect(await comment('cx')).toBeNull();
+            },
+        );
+
         it('soft delete 로 목록을 바꿔도 범위 밖의 행에는 삭제 표시를 하지 않는다', async () => {
             const options = { softDelete: { enabled: true, field: 'hiddenAt' } };
             const res = await send(comments(options), 'patch', '/comments/mine', {

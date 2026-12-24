@@ -7,13 +7,9 @@
  */
 import { loadEnvFiles } from '@lib/config/envFiles';
 
-// webpack 은 `process.env.NODE_ENV` 를 빌드 모드 값으로 바꿔 넣지만 `env.NODE_ENV` 같은 동적
-// 읽기는 그대로 둔다. NODE_ENV 없이 `node dist/server.js` 를 띄우면 둘이 어긋나 `.env.dev` 를
-// 읽고 개발용 엔드포인트를 열게 되므로, 번들에서는 빌드 값을 실제 환경변수로 채워 맞춘다.
-if (process.env.WEBPACK_BUILD === 'true') {
-    const buildMode = process.env.NODE_ENV;
-    const env = process.env;
-    if (!env.NODE_ENV && buildMode) env.NODE_ENV = buildMode;
-}
-
-loadEnvFiles();
+// webpack 은 `process.env.NODE_ENV` 를 빌드 모드 값으로 바꿔 넣지만 인자로 받은 `env.NODE_ENV` 는
+// 그대로 둔다. 둘이 어긋나지 않게 빌드 값을 넘긴다. 여기서 `const env = process.env` 로 받아 쓰면
+// webpack 이 그 별칭까지 따라가 `env.NODE_ENV` 도 바꿔 버리므로, 채우는 일은 `loadEnvFiles` 가 한다.
+loadEnvFiles({
+    bundledNodeEnv: process.env.WEBPACK_BUILD === 'true' ? process.env.NODE_ENV : undefined,
+});

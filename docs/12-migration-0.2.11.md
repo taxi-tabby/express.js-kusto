@@ -4,11 +4,12 @@
 
 ## 먼저 확인할 것
 
-1. **함수형 `serialize` 를 쓰는 CRUD** — 필터·정렬을 쓰려면 `allowedFilters`/`allowedSorts` 를 적어야 합니다.
-2. **`page[size]` 가 1000 을 넘는 클라이언트** — `maxPageSize` 를 올리거나 나눠 읽습니다.
-3. **`/atomic` 과 관계 수정을 쓰는 클라이언트** — 그 액션이 켜져 있어야 하고, 미들웨어·검증·훅이 적용됩니다.
-4. **공개 API 의 soft delete** — `?include_deleted=true` 는 여전히 기본 허용입니다. 막으려면 `allowIncludeDeleted: false`.
-5. **폴더 `middleware.ts`** — 이제 `route.ts` 가 없는 하위 경로에도 적용됩니다.
+1. **webpack 을 5.114.3 이상으로 올리고 운영 번들을 다시 빌드** — 5.114.0 은 빌드에 성공하면서도 변수 하나가 다른 값으로 바뀐 코드를 만들 수 있습니다. v0.2.10 의 잠금 파일이 이 버전이었고 `kusto update` 는 `package.json` 을 고치지 않으므로, 프로젝트에서 직접 `npm install -D webpack@^5.114.3` 을 실행하세요. 지금 버전은 `npm ls webpack` 으로 확인합니다.
+2. **함수형 `serialize` 를 쓰는 CRUD** — 필터·정렬을 쓰려면 `allowedFilters`/`allowedSorts` 를 적어야 합니다.
+3. **`page[size]` 가 1000 을 넘는 클라이언트** — `maxPageSize` 를 올리거나 나눠 읽습니다.
+4. **`/atomic` 과 관계 수정을 쓰는 클라이언트** — 그 액션이 켜져 있어야 하고, 미들웨어·검증·훅이 적용됩니다.
+5. **공개 API 의 soft delete** — `?include_deleted=true` 는 여전히 기본 허용입니다. 막으려면 `allowIncludeDeleted: false`.
+6. **폴더 `middleware.ts`** — 이제 `route.ts` 가 없는 하위 경로에도 적용됩니다.
 
 ## 1. CRUD
 
@@ -64,14 +65,14 @@
 - `$transaction` 의 `retryAttempts` 는 DB 가 되돌린 경우(교착·직렬화 실패·시간 초과)에만 재시도합니다. `batchSize` 가 1 이상의 정수가 아니면 `RangeError` 입니다.
 - `/healthz` 가 실제 DB 상태를 봅니다(제한 3초, 5초 캐시). 실행 중에도 503 이 될 수 있습니다. `getStatus().connected` 는 마지막 확인 결과, `isConnected()` 는 클라이언트 등록 여부입니다.
 - `getWrap(...).$extends()` 가 만든 클라이언트에는 재연결이 붙지 않습니다.
-- 실제 환경 변수가 `.env` 파일보다 우선합니다. 운영 번들은 `NODE_ENV` 가 없으면 `production` 으로 봅니다.
+- 실제 환경 변수가 `.env` 파일보다 우선합니다. 운영 번들은 셸이 `NODE_ENV` 를 주지 않으면 `.env` 에 `development` 가 적혀 있어도 `production` 으로 봅니다(`.env.prod` 를 읽음).
 - 처리되지 않은 예외로 끝난 프로세스의 종료 코드는 1 입니다.
 - `KEEP_ALIVE_TIMEOUT_MS=0` 이면 `headersTimeout` 은 70000 입니다.
 - MySQL·SQLite 는 어댑터 패키지를 직접 설치해야 합니다(`@prisma/adapter-mariadb`, `@prisma/adapter-better-sqlite3`).
 
 ## 5. 개발 도구와 CLI
 
-- `/docs`, `/api/schema`, `/__kusto/metrics` 는 `NODE_ENV` 가 정확히 `development` 일 때만 열립니다(`staging`·`test`·미설정은 닫힘).
+- `/docs`, `/api/schema`, `/__kusto/metrics` 는 `NODE_ENV` 가 정확히 `development` 일 때만 열립니다(`staging`·`test`·미설정은 닫힘). `npm run build` 로 만든 운영 번들에서는 `NODE_ENV` 와 무관하게 닫힙니다.
 - `/api/schema` 는 localhost 에서만 답하고 프록시를 거친 요청은 거부합니다. 원격에서 써야 하면 `SCHEMA_API_ALLOW_REMOTE=true`. 앱의 CORS 미들웨어보다 먼저 답하므로 CORS 헤더가 없습니다.
 - DB CLI 는 실패하거나 보안 코드를 취소하면 종료 코드 1 입니다. CI 에서 가려졌던 실패가 드러날 수 있습니다.
 - `rollback` 은 지울 목록을 보여 준 뒤 보안 코드를 묻고, 이름이 여러 마이그레이션에 맞으면 멈춥니다. `--preview` 는 코드를 묻지 않습니다.

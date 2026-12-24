@@ -28,11 +28,22 @@ function environmentFileName(nodeEnv: string | undefined): string | undefined {
     return undefined;
 }
 
+/**
+ * @param options.bundledNodeEnv 번들이 빌드된 모드. 운영 번들이면 셸이 준 `NODE_ENV` 만 이보다 앞선다 —
+ *        `.env` 에 적힌 `development` 를 따르면 운영 서버가 `.env.dev` 를 읽고 개발용 경로를 연다.
+ *        개발 번들이면 어디에도 `NODE_ENV` 가 없을 때의 기본값이다.
+ */
 export function loadEnvFiles(
-    options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+    options: {
+        cwd?: string;
+        env?: NodeJS.ProcessEnv;
+        bundledNodeEnv?: string | undefined;
+    } = {},
 ): EnvFilesResult {
     const cwd = options.cwd ?? process.cwd();
     const env = options.env ?? process.env;
+    const { bundledNodeEnv } = options;
+    if (bundledNodeEnv === 'production' && !env.NODE_ENV) env.NODE_ENV = bundledNodeEnv;
     const applied = appliedValues.get(env) ?? new Map<string, string>();
     appliedValues.set(env, applied);
     const isSetOutsideFiles = (key: string): boolean =>
@@ -60,5 +71,6 @@ export function loadEnvFiles(
         env[key] = value;
         applied.set(key, value);
     }
+    if (bundledNodeEnv && !env.NODE_ENV) env.NODE_ENV = bundledNodeEnv;
     return result;
 }

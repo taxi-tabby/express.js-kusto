@@ -212,8 +212,6 @@ interface RelationWrite {
     targets?: unknown[];
     /** 목록 전체 교체일 때 새 목록의 키 */
     replacedWith?: unknown[];
-    /** 목록 전체 교체에서 건드리지 않을, 이미 이어져 있는 `scope` 밖의 키 */
-    untouched?: unknown[];
 }
 
 const invalidRelationship = (message: string, name: string): CrudClientError =>
@@ -309,32 +307,29 @@ async function assertTargetsInScope(
 }
 
 /**
- * 목록 교체는 요청에 없는 행을 모두 떼어낸다. 요청자가 볼 수 없는(`scope` 밖의) 행은 뺀 것이 아니라
- * 모르는 것이므로 이어진 채로 둔다. 다른 모델의 행에는 `scope` 가 적용되지 않는다.
+ * `scope` 가 있을 때 같은 모델의 목록을 바꾸는 Prisma 조각. `set` 은 요청에 없는 행을 모두 떼어내는데,
+ * 요청자가 볼 수 없는(`scope` 밖의) 행은 뺀 것이 아니라 모르는 것이므로 이어진 채로 둔다.
+ * 저장과 같은 트랜잭션에서 볼 수 있는 행만 읽고, 떼어낼 때도 `scope` 를 다시 건다.
  */
-async function keepUnseenLinks(
+async function replaceVisible(
     rt: CrudRuntime,
+    tx: any,
     id: unknown,
     name: string,
-    write: RelationWrite,
-    scope: Where | undefined,
-): Promise<void> {
-    const relation = rt.graph.relation(rt.modelName, name);
-    if (!scope || !write.replacedWith || !relation) return;
-    if (!rt.graph.sameModel(relation.type, rt.modelName)) return;
-    const [key] = rt.graph.primaryKeys(relation.type);
-    if (key === undefined) return;
-    const linked = async (where?: Where): Promise<unknown[]> => {
-        const row = await rt.model.findFirst({
-            where: rt.whereId(id),
-            select: { [name]: { select: { [key]: true }, ...(where && { where }) } },
-        });
-        return (row?.[name] ?? []).map((item: any) => item[key]);
+    ids: unknown[],
+    scope: Where,
+): Promise<Record<string, any>> {
+    const [key = DEFAULT_PRIMARY_KEY] = rt.graph.primaryKeys(rt.modelName);
+    const row = await tx[rt.modelName].findFirst({
+        where: rt.whereId(id),
+        select: { [name]: { where: scope, select: { [key]: true } } },
+    });
+    const kept = new Set(ids);
+    const removed = (row?.[name] ?? []).filter((item: any) => !kept.has(item[key]));
+    return {
+        connect: ids.map((item) => ({ [key]: item })),
+        disconnect: removed.map((item: any) => ({ [key]: item[key], AND: [scope] })),
     };
-    const [all, visible] = await Promise.all([linked(), linked(scope)]);
-    const seen = new Set(visible);
-    write.untouched = all.filter((item) => !seen.has(item));
-    write.value.set = [...write.value.set, ...write.untouched.map((item) => ({ [key]: item }))];
 }
 
 /**
@@ -387,7 +382,7 @@ function softReplace(
     id: unknown,
     name: string,
     ids: unknown[],
-    untouched: unknown[],
+    within: Where | undefined,
 ): Task | undefined {
     const { softDeleteField: field, graph, modelName } = rt;
     const relation = graph.relation(modelName, name);
@@ -408,12 +403,18 @@ function softReplace(
             where: {
                 [foreignKey.field]: parent,
                 [field]: null,
-                [childKey]: { notIn: [...ids, ...untouched] },
+                [childKey]: { notIn: ids },
+                ...(within && { AND: [within] }),
             },
             data: { [field]: new Date() },
         });
         await children.updateMany({
-            where: { [foreignKey.field]: parent, [field]: { not: null }, [childKey]: { in: ids } },
+            where: {
+                [foreignKey.field]: parent,
+                [field]: { not: null },
+                [childKey]: { in: ids },
+                ...(within && { AND: [within] }),
+            },
             data: { [field]: null },
         });
     };
@@ -452,7 +453,6 @@ async function prepareUpdateData(
         const write = relationWrite(rt, name, linkage, change);
         if (!write) continue;
         await assertTargetsInScope(rt, name, write, scope);
-        await keepUnseenLinks(rt, id, name, write, scope);
         writes.set(name, write);
         data[name] = write.value;
     }
@@ -461,11 +461,19 @@ async function prepareUpdateData(
     const tasks: Task[] = [];
     writes.forEach((write, name) => {
         // 훅이 이 관계를 바꿨거나 뺐다면 훅의 뜻을 따른다.
-        if (!write.replacedWith || data[name] !== write.value) return;
-        const task = softReplace(rt, id, name, write.replacedWith, write.untouched ?? []);
-        if (!task) return;
-        tasks.push(task);
-        data = { ...data, [name]: { connect: write.value.set } };
+        const { replacedWith: ids } = write;
+        if (!ids || data[name] !== write.value) return;
+        const target = rt.graph.relation(rt.modelName, name)?.type;
+        const within = target && rt.graph.sameModel(target, rt.modelName) ? scope : undefined;
+        const task = softReplace(rt, id, name, ids, within);
+        if (task) {
+            tasks.push(task);
+            data = { ...data, [name]: { connect: write.value.set } };
+        } else if (within) {
+            tasks.push(async (tx) => {
+                data = { ...data, [name]: await replaceVisible(rt, tx, id, name, ids, within) };
+            });
+        }
     });
 
     return {

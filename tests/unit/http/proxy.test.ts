@@ -230,10 +230,25 @@ describe('target 과 경로', () => {
         '/pub/%252e%252e/admin',
         '/pub/..%25252fadmin',
         '/pub#/../admin',
+        '/pub/%25%32%65%25%32%65/admin',
+        '/pub/..%25%32%66admin',
+        '/pub/%25%32%35%32%65./admin',
     ])('점 세그먼트 %s 는 400 으로 거절한다', async (path) => {
         const answer = await raw(
             appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })),
             `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`,
+        );
+        expect(answer).toMatch(/^HTTP\/1\.1 400 /);
+        expect(seen).toEqual([]);
+    });
+
+    it('끝없이 겹쳐 인코딩한 경로는 다 풀어 보지 않고 거절한다', async () => {
+        const encode = (text: string) =>
+            [...text].map((c) => `%${c.charCodeAt(0).toString(16)}`).join('');
+        const nested = Array.from({ length: 6 }).reduce<string>((text) => encode(text), 'a');
+        const answer = await raw(
+            appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })),
+            `GET /pub/${nested} HTTP/1.1\r\nHost: x\r\n\r\n`,
         );
         expect(answer).toMatch(/^HTTP\/1\.1 400 /);
         expect(seen).toEqual([]);

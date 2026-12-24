@@ -149,6 +149,31 @@ describe('CRUD scope 와 쓰기 결과 (통합)', () => {
             expect((await comment('theirReply')).replyToId).toBe('mine');
         });
 
+        it.each([
+            ['일반', {}],
+            ['soft delete', { softDelete: { enabled: true, field: 'hiddenAt' } }],
+        ])(
+            '준비와 저장 사이에 이어진 범위 밖의 행도 건드리지 않는다 (%s)',
+            async (_name, extra) => {
+                // beforeUpdate 는 준비가 끝난 뒤, 저장 전에 돈다 — 그 사이의 다른 요청을 흉내 낸다.
+                const beforeUpdate = async () => {
+                    await fixture.prisma.comment.update({
+                        where: { id: 'theirs' },
+                        data: { replyToId: 'mine' },
+                    });
+                };
+                const target = comments({ ...extra, hooks: { beforeUpdate } });
+                const res = await send(target, 'patch', '/comments/mine', {
+                    data: { type: 'comment', id: 'mine', relationships: { replies: { data: [] } } },
+                });
+                expect(res.status).toBe(200);
+                expect(await comment('theirs')).toMatchObject({
+                    hiddenAt: null,
+                    replyToId: 'mine',
+                });
+            },
+        );
+
         it('soft delete 로 목록을 바꿔도 범위 밖의 행에는 삭제 표시를 하지 않는다', async () => {
             const options = { softDelete: { enabled: true, field: 'hiddenAt' } };
             const res = await send(comments(options), 'patch', '/comments/mine', {

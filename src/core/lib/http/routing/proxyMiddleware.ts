@@ -60,18 +60,36 @@ export function keepRawBodyForProxy(
     if (proxyRegistered) rawBodies.set(req, { bytes, encoding });
 }
 
+/** 경로를 몇 번까지 풀어 보는가. 정상 경로는 한두 번이면 더 풀 것이 없다. */
+const MAX_PATH_DECODES = 5;
+
+/**
+ * ASCII 퍼센트 인코딩을 더 풀 것이 없을 때까지 푼다. 검사용이며 전달하는 경로는 바꾸지 않는다.
+ * 한도를 넘게 겹쳐 있으면 undefined.
+ */
+function decodeFully(path: string): string | undefined {
+    let current = path;
+    for (let round = 0; round < MAX_PATH_DECODES; round += 1) {
+        const next = current
+            .replace(/%(?:25)+/g, '%')
+            .replace(/%([0-7][0-9a-f])/gi, (_match, hex) => String.fromCharCode(parseInt(hex, 16)));
+        if (next === current) return current;
+        current = next;
+    }
+    return undefined;
+}
+
 /**
  * 클라이언트가 보낸 요청 대상에서 업스트림에 넘길 경로+쿼리만 뽑는다. absolute-form
  * (`GET http://other/x`)의 오리진은 버리고, 상위 폴더로 벗어나는 점 세그먼트(`..`, `%2e%2e`)는 거절한다 —
  * 업스트림이 이를 풀면 마운트 경로 밖의 자원에 닿는다. 업스트림마다 해석이 다르므로 가장 넓게 읽는다:
- * 여러 번 인코딩한 것(`%252e`), 경로 파라미터(`..;x`, 서블릿 컨테이너), `#` 뒤(요청 대상에는 없어야 한다)도 본다.
+ * 여러 번 인코딩한 것(`%252e`, `%25%32%65`), 경로 파라미터(`..;x`, 서블릿 컨테이너), `#` 뒤(요청 대상에는 없어야 한다)도 본다.
  */
 function toPathAndQuery(url: string): string {
     const relative = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
     const path = relative.startsWith('/') ? relative : `/${relative}`;
-    const decodedOnce = (path.split('?', 1)[0] ?? '').replace(/%(?:25)+/g, '%');
-    const segments = decodedOnce.split(/\/|\\|#|%2f|%5c|%23/i);
-    if (segments.some((segment) => /^(?:\.|%2e){1,2}(?:;|%3b|$)/i.test(segment))) {
+    const segments = decodeFully(path.split('?', 1)[0] ?? '')?.split(/[/\\#]/);
+    if (!segments || segments.some((segment) => /^\.{1,2}(?:[;?]|$)/.test(segment))) {
         throw new HttpRejection(
             400,
             ERROR_CODES.BAD_REQUEST,

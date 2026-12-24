@@ -80,4 +80,43 @@ describe('schemaConverter', () => {
             expect((result as any).required).toBeUndefined();
         });
     });
+
+    describe('중첩과 설명', () => {
+        it('properties 를 재귀로 옮기고 하위 required 와 description 을 지킨다', () => {
+            expect(
+                fieldToOpenApi({
+                    type: 'object',
+                    description: '배송지',
+                    properties: {
+                        city: { type: 'string', required: true },
+                        geo: { type: 'object', properties: { lat: { type: 'number' } } },
+                    },
+                }),
+            ).toEqual({
+                type: 'object',
+                description: '배송지',
+                properties: {
+                    city: { type: 'string' },
+                    geo: { type: 'object', properties: { lat: { type: 'number' } } },
+                },
+                required: ['city'],
+            });
+        });
+
+        it('uuid 와 minLength/maxLength 를 옮긴다', () => {
+            expect(fieldToOpenApi({ type: 'uuid' })).toEqual({ type: 'string', format: 'uuid' });
+            expect(fieldToOpenApi({ type: 'string', minLength: 2, maxLength: 5 })).toEqual({
+                type: 'string',
+                minLength: 2,
+                maxLength: 5,
+            });
+        });
+
+        it('배열의 enum 은 원소에 적용된다', () => {
+            expect(fieldToOpenApi({ type: 'array', enum: ['a', 'b'] })).toEqual({
+                type: 'array',
+                items: { enum: ['a', 'b'] },
+            });
+        });
+    });
 });

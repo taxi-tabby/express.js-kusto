@@ -9,6 +9,7 @@ const KNOWN_TYPES: ReadonlySet<ValidatorType> = new Set([
     'object',
     'email',
     'url',
+    'uuid',
     'file',
     'binary',
     'buffer',
@@ -37,6 +38,10 @@ export function fieldToOpenApi(field: FieldSchema): OpenApiSchema {
             result.type = 'string';
             result.format = 'uri';
             break;
+        case 'uuid':
+            result.type = 'string';
+            result.format = 'uuid';
+            break;
         case 'file':
         case 'binary':
         case 'buffer':
@@ -57,19 +62,32 @@ export function fieldToOpenApi(field: FieldSchema): OpenApiSchema {
             break;
     }
 
-    // min/max — type 별로 다른 키
-    if (field.min !== undefined) {
-        if (result.type === 'string') result.minLength = field.min;
-        else if (result.type === 'array') result.minItems = field.min;
-        else if (result.type === 'number') result.minimum = field.min;
-    }
-    if (field.max !== undefined) {
-        if (result.type === 'string') result.maxLength = field.max;
-        else if (result.type === 'array') result.maxItems = field.max;
-        else if (result.type === 'number') result.maximum = field.max;
+    if (field.type === 'object' && field.properties) {
+        const { properties, required } = schemaToOpenApi(field.properties);
+        result.properties = properties;
+        if (required) result.required = required;
     }
 
-    if (field.enum !== undefined) result.enum = field.enum;
+    // min/max 는 숫자면 값, 문자열·배열이면 길이다. minLength/maxLength 는 언제나 길이다.
+    const isNumber = result.type === 'number';
+    if (isNumber && field.min !== undefined) result.minimum = field.min;
+    if (isNumber && field.max !== undefined) result.maximum = field.max;
+    const minLength = field.minLength ?? field.min;
+    const maxLength = field.maxLength ?? field.max;
+    if (result.type === 'string') {
+        if (minLength !== undefined) result.minLength = minLength;
+        if (maxLength !== undefined) result.maxLength = maxLength;
+    } else if (result.type === 'array') {
+        if (minLength !== undefined) result.minItems = minLength;
+        if (maxLength !== undefined) result.maxItems = maxLength;
+    }
+
+    if (field.enum !== undefined) {
+        // 배열 필드의 enum 은 원소마다 검사한다.
+        if (result.type === 'array') result.items = { enum: field.enum };
+        else result.enum = field.enum;
+    }
+    if (field.description !== undefined) result.description = field.description;
     if (field.pattern !== undefined) result.pattern = field.pattern.source;
     if (field.example !== undefined) result.example = field.example;
 

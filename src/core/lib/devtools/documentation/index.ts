@@ -9,3 +9,4 @@ export * from '@lib/devtools/documentation/jsonApiSchemas';
 export * from '@lib/devtools/documentation/openApiBuilder';
 export * from '@lib/devtools/documentation/syncSchemas';
 export * from '@lib/devtools/documentation/jsonApiHelpers';
+export * from '@lib/devtools/documentation/multipartBody';

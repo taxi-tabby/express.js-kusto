@@ -48,9 +48,10 @@ export function removeSensitiveInformation(message: string): string {
     const sensitivePatternCategories = {
         // 데이터베이스 연결 문자열
         connectionStrings: [
-            /postgres:\/\/[^\s]+/gi,
+            /postgres(?:ql)?:\/\/[^\s]+/gi,
             /mysql:\/\/[^\s]+/gi,
-            /mongodb:\/\/[^\s]+/gi,
+            /mongodb(?:\+srv)?:\/\/[^\s]+/gi,
+            /rediss?:\/\/[^\s]+/gi,
             /sqlite:[^\s]+/gi,
             /mssql:\/\/[^\s]+/gi,
             /oracle:\/\/[^\s]+/gi,
@@ -101,4 +102,27 @@ export function removeSensitiveInformation(message: string): string {
     });
 
     return sanitized;
+}
+
+const SECRET_QUERY_KEY =
+    /password|passwd|pwd|secret|token|api[_-]?key|authorization|cookie|session|jwt|signature|credential/i;
+
+/**
+ * 로그에 적을 URL 에서 비밀로 보이는 쿼리 값(`?token=…`)을 가린다. 경로와 나머지 쿼리는 그대로 둔다.
+ * 로거의 마스킹은 메타 객체의 키만 보므로 문자열인 URL 은 여기서 거른다.
+ */
+export function redactUrlSecrets(url: string): string {
+    const queryStart = url.indexOf('?');
+    if (queryStart === -1 || process.env.LOG_REDACT === 'false') return url;
+    const query = url
+        .slice(queryStart + 1)
+        .split('&')
+        .map((pair) => {
+            const eq = pair.indexOf('=');
+            return eq !== -1 && SECRET_QUERY_KEY.test(pair.slice(0, eq))
+                ? `${pair.slice(0, eq)}=[REDACTED]`
+                : pair;
+        })
+        .join('&');
+    return `${url.slice(0, queryStart)}?${query}`;
 }

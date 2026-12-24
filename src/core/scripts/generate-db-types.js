@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { assertUniqueNames, toIdentifier, toPropertyKey } = require('./fnCamelConvert');
 
 /**
  * Build the generated-db-types.ts content from a list of DB folder names.
@@ -10,22 +11,27 @@ const path = require('path');
  * `@app/db/<name>/client` module. Non-empty output is unchanged.
  */
 function buildDatabaseTypesContent(dbFolders) {
+    assertUniqueNames(
+        'Database',
+        dbFolders.map((dbName) => ({ name: typePrefix(dbName), file: dbName })),
+    );
+
     // Generate imports for PrismaClient from each database
     const clientImports = dbFolders
         .map(
             (dbName) =>
-                `import { PrismaClient as ${capitalize(dbName)}PrismaClient } from '@app/db/${dbName}/client';`,
+                `import { PrismaClient as ${typePrefix(dbName)}PrismaClient } from '@app/db/${dbName}/client';`,
         )
         .join('\n');
 
     // Generate instance types (Prisma 7: PrismaClient is generic, use it directly)
     const instanceTypes = dbFolders
-        .map((dbName) => `type ${capitalize(dbName)}Instance = ${capitalize(dbName)}PrismaClient;`)
+        .map((dbName) => `type ${typePrefix(dbName)}Instance = ${typePrefix(dbName)}PrismaClient;`)
         .join('\n');
 
     // Generate DatabaseClientMap interface
     const clientMapEntries = dbFolders
-        .map((dbName) => `  ${dbName}: ${capitalize(dbName)}Instance;`)
+        .map((dbName) => `  ${toPropertyKey(dbName)}: ${typePrefix(dbName)}Instance;`)
         .join('\n');
 
     // Generate Union type for database names.
@@ -36,13 +42,13 @@ function buildDatabaseTypesContent(dbFolders) {
 
     // Generate method overloads
     const methodOverloads = dbFolders
-        .map((dbName) => `  getWrap(databaseName: '${dbName}'): ${capitalize(dbName)}Instance;`)
+        .map((dbName) => `  getWrap(databaseName: '${dbName}'): ${typePrefix(dbName)}Instance;`)
         .join('\n');
 
     const getClientOverloads = dbFolders
         .map(
             (dbName) =>
-                `  getClient(databaseName: '${dbName}'): Promise<${capitalize(dbName)}Instance>;`,
+                `  getClient(databaseName: '${dbName}'): Promise<${typePrefix(dbName)}Instance>;`,
         )
         .join('\n');
 
@@ -132,6 +138,8 @@ function generateDatabaseTypes() {
               .readdirSync(dbPath, { withFileTypes: true })
               .filter((dirent) => dirent.isDirectory())
               .map((dirent) => dirent.name)
+              // schema.prisma 가 없는 폴더는 서버도 DB 로 읽지 않는다.
+              .filter((name) => fs.existsSync(path.join(dbPath, name, 'schema.prisma')))
         : [];
 
     console.log('Found databases:', dbFolders);
@@ -163,8 +171,10 @@ function generateDatabaseTypes() {
     };
 }
 
-function capitalize(str) {
-    return str.charAt(0).toUpperCase() + str.slice(1);
+/** Folder name -> type name prefix (`order-history` -> `OrderHistory`) */
+function typePrefix(dbName) {
+    const name = toIdentifier(dbName);
+    return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 // Run if called directly
@@ -172,7 +182,8 @@ if (require.main === module) {
     try {
         generateDatabaseTypes();
     } catch (error) {
-        console.error('Error generating database types:', error);
+        console.error('Error generating database types:', error.message);
+        process.exit(1);
     }
 }
 

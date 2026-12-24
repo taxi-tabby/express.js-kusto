@@ -105,7 +105,7 @@ TRUSTED_CLIENT_IP_HEADER=x-real-ip
 - `status` 가 400–599 정수가 아닌 오류는 **500** 으로 답합니다.
 - `/healthz` 는 운영에서 `{ status, ready }` 만 돌려주고(prisma 상세 없음), 항상 `Cache-Control: no-store` 입니다.
 - 판별은 **실패 시 닫힘**입니다: 내부 문장·`details`·`/healthz` 의 prisma 상세는 `NODE_ENV=development` 일 때만 보이고, `staging`·`test`·미설정 등 그 밖의 값은 모두 운영처럼 가립니다(`*_VALIDATED` 의 5xx 문장, `sendError` 의 `details` 포함).
-- 요청 로그는 응답 뒤 **한 줄**입니다: `[GET] i[ip] /x 200 12ms`(클라이언트가 끊으면 `aborted:`).
+- 요청 로그는 응답 뒤 **한 줄**입니다: `[GET] i[ip] /x 200 12ms`(클라이언트가 끊으면 `aborted:`, 0.2.11 부터는 `aborted` 또는 헤더를 보낸 뒤면 `aborted:<상태>`).
 
 ## 5. 라우트 파일 실패는 부팅 거부
 

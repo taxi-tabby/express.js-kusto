@@ -7,10 +7,11 @@ import {
 } from '@core/lib/devtools/monitor/monitorSetup';
 import { MetricsCollector } from '@core/lib/devtools/monitor/metricsCollector';
 import { MONITOR_PATH } from '@core/lib/devtools/monitor/monitorTypes';
+import { snapshotEnv } from '@tests/_setup/env-fixture';
 
 /**
  * /__kusto/metrics 엔드포인트 통합 — 요청 카운트 + 스냅샷 형태 + dev 활성.
- * (NODE_ENV=test 는 production 이 아니므로 모니터 활성. supertest 요청은 127.0.0.1 → localhost 통과.)
+ * (모니터는 NODE_ENV=development 에서만 켜진다. supertest 요청은 127.0.0.1 → localhost 통과.)
  */
 function buildApp() {
     const app = express();
@@ -27,9 +28,15 @@ function buildApp() {
 }
 
 describe('monitor /__kusto/metrics (통합)', () => {
+    let restoreEnv: () => void;
+
     beforeEach(() => {
+        restoreEnv = snapshotEnv();
+        process.env.NODE_ENV = 'development';
         MetricsCollector.instance().reset();
     });
+
+    afterEach(() => restoreEnv());
 
     afterAll(() => {
         stopMonitor(); // event-loop 히스토그램 핸들 정리

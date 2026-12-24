@@ -41,6 +41,8 @@ Express.js-Kusto 프레임워크는 **계층적 라우팅 시스템**을 구현�
 > - **깨진 라우트 파일은 부팅을 멈춘다.** 위 문법을 어긴 `route.ts`(또는 던지는 폴더 `middleware.ts`)가 하나라도 있으면 서버는 뜨지 않고 `BOOT REFUSED` 로 실패한 파일을 모두 나열한다(그 라우트만 조용히 404 가 되지 않는다). `docs/01-core-architecture.md` 의 부팅 정책 참고.
 > - 핸들러가 reject 한 Promise 는 Express 5 가 에러 미들웨어로 넘긴다. `req.query` 는 읽기 전용 getter 이며 `res.status()` 는 100–999 정수가 아니면 던진다.
 
+**매칭 순서:** 같은 부모 아래에서는 고정 폴더 → `[param]` → `..[^wildcard]` 순으로 맞춰 보고, 폴더 자신의 `route.ts` 는 하위 폴더 뒤에 옵니다. 그래서 `users/me/` 는 `users/[userId]/` 보다, 하위 폴더는 부모 `route.ts` 의 `NOTFOUND` 보다 먼저 매치됩니다. 같은 이유로 부모 `route.ts` 에 `{ path: '/me' }` 로 적은 경로는 옆의 `[userId]/` 폴더에 가려지므로 `me/route.ts` 폴더로 만드세요. 부모 `route.ts` 의 `USE()` 는 하위 폴더에 적용되지 않습니다 — 하위까지 막으려면 폴더의 `middleware.ts` 를 쓰세요.
+
 **예시 구조:**
 ```
 src/app/routes/
@@ -122,7 +124,7 @@ router
 
 #### 1-1. 명시적 경로 (`options.path`)
 
-동사 메서드(`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`)와 `*_VALIDATED` 계열은 마지막 옵션 인자의 `path` 로 리터럴 세그먼트를 포함한 경로를 받습니다. 미지정 시 `/` 입니다.
+동사 메서드(`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`)와 `*_VALIDATED` · `*_FILE` 계열은 마지막 옵션 인자의 `path` 로 리터럴 세그먼트를 포함한 경로를 받습니다. 미지정 시 `/` 입니다.
 
 ```typescript
 // GET /:id/manifest — req.params.id 사용 가능
@@ -255,6 +257,26 @@ router
     );
 ```
 
+**필드 규칙** (`body` · `query` · `params` · 응답 스키마 공통)
+
+| 항목 | 동작 |
+|------|------|
+| `type` | `string` · `number` · `boolean` · `array` · `object` · `email` · `url` · `uuid` · `file` · `binary` · `buffer` |
+| `number` · `boolean` | 문자열은 **전체가** 숫자(10진수) 또는 `true`/`false` 일 때만 변환해 `req.validatedData` 에 넣습니다. `'5abc'` · `'0x1F'` · 안전 범위를 넘는 정수는 422 입니다. |
+| `min` · `max` | 숫자는 값, 문자열·배열은 길이. `minLength` · `maxLength` 는 언제나 길이입니다. |
+| `pattern` | 변환 전 원래 문자열에 적용합니다. |
+| `enum` | 허용 값 목록. 배열 필드는 원소마다 검사합니다. |
+| `default` | 값이 없을 때만 채웁니다(`null` · `''` 는 보낸 값입니다). |
+| `properties` | `object` 의 하위 필드까지 검증합니다. 오류는 `address.zip` 처럼 점 경로로 나오고, 선언하지 않은 하위 필드는 버립니다. |
+| `url` | http/https 만 받습니다. 다른 스킴은 `protocols: ['ftp']` 처럼 지정합니다. |
+| `sensitive` · `confidential` | 검증 오류에 값 대신 `[REDACTED]` 를 싣습니다. |
+
+**선택 필드 비우기:** 필수가 아닌 필드는 `null` 과 빈 문자열 `''` 을 "이 필드를 비운다" 는 값으로 받아 `validatedData` 에 그대로 넣습니다. 단 `enum` · `pattern` 이 있거나 타입이 `email` · `uuid` · `url` · `number` · `boolean` 인 필드는 `''` 을 거절합니다(`null` 은 통과). 그러니 핸들러는 "안 보냄"(`undefined`)과 "비움"(`null` · `''`)을 구분해 처리하세요.
+
+**응답:** BigInt · Date · Decimal 은 문자열로, `Buffer` 는 base64 로 바뀐 **뒤에** 검증됩니다(스키마에는 `string` 으로 적습니다). 배열을 돌려주면 원소마다 스키마를 적용합니다. 봉투의 `success` 는 상태 코드가 400 미만일 때만 `true` 입니다. 최상위에 선언하지 않은 필드가 있으면 500, 중첩 객체의 그런 필드는 경고를 남기고 뺍니다.
+
+**응답 정제(`serialize`):** 핸들러가 값을 돌려주든 `res.json()` 을 직접 부르든 똑같이 적용됩니다. 상태가 400 이상인 본문은 건드리지 않습니다.
+
 #### 4. 미들웨어 체이닝 (`WITH()` 는 라우트 단위)
 
 `WITH(name, params?)` 는 **바로 다음에 등록되는 라우트 1건**에만 붙습니다(0.2.9 의 깨지는 변경 — 이전에는 파일 전체에 걸렸습니다). 연속한 `WITH()` 는 순서대로 같은 다음 라우트에 붙습니다.
@@ -281,6 +303,8 @@ router
 
 - `WITH()` 가 큐에 쌓은 미들웨어는 다음 라우트 등록(동사 · `*_SLUG` · `*_VALIDATED` · `*_FILE` · `NOTFOUND` · `STATIC*` · `MIDDLE_PROXY_ROUTE*` · 확장 메서드)이 통째로 소비합니다.
 - `CRUD()` 와 확장 메서드(예: `GET_REACT`)는 한 번의 호출로 여러 라우트를 만들므로, 앞선 `WITH()` 는 **생성되는 라우트 전체**에 붙습니다. CRUD 의 특정 액션만 거르려면 `options.middleware.{index,show,...}` 를 씁니다.
+- 미들웨어가 실행할 함수를 하나도 내놓지 않으면(빈 객체, 메서드가 prototype 에만 있는 클래스 인스턴스) `WITH()` 가 즉시 던집니다. `*.middleware.ts` 의 팩토리는 `async` 여도 됩니다.
+- 두 번째 인자(파라미터)는 가드의 형태(3-인자 · 6-인자 · `injectedMiddleware`)와 무관하게 `req.with` 로 전달됩니다.
 - 어떤 라우트에도 소비되지 않은 `WITH()` 가 남은 채 `build()` 하면 `[kusto] WITH() ...` 에러를 던집니다(조용히 사라지는 가드를 부팅 실패로 바꿈).
 - **`WITH()` 와 그 라우트 사이에 `USE()` / `MIDDLEWARE()` / `USE_HANDLER()` 를 부르면 즉시 던집니다.** 이 셋은 라우터 수준에 바로 등록되므로 `WITH('auth').MIDDLEWARE(loadX).GET(h)` 는 `loadX` 가 `auth` 보다 **먼저** 돌게 됩니다(가드 순서 역전). `USE()`/`MIDDLEWARE()` 를 `WITH()` 앞에 두거나, 그 미들웨어를 `WITH()` 로 적용하세요.
 - `WITH()` 로 건 일반 Express 미들웨어가 `async` 이면 그 거절(`throw`)은 전역 에러 핸들러로 갑니다 — `throw new HttpRejection(401, ...)` 은 401 로 답하고, 그 밖의 오류는 500(운영에서는 가린 문장)입니다.
@@ -457,6 +481,11 @@ router.POST_VALIDATED(
 ### 기본 구조
 
 각 폴더의 `middleware.ts`는 해당 경로와 하위 경로에 적용되는 미들웨어를 정의합니다.
+
+- 요청당 **한 번만** 실행되며, `route.ts` 가 없는 하위 경로로 온 요청에도 적용됩니다.
+- `req.path` · `req.baseUrl` 은 **그 폴더 기준**입니다(`admin/middleware.ts` 에서 `/admin/users` 의 `req.path` 는 `/users`). 전체 경로는 `req.originalUrl` 로 읽습니다.
+- 하위 폴더의 파라미터는 아직 보이지 않습니다(`users/middleware.ts` 에는 `req.params.userId` 가 없음). 필요하면 `users/[userId]/middleware.ts` 에 둡니다.
+- 인자가 4개(`err, req, res, next`)인 함수는 그 폴더 아래에서 난 오류의 처리기로 등록됩니다.
 
 ```typescript
 import { Request, Response, NextFunction } from "express";
@@ -737,7 +766,7 @@ router
 ### 5. 유연한 파라미터 정의
 - **폴더명 기반**: 시각적으로 명확한 URL 구조
 - **코드 기반**: 복잡한 라우팅 로직 지원
-- **정규식 지원**: 고급 URL 패턴 매칭
+- **와일드카드 지원**: 여러 세그먼트를 배열로 받기
 
 
 
@@ -937,7 +966,7 @@ const router = new ExpressRouter();
 // Express.js를 사용하는 방법과 거의 동일합니다.
 // req(Request), res(Result) 는 express.js에서 제공하는 함수와 거의 완전 동일합니다.
 // 반환 방법도 동일합니다.
-// 앱 기반 라우터 동작을 지향하므로 path 입력은 없습니다.
+// 경로는 폴더가 정합니다. 하위 경로가 필요하면 마지막 옵션 인자의 path 를 씁니다.
 // https://expressjs.com/en/starter/hello-world.html 를 참고하세요
 router
 .GET(async (req, res, injected, repo, db) => {
@@ -1040,7 +1069,9 @@ router.POST_FIELD_FILE(storage, [
 
 #### 업로드 한도(`limits`)와 오류 응답
 
-모든 `*_FILE` 메서드의 마지막 옵션 인자에 multer `limits` 전체(`fileSize` · `files` · `fields` · `parts` …)를 줄 수 있습니다. 객체이면 등록 시점에 한 번, 함수 `(req) => limits` 이면 **요청마다** 해석합니다(요청별 한도 — 인증 등급이나 쿼리에 따른 크기 제한). 함수형은 요청마다 multer 인스턴스를 만들며, 저장소와 UTF-8 파일명 처리는 정적 형태와 같습니다. 레거시 `fileSize` 옵션은 유지되며 `limits.fileSize` 가 없을 때만 적용됩니다.
+모든 `*_FILE` 메서드의 마지막 옵션 인자에 multer `limits` 전체(`fileSize` · `files` · `fields` · `parts` …)를 줄 수 있습니다. 객체이면 등록 시점에 한 번, 함수 `(req) => limits` 이면 **요청마다** 해석합니다(요청별 한도 — 인증 등급이나 쿼리에 따른 크기 제한). 함수형은 요청마다 multer 인스턴스를 만들며, 저장소와 UTF-8 파일명 처리는 정적 형태와 같습니다. 레거시 `fileSize` 옵션은 유지되며 `limits.fileSize` 가 없을 때만 적용됩니다. 경로는 같은 옵션의 `path` 로 줍니다(기본 `/`).
+
+지정하지 않은 한도의 기본값: `fields` 100, `parts` 1000, `multer.memoryStorage()` 의 `fileSize` 50MB. 그 밖의 저장소(디스크 등)는 `fileSize` 기본값이 없고, 지정하지 않으면 등록할 때 경고를 남깁니다.
 
 ```typescript
 router.POST_ARRAY_FILE(storage, 'photos', handler, 5, {
@@ -1081,7 +1112,11 @@ router
 > 지원 옵션(`ProxyOptions`): `target`(필수), `changeOrigin`, `pathRewrite`(객체/함수),
 > `headers`, `secure`(TLS 검증), `timeout`, 훅 `onProxyReq`/`onProxyRes`/`onError`.
 > 표준 `X-Forwarded-For/Proto/Host` 헤더를 자동 부가하며, 전역 body-parser 가 소비한
-> 본문(`req.body`)은 자동 재직렬화하여 전달합니다. 업스트림 실패 시 502/504(JSON:API)로 응답합니다.
+> 본문은 받은 바이트 그대로 전달합니다(미들웨어가 `req.body` 를 바꿨거나 JSON 에 중복 키가 있으면 `req.body` 를 재직렬화).
+> 업스트림 실패 시 502/504(JSON:API)로 응답합니다.
+> - `target` 은 오리진(`http://host:port`)만 받습니다. 경로·쿼리·자격증명이 있으면 등록 시 던집니다 — 경로는 `pathRewrite`, 인증은 `headers` 로 넣으세요.
+> - `timeout` 의 기본값은 없습니다(무제한). 멈춘 업스트림을 504 로 끊으려면 반드시 지정하세요.
+> - 점 세그먼트(`..`, `%2e%2e`, `%252e%252e`, `..;x`)가 든 경로는 400 으로 거절합니다.
 > (WebSocket 업그레이드 프록시는 미지원.)
 ```typescript
 import { ExpressRouter } from '@lib/http/routing/expressRouter'
@@ -1092,10 +1127,20 @@ router.MIDDLE_PROXY_ROUTE({
     target: 'http://localhost:3001',
     changeOrigin: true
 });
+
+// 고정 경로 아래만 프록시 — 업스트림은 /api 를 뺀 경로를 받는다 (GET /api/users → /users)
+router.MIDDLE_PROXY_ROUTE({ target: 'http://localhost:3001', path: '/api', timeout: 10_000 });
+
+// 업스트림도 접두사를 기대하면 pathRewrite 로 붙인다
+router.MIDDLE_PROXY_ROUTE({
+    target: 'http://localhost:3001',
+    path: '/api',
+    pathRewrite: { '^/': '/api/' },
+});
 ```
 
-- **`MIDDLE_PROXY_ROUTE`** - 루트 경로에 프록시를 설정합니다.
-- **`MIDDLE_PROXY_ROUTE_SLUG`** - 특정 슬러그 경로에 프록시를 설정합니다.
+- **`MIDDLE_PROXY_ROUTE`** - `path`(기본 루트) 아래 전체에 프록시를 설정합니다.
+- **`MIDDLE_PROXY_ROUTE_SLUG`** - 슬러그 경로에 프록시를 설정합니다. 슬러그는 **경로 파라미터**입니다: `['api']` 는 `/api` 가 아니라 `/:api`(아무 한 세그먼트)입니다.
 
 ### 정적 HTTP 파일 제공 메서드
 ```typescript
@@ -1104,10 +1149,13 @@ const router = new ExpressRouter();
 
 // 정적 파일 서빙 예시
 router.STATIC('./public');
+
+// 고정 경로 아래에서만 제공 (나머지 옵션은 express.static 과 같다)
+router.STATIC('./public', { path: '/assets', maxAge: '1d' });
 ```
 
-- **`STATIC`** - 루트 경로에서 정적 파일을 제공합니다.
-- **`STATIC_SLUG`** - 특정 슬러그 경로에서 정적 파일을 제공합니다.
+- **`STATIC`** - `path`(기본 루트) 아래에서 정적 파일을 제공합니다.
+- **`STATIC_SLUG`** - 슬러그 경로에서 정적 파일을 제공합니다. 슬러그는 **경로 파라미터**입니다(`['assets']` → `/:assets`).
 
 ### 검증된 요청 메서드
 ```typescript
@@ -1129,6 +1177,7 @@ router.POST_VALIDATED(
 - **`PUT_VALIDATED`** - 검증된 PUT 요청을 처리합니다.
 - **`DELETE_VALIDATED`** - 검증된 DELETE 요청을 처리합니다.
 - **`PATCH_VALIDATED`** - 검증된 PATCH 요청을 처리합니다.
+- **`*_SLUG_VALIDATED_EXACT`** - 경로 전체가 슬러그 수와 정확히 맞을 때만 처리합니다. 값은 슬러그 이름(`req.params.userId`)과 번호(`req.params[0]`) 둘 다로 읽을 수 있습니다.
 
 ### CRUD 메서드
 ```typescript

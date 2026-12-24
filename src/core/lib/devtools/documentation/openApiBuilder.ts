@@ -104,15 +104,17 @@ function buildParameters(route: RouteDocumentationLike): OpenApiParameter[] {
             });
         }
     }
-    if (route.parameters?.params) {
-        for (const [name, field] of Object.entries(route.parameters.params)) {
-            out.push({
-                name,
-                in: 'path',
-                required: true,
-                schema: fieldToOpenApi(field),
-            });
-        }
+    // 경로가 정답이다: 폴더 파라미터(`[userId]`)는 선언이 없어도 싣고, 경로에 없는 선언은 싣지 않는다.
+    for (const { name, pattern } of toOpenApiPath(route.path).parameters) {
+        const declared = route.parameters?.params?.[name];
+        out.push({
+            name,
+            in: 'path',
+            required: true,
+            schema: declared
+                ? fieldToOpenApi(declared)
+                : { type: 'string', ...(pattern !== undefined ? { pattern } : {}) },
+        });
     }
     return out;
 }
@@ -178,18 +180,20 @@ function buildResponses(
 }
 
 function buildOperation(route: RouteDocumentationLike): OpenApiOperation {
-    const mediaType = mediaTypeFor(route.contentType ?? DEFAULT_CONTENT_TYPE_MODE);
+    const mode = route.contentType ?? DEFAULT_CONTENT_TYPE_MODE;
+    const requestMediaType = mediaTypeFor(mode);
+    const responseMediaType = mediaTypeFor(mode === 'multipart' ? 'json' : mode);
     const op: OpenApiOperation = {
         operationId: route.operationId ?? deriveOperationId(route.method, route.path),
         summary: route.summary ?? `${route.method.toUpperCase()} ${route.path}`,
         tags: effectiveTags(route),
-        responses: buildResponses(route, mediaType),
+        responses: buildResponses(route, responseMediaType),
     };
     if (route.description !== undefined) op.description = route.description;
     if (route.deprecated) op.deprecated = true;
     const parameters = buildParameters(route);
     if (parameters.length > 0) op.parameters = parameters;
-    const requestBody = buildRequestBody(route, mediaType);
+    const requestBody = buildRequestBody(route, requestMediaType);
     if (requestBody !== undefined) op.requestBody = requestBody;
     return op;
 }

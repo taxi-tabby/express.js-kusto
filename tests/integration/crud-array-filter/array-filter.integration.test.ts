@@ -20,6 +20,7 @@ describePg('CRUD 배열 연산자 (all/elemMatch/size) end-to-end (postgres)', (
 
     beforeAll(async () => {
         fixture = await bootDbFixture();
+        applyPrismaManagerMock(fixture);
     });
 
     afterAll(async () => {
@@ -28,10 +29,6 @@ describePg('CRUD 배열 연산자 (all/elemMatch/size) end-to-end (postgres)', (
 
     afterEach(async () => {
         await truncateAll(fixture);
-    });
-
-    beforeEach(() => {
-        applyPrismaManagerMock(fixture);
     });
 
     async function seed() {

@@ -30,6 +30,7 @@ import {
     serialize,
     ResponseSerializer,
     applyResponseSerializer,
+    serializeDirectJson,
 } from '@lib/http/serialization/serializer';
 import {
     parseUuid as parseUuidImpl,
@@ -38,7 +39,11 @@ import {
 } from '@lib/crud/primaryKeyParsers';
 import { CrudSchemaRegistry } from '@lib/devtools/schema-api/crudSchemaRegistry';
 import { PrismaSchemaAnalyzer } from '@lib/devtools/schema-api/prismaSchemaAnalyzer';
-import { syncSchemasFromAnalyzer, registerJsonApiErrorSchema } from '@lib/devtools/documentation';
+import {
+    multipartBody,
+    syncSchemasFromAnalyzer,
+    registerJsonApiErrorSchema,
+} from '@lib/devtools/documentation';
 import { log } from '@ext/winston';
 import '@lib/types/express-extensions';
 
@@ -204,7 +209,7 @@ export {
 } from '@lib/http/routing/middlewareHelpers';
 
 // 내부 위임용 value import (P1-10b: private wrapMiddleware 가 단일 출처에 위임)
-import { wrapMiddleware } from '@lib/http/routing/middlewareHelpers';
+import { reasonOrError, wrapMiddleware } from '@lib/http/routing/middlewareHelpers';
 
 import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
 
@@ -234,11 +239,20 @@ export type FileUploadLimits = NonNullable<multer.Options['limits']>;
  *  - `limits`: multer 의 limits 전체(`fileSize`/`files`/`fields`/`parts` …). 객체이면 등록 시점에 한 번,
  *    함수 `(req) => limits` 이면 **요청마다** 해석한다(요청별 한도 — 인증 등급·쿼리에 따른 크기 제한 등).
  *  - `fileSize`: 레거시 단축 옵션. `limits.fileSize` 가 없을 때만 적용된다.
+ * 지정하지 않으면 필드 100개 · 파트 1000개, `multer.memoryStorage()` 는 파일당 50MB 로 제한한다.
  */
 export interface FileUploadOptions {
     fileSize?: number;
     limits?: FileUploadLimits | ((req: Request) => FileUploadLimits | undefined);
 }
+
+/** 업로드 한도의 기본값. multer 의 기본은 둘 다 무제한이다. */
+const DEFAULT_UPLOAD_LIMITS: FileUploadLimits = { fields: 100, parts: 1000 };
+/** 메모리 저장소의 파일당 기본 한도 — 전역 body-parser 의 기본(50mb)과 같다. */
+const DEFAULT_MEMORY_FILE_SIZE = 50 * 1024 * 1024;
+
+/** `STATIC` 의 옵션: `express.static` 옵션 전체와 마운트 경로. */
+export type StaticOptions = NonNullable<Parameters<typeof static_>[1]> & { path?: string };
 
 /**
  * Express 5(path-to-regexp v8) 경로 문법. v8 은 이름 없는 `*` 와 문자열 경로 안의 `?`·`(`·`)` 를
@@ -283,7 +297,7 @@ function forwardRejection(result: unknown, next: NextFunction): void {
         typeof (result as PromiseLike<unknown>).then === 'function'
     ) {
         (result as PromiseLike<unknown>).then(undefined, (error: unknown) => {
-            next(error ?? new Error('WITH() middleware rejected without a reason'));
+            next(reasonOrError(error));
         });
     }
 }
@@ -304,7 +318,9 @@ export class ExpressRouter {
         path: string;
         requestConfig?: RequestConfig | undefined;
         responseConfig?: ResponseConfig | undefined;
-        contentType?: 'json' | 'jsonapi' | 'html' | undefined;
+        contentType?: 'json' | 'jsonapi' | 'html' | 'multipart' | undefined;
+        /** `*_FILE` 의 multipart 본문 — requestConfig 의 검증 스키마와 달리 이미 OpenAPI 모양이다. */
+        uploadBody?: ReturnType<typeof multipartBody>;
         summary?: string;
         description?: string;
         tags?: string[];
@@ -611,30 +627,47 @@ export class ExpressRouter {
      * 정적 limits 는 multer 인스턴스를 한 번만 만든다. 함수형 limits 는 요청마다 인스턴스를 만들고,
      * 함수가 던지면 `next(error)` 로 넘겨 핸들러는 실행되지 않는다. 저장소(`storage`)와
      * `defParamCharset` 은 두 형태에서 동일하다. 레거시 `fileSize` 는 `limits.fileSize` 가 없을 때만 적용한다.
+     * 지정하지 않은 한도는 `DEFAULT_UPLOAD_LIMITS` 로 채우고, 메모리 저장소면 파일 크기도 제한한다.
      */
     private fileUploadMiddleware(
         storage: multer.StorageEngine,
         options: FileUploadOptions | undefined,
         pick: (upload: multer.Multer) => RequestHandler,
     ): RequestHandler {
+        const inMemory =
+            Object.getPrototypeOf(storage) === Object.getPrototypeOf(multer.memoryStorage());
         const build = (limits: FileUploadLimits | undefined): RequestHandler => {
-            const fileSize = limits?.fileSize ?? options?.fileSize;
+            const fileSize =
+                limits?.fileSize ??
+                options?.fileSize ??
+                (inMemory ? DEFAULT_MEMORY_FILE_SIZE : undefined);
             return pick(
                 multer({
                     storage,
-                    limits: fileSize === undefined ? limits : { ...limits, fileSize },
+                    limits: {
+                        ...DEFAULT_UPLOAD_LIMITS,
+                        ...limits,
+                        ...(fileSize === undefined ? {} : { fileSize }),
+                    },
                     defParamCharset: MULTIPART_PARAM_CHARSET,
                 }),
             );
         };
         const limitsOption = options?.limits;
-        if (typeof limitsOption !== 'function') return build(limitsOption);
+        if (typeof limitsOption !== 'function') {
+            if (!inMemory && (limitsOption?.fileSize ?? options?.fileSize) === undefined) {
+                log.Warn(
+                    'File upload route has no fileSize limit; a single request can fill the disk. Set limits.fileSize.',
+                );
+            }
+            return build(limitsOption);
+        }
         return (req: Request, res: Response, next: NextFunction) => {
             let middleware: RequestHandler;
             try {
                 middleware = build(limitsOption(req));
             } catch (error) {
-                next(error);
+                next(reasonOrError(error));
                 return;
             }
             middleware(req, res, next);
@@ -653,19 +686,29 @@ export class ExpressRouter {
             repo: typeof repositoryManager,
             db: typeof prismaManager,
         ) => any,
-        serialize?: ResponseSerializer<any>,
+        serializer?: ResponseSerializer<any>,
     ): RequestHandler {
         return async (req: Request, res: Response, next: NextFunction) => {
+            const fail = (error: unknown): void => next(reasonOrError(error));
+            // serialize 는 반환값뿐 아니라 핸들러가 직접 부른 res.json() 에도 적용한다.
+            const direct = serializer ? serializeDirectJson(req, res, serializer, fail) : undefined;
             try {
                 // Dependency injector에서 모든 injectable 모듈 가져오기
                 const injected = DependencyInjector.getInstance().getInjectedModules();
                 const result = await handler(req, res, injected, repositoryManager, prismaManager);
+                const sending = direct?.pending();
+                if (sending) {
+                    await sending;
+                    return;
+                }
                 // serialize 지정 시에만 반환값을 정제해 전송(미지정 시 기존 동작 유지).
-                if (serialize && !res.headersSent && result !== undefined) {
-                    res.json(await applyResponseSerializer(result, serialize, req));
+                if (serializer && !res.headersSent && result !== undefined) {
+                    const shaped = await applyResponseSerializer(result, serializer, req);
+                    direct?.restore();
+                    res.json(serialize(shaped));
                 }
             } catch (error) {
-                next(error);
+                fail(error);
             }
         };
     }
@@ -742,7 +785,7 @@ export class ExpressRouter {
                 parameters: {
                     query: doc.requestConfig?.query,
                     params: doc.requestConfig?.params,
-                    body: doc.requestConfig?.body,
+                    body: doc.uploadBody ?? doc.requestConfig?.body,
                 },
                 responses: doc.responseConfig,
             });
@@ -763,7 +806,7 @@ export class ExpressRouter {
         base: {
             requestConfig?: RequestConfig;
             responseConfig?: ResponseConfig;
-            contentType?: 'json' | 'jsonapi';
+            uploadBody?: ReturnType<typeof multipartBody>;
             defaultSummary?: string;
         },
         options?: RouteDocOptions,
@@ -782,12 +825,12 @@ export class ExpressRouter {
             DocumentationGenerator.registerRoute({
                 method,
                 path: this.getFullPath(localPath),
-                ...(base.contentType !== undefined ? { contentType: base.contentType } : {}),
+                ...(base.uploadBody ? { contentType: 'multipart' as const } : {}),
                 ...doc,
                 parameters: {
                     query: base.requestConfig?.query,
                     params: base.requestConfig?.params,
-                    body: base.requestConfig?.body,
+                    body: base.uploadBody ?? base.requestConfig?.body,
                 },
                 responses: base.responseConfig,
             });
@@ -797,7 +840,9 @@ export class ExpressRouter {
                 path: localPath,
                 requestConfig: base.requestConfig,
                 responseConfig: base.responseConfig,
-                contentType: base.contentType,
+                ...(base.uploadBody
+                    ? { contentType: 'multipart' as const, uploadBody: base.uploadBody }
+                    : {}),
                 ...doc,
             });
         }
@@ -831,11 +876,26 @@ export class ExpressRouter {
     /**
      * `*_SLUG_VALIDATED_EXACT` 계열의 RegExp 경로. Express 5 도 RegExp 경로는 그대로 받는다.
      * `:name` → 한 세그먼트 캡처, `/*wildcard` → 한 개 이상의 세그먼트 캡처. 캡처는 이름이 없어
-     * `req.params[0]`, `req.params[1]`, … 로 읽힌다(Express 4 와 같다).
+     * `req.params[0]`, `req.params[1]`, … 로 읽힌다 — 이름은 `nameExactParams` 가 붙인다.
      */
     private toExactRegExp(exactPath: string): RegExp {
         const source = exactPath.replace(/\/\*\w+/g, '/(.+)').replace(/:\w+/g, '([^/]+)');
         return new RegExp(`^${source}$`);
+    }
+
+    /** 정확 매칭 라우트의 번호 파라미터를 슬러그 이름으로도 읽게 한다(번호 키는 그대로 둔다). */
+    private nameExactParams(slug: string[]): RequestHandler {
+        return (req: Request, _res: Response, next: NextFunction) => {
+            const params = req.params as Record<string, string | string[] | undefined>;
+            slug.forEach((name, index) => {
+                const value = params[index];
+                if (typeof value !== 'string') return;
+                // 일반 라우트와 같은 모양: 와일드카드는 세그먼트 배열이다.
+                if (name === '*') params.wildcard = value.split('/');
+                else params[name] = value;
+            });
+            next();
+        };
     }
 
     /**
@@ -1085,18 +1145,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.single(keyName),
         );
+        const path = options?.path ?? '/';
         this.router.post(
-            '/',
-            ...this.consumeWith('POST', '/'),
+            path,
+            ...this.consumeWith('POST', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'POST',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody([{ name: keyName, maxCount: 1 }]),
                 defaultSummary: `File upload: ${keyName}`,
             },
             options,
@@ -1126,18 +1188,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.array(keyName, maxFileCount),
         );
+        const path = options?.path ?? '/';
         this.router.post(
-            '/',
-            ...this.consumeWith('POST', '/'),
+            path,
+            ...this.consumeWith('POST', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'POST',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody([{ name: keyName, maxCount: maxFileCount }]),
                 defaultSummary: `Multiple file upload: ${keyName}${maxFileCount ? ` (max: ${maxFileCount})` : ''}`,
             },
             options,
@@ -1166,18 +1230,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.fields(fields),
         );
+        const path = options?.path ?? '/';
         this.router.post(
-            '/',
-            ...this.consumeWith('POST', '/'),
+            path,
+            ...this.consumeWith('POST', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'POST',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody(fields),
                 defaultSummary: `Multiple fields file upload`,
             },
             options,
@@ -1205,18 +1271,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.any(),
         );
+        const path = options?.path ?? '/';
         this.router.post(
-            '/',
-            ...this.consumeWith('POST', '/'),
+            path,
+            ...this.consumeWith('POST', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'POST',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody(),
                 defaultSummary: `Any file upload`,
             },
             options,
@@ -1287,18 +1355,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.single(keyName),
         );
+        const path = options?.path ?? '/';
         this.router.put(
-            '/',
-            ...this.consumeWith('PUT', '/'),
+            path,
+            ...this.consumeWith('PUT', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'PUT',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody([{ name: keyName, maxCount: 1 }]),
                 defaultSummary: `File upload: ${keyName}`,
             },
             options,
@@ -1328,18 +1398,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.array(keyName, maxFileCount),
         );
+        const path = options?.path ?? '/';
         this.router.put(
-            '/',
-            ...this.consumeWith('PUT', '/'),
+            path,
+            ...this.consumeWith('PUT', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'PUT',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody([{ name: keyName, maxCount: maxFileCount }]),
                 defaultSummary: `Multiple file upload: ${keyName}${maxFileCount ? ` (max: ${maxFileCount})` : ''}`,
             },
             options,
@@ -1368,18 +1440,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.fields(fields),
         );
+        const path = options?.path ?? '/';
         this.router.put(
-            '/',
-            ...this.consumeWith('PUT', '/'),
+            path,
+            ...this.consumeWith('PUT', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'PUT',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody(fields),
                 defaultSummary: `Multiple fields file upload`,
             },
             options,
@@ -1407,18 +1481,20 @@ export class ExpressRouter {
         const accpetFileType = this.fileUploadMiddleware(multerStorageEngine, options, (upload) =>
             upload.any(),
         );
+        const path = options?.path ?? '/';
         this.router.put(
-            '/',
-            ...this.consumeWith('PUT', '/'),
+            path,
+            ...this.consumeWith('PUT', path),
             accpetFileType,
             this.wrapHandler(handler),
         );
 
         this.registerRouteDoc(
             'PUT',
-            '/',
+            path,
             {
                 responseConfig: { 200: { data: { type: 'object', required: false } } },
+                uploadBody: multipartBody(),
                 defaultSummary: `Any file upload`,
             },
             options,
@@ -1789,87 +1865,29 @@ export class ExpressRouter {
                 throw new Error(`Middleware '${middlewareName}' not found in dependency injector`);
             }
 
-            // 미들웨어 이름을 파라미터 키로 변환하는 헬퍼 함수 (정적 매핑 적용)
-            const getParameterKey = (middlewareName: string): string => {
-                // 정적 매핑에서 파라미터 키 조회
-                return (
-                    MIDDLEWARE_PARAM_MAPPING[
-                        middlewareName as keyof typeof MIDDLEWARE_PARAM_MAPPING
-                    ] || middlewareName
+            // 객체 미들웨어는 함수 프로퍼티 전부가, 함수 미들웨어는 그 자신이 가드다.
+            const candidates: unknown[] =
+                typeof middlewareInstance === 'object' && middlewareInstance !== null
+                    ? Object.values(middlewareInstance)
+                    : [middlewareInstance];
+            const guards = candidates.filter(
+                (guard): guard is MiddlewareHandlerFunction => typeof guard === 'function',
+            );
+            if (guards.length === 0) {
+                // 조용히 넘어가면 보호하려던 라우트가 열린 채 등록된다(예: 메서드가 prototype 에 있는
+                // 클래스 인스턴스, 빈 객체를 돌려준 팩토리).
+                throw new Error(
+                    `[kusto] WITH('${String(middlewareName)}'): 미들웨어에 실행할 함수가 없습니다. ` +
+                        '함수, 또는 함수를 자기 프로퍼티로 가진 객체를 돌려주세요.',
                 );
-            };
+            }
 
-            // 미들웨어 인스턴스의 모든 메서드를 Express 미들웨어로 변환하여 적용
-            if (typeof middlewareInstance === 'object' && middlewareInstance !== null) {
-                // 미들웨어 객체의 메서드들을 순회하고 Express 미들웨어로 래핑
-                Object.keys(middlewareInstance).forEach((methodName) => {
-                    const method = (middlewareInstance as any)[methodName];
-                    if (typeof method === 'function') {
-                        // 각 메서드를 미들웨어로 래핑하여 라우터에 적용
-                        // 명시적 마커(injectedMiddleware)가 우선, 없으면 arity 휴리스틱 fallback (P2-13)
-                        if ((method as any).__kustoInjected === true || method.length >= 6) {
-                            // MiddlewareHandlerFunction 타입으로 판단되면 wrapMiddleware 적용
-                            // WITH() 는 이제 즉시 적용하지 않고 큐에 쌓는다 — 다음 라우트 등록 1건이 소비한다.
-                            this.pendingWith.push(this.wrapMiddleware(method));
-                        } else {
-                            // 일반 Express 미들웨어
-                            this.pendingWith.push(
-                                (req: Request, res: Response, next: NextFunction) => {
-                                    try {
-                                        // Kusto 매니저를 Request 객체에 설정
-                                        req.kusto = kustoManager;
-
-                                        // 파라미터가 있다면 req 객체에 추가
-                                        if (params) {
-                                            const parameterKey = getParameterKey(middlewareName);
-                                            (req as any).with = {
-                                                ...(req as any).with,
-                                                [parameterKey]: params,
-                                            };
-                                        }
-                                        forwardRejection(method(req, res, next), next);
-                                    } catch (error) {
-                                        next(error);
-                                    }
-                                },
-                            );
-                        }
-                    }
-                });
-            } else if (typeof middlewareInstance === 'function') {
-                // 미들웨어가 직접 함수인 경우
-                // 명시적 마커(injectedMiddleware)가 우선, 없으면 arity 휴리스틱 fallback (P2-13)
-                if (
-                    (middlewareInstance as any).__kustoInjected === true ||
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
-                    (middlewareInstance as Function).length >= 6
-                ) {
-                    // MiddlewareHandlerFunction 타입으로 판단되면 wrapMiddleware 적용
-                    // WITH() 는 이제 즉시 적용하지 않고 큐에 쌓는다 — 다음 라우트 등록 1건이 소비한다.
-                    this.pendingWith.push(
-                        this.wrapMiddleware(middlewareInstance as MiddlewareHandlerFunction),
-                    );
-                } else {
-                    // 일반 Express 미들웨어
-                    this.pendingWith.push((req: Request, res: Response, next: NextFunction) => {
-                        try {
-                            // Kusto 매니저를 Request 객체에 설정
-                            req.kusto = kustoManager;
-
-                            // 파라미터가 있다면 req 객체에 추가
-                            if (params) {
-                                const parameterKey = getParameterKey(middlewareName);
-                                (req as any).with = {
-                                    ...(req as any).with,
-                                    [parameterKey]: params,
-                                };
-                            }
-                            forwardRejection((middlewareInstance as any)(req, res, next), next);
-                        } catch (error) {
-                            next(error);
-                        }
-                    });
-                }
+            const parameterKey =
+                MIDDLEWARE_PARAM_MAPPING[middlewareName as keyof typeof MIDDLEWARE_PARAM_MAPPING] ||
+                middlewareName;
+            // WITH() 는 즉시 적용하지 않고 큐에 쌓는다 — 다음 라우트 등록 1건이 소비한다.
+            for (const guard of guards) {
+                this.pendingWith.push(this.toGuard(guard, String(parameterKey), params));
             }
 
             return this;
@@ -1880,30 +1898,57 @@ export class ExpressRouter {
     }
 
     /**
-     * # MIDDLE_PROXY_ROUTE
-     * @param options - 자체 프록시 옵션(`ProxyOptions`: target, changeOrigin, pathRewrite, headers, secure, timeout, onProxyReq/onProxyRes/onError)
-     * @description
-     * - Express 라우터에 등록할 미들웨어를 추가합니다
+     * `WITH()` 의 가드 하나를 Express 미들웨어로 바꾼다. 어떤 형태의 가드든 `req.with` 가 먼저 채워진다.
+     * 명시적 마커(`injectedMiddleware`)가 우선, 없으면 arity 휴리스틱(6개 이상)으로 주입형을 가린다(P2-13).
      */
-    public MIDDLE_PROXY_ROUTE(options: ProxyOptions) {
-        this.router.use(
-            '/',
-            ...this.consumeWith('MIDDLE_PROXY_ROUTE', '/'),
+    private toGuard(
+        guard: MiddlewareHandlerFunction,
+        parameterKey: string,
+        params: unknown,
+    ): RequestHandler {
+        const injected = (guard as any).__kustoInjected === true || guard.length >= 6;
+        const run: RequestHandler = injected
+            ? this.wrapMiddleware(guard)
+            : (req, res, next) => {
+                  try {
+                      req.kusto = kustoManager;
+                      forwardRejection((guard as unknown as RequestHandler)(req, res, next), next);
+                  } catch (error) {
+                      next(reasonOrError(error));
+                  }
+              };
+        if (!params) return run;
+        return (req: Request, res: Response, next: NextFunction) => {
+            (req as any).with = { ...(req as any).with, [parameterKey]: params };
+            return run(req, res, next);
+        };
+    }
+
+    /**
+     * # MIDDLE_PROXY_ROUTE
+     * @param options - 자체 프록시 옵션(`ProxyOptions`: target, changeOrigin, pathRewrite, headers, secure, timeout, onProxyReq/onProxyRes/onError)과 마운트 경로 `path`(기본 `/`)
+     * @description
+     * - `path` 아래의 모든 메서드 · 하위 경로를 업스트림으로 넘깁니다. 업스트림이 받는 경로에는 마운트 경로가
+     *   빠져 있습니다(필요하면 `pathRewrite` 로 붙입니다).
+     */
+    public MIDDLE_PROXY_ROUTE(options: ProxyOptions & { path?: string }): ExpressRouter {
+        return this.mountPrefix(
+            'MIDDLE_PROXY_ROUTE',
+            options.path ?? '/',
             createProxyMiddleware(options),
         );
     }
 
     /**
      * # MIDDLE_PROXY_ROUTE_SLUG
-     * @param slug - 슬러그 배열
-     * @param options - 자체 프록시 옵션(`ProxyOptions`: target, changeOrigin, pathRewrite, headers, secure, timeout, onProxyReq/onProxyRes/onError)
-     * @description
-     * - Express 라우터에 등록할 미들웨어를 추가합니다
+     * @param slug - 슬러그 배열. 원소마다 **경로 파라미터**가 됩니다(`['api']` → `/:api`, 아무 세그먼트나
+     *   매치). 고정 경로 `/api` 는 `MIDDLE_PROXY_ROUTE({ path: '/api', ... })` 를 쓰세요.
+     * @param options - 자체 프록시 옵션(`ProxyOptions`)
      */
-    public MIDDLE_PROXY_ROUTE_SLUG(slug: string[], options: ProxyOptions) {
-        this.router.use(
+    public MIDDLE_PROXY_ROUTE_SLUG(slug: string[], options: ProxyOptions): ExpressRouter {
+        return this.mountPrefix(
+            'MIDDLE_PROXY_ROUTE',
             this.convertSlugsToPath(slug),
-            ...this.consumeWith('MIDDLE_PROXY_ROUTE', this.convertSlugsToPath(slug)),
             createProxyMiddleware(options),
         );
     }
@@ -1911,30 +1956,35 @@ export class ExpressRouter {
     /**
      * # STATIC
      * @param staticPath - 정적 파일을 서비스할 물리적 경로
-     * @param options - express.static 옵션
-     * @description
-     * - Express의 정적 파일 서비스 미들웨어를 라우트 루트(/)에 추가합니다
+     * @param options - express.static 옵션과 마운트 경로 `path`(기본 `/`)
      */
-    public STATIC(staticPath: string, options?: any): ExpressRouter {
-        this.router.use('/', ...this.consumeWith('STATIC', '/'), static_(staticPath, options));
-        return this;
+    public STATIC(staticPath: string, options?: StaticOptions): ExpressRouter {
+        const { path = '/', ...staticOptions } = options ?? {};
+        return this.mountPrefix('STATIC', path, static_(staticPath, staticOptions));
     }
 
     /**
      * # STATIC_SLUG
-     * @param slug - 슬러그 배열 (URL 경로)
+     * @param slug - 슬러그 배열. 원소마다 **경로 파라미터**가 됩니다(`['assets']` → `/:assets`).
+     *   고정 경로 `/assets` 는 `STATIC(dir, { path: '/assets' })` 를 쓰세요.
      * @param staticPath - 정적 파일을 서비스할 물리적 경로
      * @param options - express.static 옵션
-     * @description
-     * - Express의 정적 파일 서비스 미들웨어를 지정 경로에 추가합니다
      */
-    public STATIC_SLUG(slug: string[], staticPath: string, options?: any): ExpressRouter {
-        const slugPath = this.convertSlugsToPath(slug);
-        this.router.use(
-            slugPath,
-            ...this.consumeWith('STATIC', slugPath),
+    public STATIC_SLUG(
+        slug: string[],
+        staticPath: string,
+        options?: Omit<StaticOptions, 'path'>,
+    ): ExpressRouter {
+        return this.mountPrefix(
+            'STATIC',
+            this.convertSlugsToPath(slug),
             static_(staticPath, options),
         );
+    }
+
+    /** 하위 경로까지 받는 미들웨어를 `WITH()` 큐와 함께 경로에 단다. */
+    private mountPrefix(label: string, path: string, handler: RequestHandler): ExpressRouter {
+        this.router.use(path, ...this.consumeWith(label, path), handler);
         return this;
     }
 
@@ -2497,6 +2547,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.patch(
             this.toExactRegExp(exactPath),
+            this.nameExactParams(slug),
             ...this.consumeWith('PATCH', exactPath),
             ...middlewares,
         );
@@ -2568,6 +2619,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.get(
             this.toExactRegExp(exactPath),
+            this.nameExactParams(slug),
             ...this.consumeWith('GET', exactPath),
             ...middlewares,
         );
@@ -2599,6 +2651,7 @@ export class ExpressRouter {
 
         this.router.post(
             this.toExactRegExp(exactPath),
+            this.nameExactParams(slug),
             ...this.consumeWith('POST', exactPath),
             ...middlewares,
         );
@@ -2706,6 +2759,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.put(
             this.toExactRegExp(exactPath),
+            this.nameExactParams(slug),
             ...this.consumeWith('PUT', exactPath),
             ...middlewares,
         );
@@ -2813,6 +2867,7 @@ export class ExpressRouter {
         const exactPath = this.convertSlugsToPath(slug);
         this.router.delete(
             this.toExactRegExp(exactPath),
+            this.nameExactParams(slug),
             ...this.consumeWith('DELETE', exactPath),
             ...middlewares,
         );
@@ -2857,7 +2912,7 @@ export class ExpressRouter {
 
             /**
              * JSON:API 리소스 타입.
-             * 기본값: 라우트 baseUrl 의 마지막 세그먼트 (없으면 `modelName.toLowerCase()`).
+             * 기본값: `modelName.toLowerCase()`.
              */
             resourceType?: string;
 
@@ -2886,12 +2941,48 @@ export class ExpressRouter {
             allowedIncludes?: string[];
 
             /**
+             * `?filter[...]` 에 쓸 수 있는 필드 경로 목록 (예: 'title', 'author.name').
+             * 지정하면 이 목록만으로 판단한다(빈 배열 = 필터 금지).
+             * 미지정 시 응답에 보이는 필드만 허용한다 — serialize/serializeIncludes 로 숨긴 필드를
+             * 필터 결과로 알아낼 수 없게 하기 위해서다. serialize 가 함수면 무엇이 숨겨졌는지
+             * 알 수 없으므로 이 목록을 지정해야 필터를 쓸 수 있다.
+             */
+            allowedFilters?: string[];
+
+            /** `?sort=` 에 쓸 수 있는 필드 경로 목록. 규칙은 {@link allowedFilters} 와 같다. */
+            allowedSorts?: string[];
+
+            /**
+             * 클라이언트가 create/update/atomic 의 attributes 로 보낼 수 있는 필드 목록.
+             * 지정 시 목록에 없는 속성은 400 으로 거부한다.
+             */
+            allowedAttributes?: string[];
+
+            /** `?page[size]=` 의 최대값. 넘으면 400 (기본값: 1000). */
+            maxPageSize?: number;
+
+            /**
+             * `POST /atomic` (JSON:API Atomic Operations) 라우트를 만들지 여부 (기본값: true).
+             * create/update/destroy 중 켜진 액션이 없으면 이 값과 관계없이 만들지 않는다.
+             */
+            atomic?: boolean;
+
+            /** 한 번의 `/atomic` 요청에 담을 수 있는 최대 작업 수 (기본값: 100). */
+            maxAtomicOperations?: number;
+
+            /**
+             * 요청자가 접근할 수 있는 행의 범위 (Prisma where 조건).
+             * 조회 · 수정 · 삭제 · 복구 · 관계 · atomic 모두에 적용되며, 범위 밖의 행은 404 로 답한다.
+             * 예: `scope: (req) => ({ tenantId: req.user.tenantId })`
+             * NOTE: 새로 만드는 행의 값은 beforeCreate 훅에서 정한다.
+             */
+            scope?: (req: Request) => Record<string, unknown> | Promise<Record<string, unknown>>;
+
+            /**
              * 서버에서 항상 함께 로드할 관계 (eager-load).
              * 클라이언트 요청과 병합되며 정책 검증을 우회한다.
              *
-             * NOTE: 클라이언트가 ?select= 를 보내면 Prisma 쿼리는 select 우선 정책으로
-             *       include 가 무시된다 (PrismaQueryBuilder.buildFindManyOptions 참고).
-             *       즉 select 사용 시 defaultIncludes 의 eager-load 효과는 보장되지 않는다.
+             * 클라이언트가 `?select=` 를 보내도 함께 로드된다.
              */
             defaultIncludes?: string[];
 
@@ -2899,9 +2990,17 @@ export class ExpressRouter {
             softDelete?: {
                 enabled: boolean;
                 field: string;
+                /**
+                 * `?include_deleted=true` 로 삭제된 행을 볼 수 있는가 (기본값: true).
+                 * 함수면 요청마다 정한다. 허용되지 않은 요청은 403.
+                 */
+                allowIncludeDeleted?: boolean | ((req: Request) => boolean);
             };
 
-            /** 미들웨어 */
+            /**
+             * 액션별 미들웨어. 같은 액션의 다른 입구에도 적용된다:
+             * 관계 조회는 show, 관계 수정은 update, `/atomic` 은 작업마다 그 액션의 것을 거친다.
+             */
             middleware?: {
                 index?: MiddlewareHandlerFunction[];
                 show?: MiddlewareHandlerFunction[];
@@ -2911,14 +3010,21 @@ export class ExpressRouter {
                 recover?: MiddlewareHandlerFunction[];
             };
 
-            /** 요청 검증 설정 */
+            /**
+             * 요청 검증 설정. `body` 스키마는 `data.attributes` 를 검사한다.
+             * 스키마에 최상위 `data` 키가 있으면 요청 문서 전체를, recover 는 본문 전체를 검사한다.
+             * 실패하면 422 JSON:API 오류. `/atomic` 의 각 작업에도 같은 설정이 적용된다.
+             */
             validation?: {
                 create?: RequestConfig;
                 update?: RequestConfig;
                 recover?: RequestConfig;
             };
 
-            /** 훅 설정 */
+            /**
+             * 훅 설정. 값을 돌려주면 그 값으로 바뀌고, 돌려주지 않으면 원래 값을 그대로 쓴다.
+             * 훅에서 `HttpRejection` 을 던지면 그 상태와 코드로 답한다.
+             */
             hooks?: {
                 // 조회용 훅 (쿼리 조건 가공용)
                 beforeIndex?: (
@@ -2935,21 +3041,30 @@ export class ExpressRouter {
                 beforeCreate?: (
                     data: ExtractModelType<T, M>,
                     req: Request,
-                ) => Promise<ExtractModelType<T, M>> | ExtractModelType<T, M>;
+                ) => Promise<ExtractModelType<T, M> | void> | ExtractModelType<T, M> | void;
                 afterCreate?: (
                     result: ExtractModelResultType<T, M>,
                     req: Request,
-                ) => Promise<ExtractModelResultType<T, M>> | ExtractModelResultType<T, M>;
+                ) =>
+                    | Promise<ExtractModelResultType<T, M> | void>
+                    | ExtractModelResultType<T, M>
+                    | void;
 
                 // 수정용 훅
                 beforeUpdate?: (
                     data: Partial<ExtractModelType<T, M>>,
                     req: Request,
-                ) => Promise<Partial<ExtractModelType<T, M>>> | Partial<ExtractModelType<T, M>>;
+                ) =>
+                    | Promise<Partial<ExtractModelType<T, M>> | void>
+                    | Partial<ExtractModelType<T, M>>
+                    | void;
                 afterUpdate?: (
                     result: ExtractModelResultType<T, M>,
                     req: Request,
-                ) => Promise<ExtractModelResultType<T, M>> | ExtractModelResultType<T, M>;
+                ) =>
+                    | Promise<ExtractModelResultType<T, M> | void>
+                    | ExtractModelResultType<T, M>
+                    | void;
 
                 // 삭제용 훅
                 beforeDestroy?: (id: any, req: Request) => Promise<void> | void;
@@ -2960,7 +3075,10 @@ export class ExpressRouter {
                 afterRecover?: (
                     result: ExtractModelResultType<T, M>,
                     req: Request,
-                ) => Promise<ExtractModelResultType<T, M>> | ExtractModelResultType<T, M>;
+                ) =>
+                    | Promise<ExtractModelResultType<T, M> | void>
+                    | ExtractModelResultType<T, M>
+                    | void;
             };
 
             /**

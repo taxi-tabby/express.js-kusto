@@ -1,3 +1,8 @@
+export interface CrudErrorSource {
+    pointer?: string;
+    parameter?: string;
+}
+
 /**
  * CRUD 엔진(빌더 · `CrudQueryParser` · `PrismaQueryBuilder`)이 **직접 지은** 클라이언트 오류(4xx).
  *
@@ -20,12 +25,20 @@ export class CrudClientError extends Error {
     readonly statusCode: number;
     /** 기계가 분기하는 공개 코드(`ERROR_CODES.*`). */
     readonly code?: string;
+    /** JSON:API `errors[].source` — 요청의 어느 부분이 문제인지. 없으면 요청 경로를 쓴다. */
+    readonly source?: CrudErrorSource;
 
-    constructor(message: string, statusCode: number = 400, code?: string) {
+    constructor(
+        message: string,
+        statusCode: number = 400,
+        code?: string,
+        source?: CrudErrorSource,
+    ) {
         super(message);
         this.name = 'CrudClientError';
         this.statusCode = statusCode;
         if (code !== undefined) this.code = code;
+        if (source !== undefined) this.source = source;
         // Error 를 extends 할 때 ES5 트랜스파일 환경에서 instanceof 가 깨지는 것을 막는다.
         Object.setPrototypeOf(this, CrudClientError.prototype);
     }

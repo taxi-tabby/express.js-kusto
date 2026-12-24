@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { toCamelCase, toPascalCase } = require('./fnCamelConvert');
+const { assertUniqueNames, toCamelCase, toIdentifier, toPascalCase } = require('./fnCamelConvert');
 
 /**
  * Recursively scan directory for repository TypeScript files
@@ -38,7 +38,7 @@ function scanDirectory(dirPath, basePath = '', repositories = []) {
             repositories.push({
                 repositoryPath,
                 propertyName,
-                className: importAlias, // Use unique alias as className
+                className: toIdentifier(importAlias),
                 importPath: repositoryPath,
             });
         }
@@ -61,6 +61,11 @@ function generateRepositoryTypes() {
 
     // Recursively scan for all repository TypeScript files
     const repositories = scanDirectory(repositoryPath);
+
+    assertUniqueNames(
+        'Repository',
+        repositories.map((r) => ({ name: r.propertyName, file: r.repositoryPath })),
+    );
 
     console.log(
         'Found repository files:',
@@ -203,7 +208,7 @@ if (require.main === module) {
         generateRepositoryTypes();
         console.log('Repository types generation completed successfully!');
     } catch (error) {
-        console.error('Error generating repository types:', error);
+        console.error('Error generating repository types:', error.message);
         process.exit(1);
     }
 }

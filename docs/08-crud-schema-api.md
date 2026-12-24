@@ -4,22 +4,18 @@ Express.js 기반 프로젝트에서 Prisma CRUD 메서드 사용 시 개발 모
 
 ## 특징
 
-- **개발 모드 전용**: 다음 중 하나라도 만족하면 활성화 (`schemaApiSetup.ts`)
-  - `NODE_ENV=development` 또는 `NODE_ENV=dev`
-  - `ENABLE_SCHEMA_API=true` 또는 `ENABLE_SCHEMA_API=1`
+- **개발 모드 전용**: `NODE_ENV=development` **이면서** `ENABLE_SCHEMA_API=true` 일 때만 활성화 (값이 정확히 같아야 한다)
 - **자동 스키마 등록**: `ExpressRouter.CRUD()` 메서드 호출 시 자동으로 스키마 정보 등록
-- **Prisma 기반**: Prisma DMMF(Data Model Meta Format)를 분석하여 정확한 스키마 정보 제공
-- **보안**: 로컬호스트(127.0.0.1, ::1)에서만 접근 가능. `ENABLE_SCHEMA_API=true` 설정 시 외부 IP 도 허용
+- **Prisma 기반**: `schema.prisma` 를 그대로 해석해 테이블 · 컬럼 · enum · 관계를 제공 (이름으로 추측하지 않는다)
+- **보안**: 로컬호스트에서 직접 온 요청만 허용. 외부나 프록시를 거친 요청은 `SCHEMA_API_ALLOW_REMOTE=true` 일 때만 허용
 
 ## 설정
 
 ### 1. 환경 변수 설정
 
 ```bash
-# 개발 모드 활성화
+# 둘 다 필요하다
 NODE_ENV=development
-
-# 또는 명시적으로 스키마 API 활성화
 ENABLE_SCHEMA_API=true
 ```
 
@@ -27,7 +23,7 @@ ENABLE_SCHEMA_API=true
 
 ```typescript
 import express from 'express';
-import { SchemaApiSetup } from '@lib/schemaApiSetup';
+import { SchemaApiSetup } from '@core';
 import { log } from '@ext/winston';
 
 const app = express();
@@ -50,7 +46,7 @@ import { ExpressRouter } from '@lib/http/routing/expressRouter';
 const router = new ExpressRouter();
 
 // CRUD 메서드 사용 시 자동으로 스키마가 등록됩니다
-router.CRUD('default', 'User', {
+router.CRUD('default', 'user', {
   only: ['index', 'show', 'create', 'update'],
   softDelete: {
     enabled: true,
@@ -76,7 +72,7 @@ export default router.build();
 GET /api/schema/
 ```
 
-기본 응답은 TypeORM 호환 형식을 사용한다 (`schemaApiRouter.getAllSchemas` → `getTypeOrmCompatibleSchema`). `?format=raw` 를 붙이면 내부 표현으로 받을 수 있다. `basePath` 는 슬래시 없이 복수형 kebab-case (예: `User` → `users`).
+기본 응답은 TypeORM 호환 형식을 사용한다 (`schemaApiRouter.getAllSchemas` → `getTypeOrmCompatibleSchema`). `?format=raw` 를 붙이면 내부 표현으로 받을 수 있다. `/api/schema/database/{databaseName}` 도 같다. 엔드포인트 경로는 라우터가 실제로 마운트된 경로이고, `CRUD()` 가 없는 모델은 구조만 나온다(`crudInfo.isConfigured: false`, 엔드포인트 없음).
 
 **응답 예시 (기본, TypeORM 호환):**
 ```json
@@ -89,10 +85,14 @@ GET /api/schema/
       "columns": [ /* TypeORM 컬럼 형식 */ ],
       "indices": [],
       "relations": [],
-      "endpoints": [
-        { "method": "GET", "path": "GET /users", "action": "index" },
-        { "method": "GET", "path": "GET /users/:id", "action": "show" }
-      ]
+      "crudInfo": {
+        "isConfigured": true,
+        "controllerPath": "/users",
+        "allowedMethods": ["index", "show"],
+        "allowedFilters": ["id", "email", "name"],
+        "allowedIncludes": ["posts"],
+        "availableEndpoints": ["GET /users", "GET /users/:id"]
+      }
     }
   ],
   "metadata": {
@@ -152,12 +152,12 @@ GET /api/schema/meta/health
 ## 보안
 
 ### 개발 모드 제한
-- `NODE_ENV=development` 또는 `ENABLE_SCHEMA_API=true`일 때만 활성화
-- 프로덕션 환경에서는 자동으로 비활성화
+- `NODE_ENV=development` 이고 `ENABLE_SCHEMA_API=true` 일 때만 활성화
+- production · staging · test · 미설정에서는 `ENABLE_SCHEMA_API=true` 여도 꺼져 있다
 
 ### IP 접근 제한
-- 기본적으로 로컬호스트(127.0.0.1, ::1)에서만 접근 가능
-- `ENABLE_SCHEMA_API=true`로 설정하면 모든 IP에서 접근 가능 (주의 필요)
+- 기본적으로 로컬호스트(127.0.0.1, ::1)에서만 접근 가능. 프록시 헤더(`X-Forwarded-For`, `Forwarded`, `Via` 등)가 있는 요청은 로컬로 치지 않는다
+- `SCHEMA_API_ALLOW_REMOTE=true` 로 설정하면 모든 IP에서 접근 가능 (주의 필요)
 
 ### 오류 응답 예시
 
@@ -168,20 +168,19 @@ GET /api/schema/meta/health
   "error": {
     "code": "FEATURE_DISABLED",
     "message": "스키마 API는 개발 환경에서만 사용할 수 있습니다.",
-    "hint": "NODE_ENV=development로 설정하거나 ENABLE_SCHEMA_API=true 환경변수를 설정하세요."
+    "hint": "NODE_ENV=development 와 ENABLE_SCHEMA_API=true 를 모두 설정하세요."
   }
 }
 ```
 
-로컬호스트 외부 접근 거부 (`ENABLE_SCHEMA_API` 미설정):
+로컬호스트 외부 접근 거부 (`SCHEMA_API_ALLOW_REMOTE` 미설정):
 ```json
 {
   "success": false,
   "error": {
     "code": "FORBIDDEN",
     "message": "스키마 API는 로컬호스트에서만 접근 가능합니다.",
-    "hint": "localhost에서 접근하거나 ENABLE_SCHEMA_API=true로 설정하세요.",
-    "clientIP": "..."
+    "hint": "localhost에서 접근하거나 SCHEMA_API_ALLOW_REMOTE=true로 설정하세요."
   }
 }
 ```
@@ -192,7 +191,7 @@ GET /api/schema/meta/health
 
 ### 스키마 레지스트리 직접 사용
 ```typescript
-import { CrudSchemaRegistry } from '@lib/crudSchemaRegistry';
+import { CrudSchemaRegistry } from '@core';
 
 const registry = CrudSchemaRegistry.getInstance();
 
@@ -208,7 +207,7 @@ if (registry.isSchemaApiEnabled()) {
 
 ### Prisma 스키마 분석기 사용
 ```typescript
-import { PrismaSchemaAnalyzer } from '@lib/prismaSchemaAnalyzer';
+import { PrismaSchemaAnalyzer } from '@core';
 import { prismaManager } from '@lib/data/database/prismaManager';
 
 const client = prismaManager.getClientSync('default'); // getClient() 는 async(Promise 반환)이므로 동기 사용 시 getClientSync()
@@ -234,15 +233,7 @@ const requiredFields = analyzer.getRequiredFields('User');
 npm run dev
 ```
 
-서버 시작 시 다음과 같은 로그를 확인할 수 있습니다:
-```
-🔧 CRUD Schema API가 개발 모드에서 활성화되었습니다.
-🔍 Prisma 스키마 분석기가 초기화되었습니다.
-📋 CRUD 스키마 API가 등록되었습니다:
-   GET /api/schema/ - 모든 스키마 목록
-   ...
-✅ CRUD 스키마 등록: default.User (4개 액션)
-```
+활성화되면 서버 시작 로그에 `CRUD schema API registered: /api/schema/ …` 가 남습니다.
 
 ### 2. 브라우저에서 확인
 개발 중에 `http://localhost:3000/api/schema/`로 접속하여 등록된 스키마들을 확인할 수 있습니다.
@@ -259,7 +250,7 @@ Postman, Insomnia, 또는 VS Code REST Client를 사용하여 스키마 API를 �
 ## 트러블슈팅
 
 ### 스키마 API가 활성화되지 않는 경우
-1. `NODE_ENV=development` 또는 `ENABLE_SCHEMA_API=true` 설정 확인
+1. `NODE_ENV=development` 와 `ENABLE_SCHEMA_API=true` 가 모두 설정됐는지 확인
 2. `SchemaApiSetup.registerSchemaApi()` 호출 확인
 3. Prisma 클라이언트 초기화 상태 확인
 
@@ -269,6 +260,5 @@ Postman, Insomnia, 또는 VS Code REST Client를 사용하여 스키마 API를 �
 3. 콘솔 로그에서 오류 메시지 확인
 
 ### 403 Forbidden 오류
-1. 로컬호스트에서 접근하고 있는지 확인
-2. 개발 모드 설정 확인
-3. `ENABLE_SCHEMA_API=true` 설정으로 IP 제한 해제 고려
+1. `FEATURE_DISABLED` 면 위의 두 환경변수 확인
+2. `FORBIDDEN` 이면 프록시 없이 로컬호스트에서 접근하는지 확인, 필요하면 `SCHEMA_API_ALLOW_REMOTE=true`

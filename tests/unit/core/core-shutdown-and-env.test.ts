@@ -22,6 +22,7 @@ function mockManagers(prismaThrows = false): void {
                 if (prismaThrows) throw new Error('db down at db-1:5432');
             }),
             disconnectAll,
+            getCachedHealth: jest.fn(async () => undefined),
             getStatus: jest.fn(() => ({
                 initialized: true,
                 connectedDatabases: 1,
@@ -97,6 +98,7 @@ describe('resolveServerTimeouts — KEEP_ALIVE_TIMEOUT_MS / HEADERS_TIMEOUT_MS',
         ['30000', undefined, 30_000, 35_000],
         ['30000', '40000', 30_000, 40_000],
         ['0', '0', 0, 0],
+        ['0', undefined, 0, 70_000],
     ])('KEEP_ALIVE=%p HEADERS=%p → %p / %p', (k, h, ek, eh) => {
         expect(resolve(k, h)).toEqual({ keepAliveTimeout: ek, headersTimeout: eh });
     });

@@ -10,7 +10,7 @@ import { DatabaseNamesUnion, DatabaseClientType } from '@lib/types/generated-db-
  * PrismaManagerClientOverloads를 확장하여 동적으로 타입 안전한 오버로드 제공
  */
 export interface KustoDbProxy {
-    /** 비동기 클라이언트 가져오기 (재연결 로직 포함) */
+    /** 비동기 클라이언트 가져오기 (원본 클라이언트, 자동 재연결 없음. 필요하면 getWrap) */
     getClient<T extends DatabaseNamesUnion>(name: T): Promise<DatabaseClientType<T>>;
     getClient<T = any>(name: string): Promise<T>;
 
@@ -18,7 +18,7 @@ export interface KustoDbProxy {
     getClientSync<T extends DatabaseNamesUnion>(name: T): DatabaseClientType<T>;
     getClientSync<T = any>(name: string): T;
 
-    /** 래핑된 클라이언트 가져오기 (동기, Repository에서 사용) */
+    /** 자동 재연결이 붙은 클라이언트 가져오기 (동기, Repository에서 사용) */
     getWrap<T extends DatabaseNamesUnion>(name: T): DatabaseClientType<T>;
     getWrap<T = any>(name: string): T;
 
@@ -193,7 +193,7 @@ export class KustoManager {
     }
 
     /**
-     * 특정 데이터베이스 클라이언트 가져오기 (재연결 로직 포함)
+     * 특정 데이터베이스 클라이언트 가져오기 (원본 클라이언트, 자동 재연결 없음)
      */
     public async getDbClient(name: string) {
         // prismaManager의 getClient 메서드가 자동으로 hint 추적을 수행함

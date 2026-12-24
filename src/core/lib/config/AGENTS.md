@@ -6,24 +6,39 @@ The single entry point (Single Source of Truth) tier that provides consistent en
 
 ```
 config/
-├── environmentLoader.ts   # dotenv loader + environment detection + get/getRequired
+├── envFiles.ts            # loadEnvFiles(): the only .env file reader (no logger dependency)
+├── bootEnv.ts             # side-effect module: loads env files before the logger is evaluated
+├── environmentLoader.ts   # environment detection + get/getRequired on top of envFiles
 └── packageInfo.ts         # SSOT for accessing package.json name/version/description
 ```
 
+## envFiles.ts
+
+SSOT for reading `.env` files, used by the server entry, `PrismaManager` and the `kusto db` CLI.
+
+- **Precedence**: real environment variable > `.env.dev`/`.env.prod` > `.env`. A file never overrides a value set by the shell or by code. `.env.dev` is read when `NODE_ENV` is unset or `development`, `.env.prod` for `production`/`prod`, no extra file otherwise.
+- **Main exports**: `loadEnvFiles({ cwd?, env?, bundledNodeEnv? }): EnvFilesResult` (`{ loaded, missing }` paths; safe to call repeatedly).
+- **Dependencies**: `dotenv` (`parse`), `fs`, `path`. It must not import the logger: logger settings come from these files.
+
+## bootEnv.ts
+
+Importing it runs `loadEnvFiles({ bundledNodeEnv })`. `src/index.ts` imports it right after alias registration and before anything that pulls in `@ext/winston`, because the logger reads `LOG_*`/`NODE_ENV` when it is evaluated. It is an import, not a call, because bundlers run imports before statements. In a production bundle an unset `NODE_ENV` becomes `production` before the files are read, so `NODE_ENV=development` in `.env` does not count (only the shell can override it); in a development bundle the build mode is the last fallback. `loadEnvFiles` does the assignment: webpack follows a local alias (`const env = process.env`) and would inline `env.NODE_ENV` too, silently dropping the code. `tests/unit/bundling/production-bundle.test.ts` builds and runs real bundles to guard this. A standalone script that wants `LOG_*` from `.env` must import it first too.
+
 ## environmentLoader.ts
 
-Loads the `.env` file exactly once relative to `process.cwd()` (`dotenv.config`), and provides helpers for environment variable access and environment detection.
+Loads the env files once through `loadEnvFiles()`, and provides helpers for environment variable access and environment detection.
 
 - **Responsibility**: Guarantees idempotent `.env` loading (the static `isLoaded` flag prevents duplicate loads), and every access method calls `load()` first at call time to block missed loads. Acts as the SSOT for reading environment variables.
-- **Main exports**: `class EnvironmentLoader` (static members only)
-  - `load()` — Loads `.env` once. If the file is missing or loading fails, it only emits `log.Warn` and proceeds.
+- **Main exports**: `function isDevelopmentEnvironment(env?)` — `true` only when `NODE_ENV` is exactly `development`, and never in a production bundle, whatever the runtime `NODE_ENV`. It is the gate for every dev-only surface (`/docs`, `/api/schema`, monitor); never use `NODE_ENV !== 'production'`, which opens them on staging and on typos.
+- `class EnvironmentLoader` (static members only)
+  - `load()` — Loads the env files once. No file is not an error (`log.Debug`).
   - `reload()` — Resets `isLoaded`, then forces a reload.
   - `isProduction()` — `true` if `NODE_ENV` is `production`/`prod` (case-insensitive).
-  - `isDevelopment()` — The negation of `isProduction()`.
+  - `isDevelopment()` — Same rule as `isDevelopmentEnvironment()`; not the negation of `isProduction()`.
   - `get(key, defaultValue?)` — Returns `string | undefined` (the default value if absent).
   - `getRequired(key)` — Required environment variable access that throws an `Error` if absent.
   - `getLoadStatus()` — A state snapshot of `{ isLoaded, nodeEnv }`.
-- **Dependencies**: `dotenv` (external), `path` (Node), and `log` from `@ext/winston` (warning output). It is a lower (leaf) tier that does not depend on other lib tiers.
+- **Dependencies**: `envFiles` and `log` from `@ext/winston`. It is a lower (leaf) tier that does not depend on other lib tiers.
 
 ## packageInfo.ts
 

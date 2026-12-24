@@ -237,7 +237,8 @@ describe('jsonApiSchemas', () => {
             expect((schema as any).properties).toHaveProperty('type');
             expect((schema as any).properties).toHaveProperty('attributes');
             expect((schema as any).properties).toHaveProperty('relationships');
-            expect((schema as any).properties.type.const).toBe('Post');
+            // 리소스 타입은 라우트가 정하므로 모델 이름으로 고정하지 않는다.
+            expect((schema as any).properties.type).toEqual({ type: 'string' });
         });
     });
 

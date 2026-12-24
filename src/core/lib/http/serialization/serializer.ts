@@ -4,7 +4,12 @@
  */
 
 import { log } from '@ext/winston';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
+
+/** `Buffer` 를 포함한 바이트 배열인가. (`instanceof` 는 다른 실행 영역의 배열을 놓친다) */
+function isBytes(value: object): value is Uint8Array {
+    return Object.prototype.toString.call(value) === '[object Uint8Array]';
+}
 
 /**
  * BigInt를 문자열로 변환하는 직렬화 함수
@@ -63,7 +68,8 @@ export function serializeDate(obj: any): any {
 
 /**
  * 모든 직렬화를 한번에 처리하는 통합 함수
- * BigInt -> string, Date -> ISO string, Prisma Date objects -> date string
+ * BigInt -> string, Date -> ISO string, Prisma Date objects -> date string, 바이트 -> base64.
+ * `toJSON()` 이 있는 값(Prisma Decimal, 숨길 필드를 거르는 클래스 등)은 JSON.stringify 처럼 그 결과를 쓴다.
  */
 export function serialize(obj: any): any {
     if (obj === null || obj === undefined) {
@@ -74,8 +80,15 @@ export function serialize(obj: any): any {
         return obj.toString();
     }
 
-    if (obj instanceof Date) {
-        return obj.toISOString();
+    if (typeof obj === 'object') {
+        if (isBytes(obj)) {
+            return Buffer.from(obj.buffer, obj.byteOffset, obj.byteLength).toString('base64');
+        }
+        if (typeof (obj as any).toJSON === 'function') {
+            const json = (obj as any).toJSON();
+            // 자기 자신을 돌려주는 toJSON 은 아래에서 일반 객체로 처리한다.
+            if (json !== obj) return serialize(json);
+        }
     }
 
     // Prisma의 @db.Date 타입 처리 - 빈 객체이지만 내부적으로 날짜 데이터를 가지고 있음
@@ -230,18 +243,10 @@ function omitKeys<T extends object, K extends keyof T>(obj: T, keys: readonly K[
     return out as Omit<T, K>;
 }
 
-/**
- * 응답 데이터에 serializer 를 적용한다.
- * - 함수형: 값 전체를 받아 그대로 변형(배열 매핑은 사용자 책임). async 허용.
- * - pick/omit: 배열이면 원소별, 단일 객체면 그대로 적용. null/undefined/원시값은 통과.
- */
-export async function applyResponseSerializer(
-    data: unknown,
-    sz: ResponseSerializer<any>,
-    req: Request,
-): Promise<unknown> {
+/** serializer 를 한 번 실행한다. 비동기 함수형만 promise 를 돌려준다. */
+function runResponseSerializer(data: unknown, sz: ResponseSerializer<any>, req: Request): unknown {
     if (typeof sz === 'function') {
-        return await sz(data as any, req);
+        return sz(data as any, req);
     }
     if (data === null || data === undefined || typeof data !== 'object') {
         return data;
@@ -253,4 +258,56 @@ export async function applyResponseSerializer(
                 : omitKeys(item, sz.omit as any)
             : item;
     return Array.isArray(data) ? data.map(apply) : apply(data);
+}
+
+/**
+ * 응답 데이터에 serializer 를 적용한다.
+ * - 함수형: 값 전체를 받아 그대로 변형(배열 매핑은 사용자 책임). async 허용.
+ * - pick/omit: 배열이면 원소별, 단일 객체면 그대로 적용. null/undefined/원시값은 통과.
+ */
+export async function applyResponseSerializer(
+    data: unknown,
+    sz: ResponseSerializer<any>,
+    req: Request,
+): Promise<unknown> {
+    return await runResponseSerializer(data, sz, req);
+}
+
+/**
+ * 핸들러가 값을 돌려주지 않고 `res.json(data)` 를 직접 불러도 serializer 가 적용되게 한다.
+ * 숨기도록 설정한 필드가 응답 방식에 따라 새지 않게 하는 장치다.
+ *
+ * 상태가 400 이상인 응답(오류 본문)은 자원이 아니므로 건드리지 않는다. 비동기 serializer 면 결과를
+ * 기다렸다가 보낸다.
+ *
+ * @param onError 비동기 serializer 의 실패를 넘길 곳
+ * @returns `pending()` 은 비동기 전송이 진행 중이면 그 promise. `restore()` 는 원래 `res.json` 으로
+ *          되돌린다 — 핸들러의 반환값을 호출자가 직접 보내기 직전에만 부른다(핸들러가 콜백에서 늦게
+ *          `res.json` 을 부를 수도 있으므로 그 전에는 되돌리지 않는다).
+ */
+export function serializeDirectJson(
+    req: Request,
+    res: Response,
+    sz: ResponseSerializer<any>,
+    onError: (error: unknown) => void,
+): { restore: () => void; pending: () => Promise<void> | undefined } {
+    const originalJson = res.json;
+    let sending: Promise<void> | undefined;
+    const restore = (): void => {
+        res.json = originalJson;
+    };
+    res.json = function (body?: any) {
+        restore();
+        if (res.statusCode >= 400) return originalJson.call(res, body);
+        const shaped = runResponseSerializer(body, sz, req);
+        if (typeof (shaped as PromiseLike<unknown> | undefined)?.then === 'function') {
+            sending = Promise.resolve(shaped).then((value) => {
+                originalJson.call(res, serialize(value));
+            });
+            sending = sending.catch(onError);
+            return res;
+        }
+        return originalJson.call(res, serialize(shaped));
+    } as Response['json'];
+    return { restore, pending: () => sending };
 }

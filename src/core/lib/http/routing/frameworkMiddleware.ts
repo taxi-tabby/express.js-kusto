@@ -5,6 +5,8 @@ import { isHttpErrorStatus, multerErrorStatus } from '@lib/http/errors/errorCode
 import '@lib/types/express-extensions';
 import { kustoManager } from '@lib/data/di/kustoManager';
 import { ErrorHandler, ErrorResponseFormat } from '@lib/http/errors/errorHandler';
+import { ErrorFormatter } from '@lib/http/errors/errorFormatter';
+import { redactUrlSecrets } from '@lib/http/errors/errorSanitizer';
 import { log } from '@ext/winston';
 
 /**
@@ -72,13 +74,16 @@ export function globalErrorMiddleware(
     // 탄다. 상태와 문장은 고정 표(`MULTER_ERROR_TABLE`)에서만 가져오고 `err.message` 는 쓰지 않는다.
     // 표 문장은 프레임워크 소유라 CRUD 와 같은 `authoredDetail` 경로로 운영에서도 4xx 에 한해 유지된다.
     const multerInfo = err instanceof multer.MulterError ? multerErrorStatus(err.code) : undefined;
-    const status = multerInfo?.status ?? errorStatusOf(err);
+    // 라우트가 잡지 않은 Prisma 오류 중 요청 탓인 것(없는 행 · 중복 등)은 CRUD 와 같은 상태로 답한다.
+    const prismaInfo = multerInfo ? undefined : ErrorFormatter.prismaClientError(err);
+    const status = multerInfo?.status ?? prismaInfo?.status ?? errorStatusOf(err);
     const body = ErrorHandler.handleError(multerInfo ? new Error(multerInfo.detail) : err, {
         format: ErrorResponseFormat.JSON_API,
         context: {
             path: req.originalUrl,
             method: req.method,
             status,
+            ...(prismaInfo && { code: prismaInfo.code }),
             ...(multerInfo && { code: (err as multer.MulterError).code, authoredDetail: true }),
         },
         // security 생략 → applySecurity 가 NODE_ENV 기준으로 stack/connection-string 등 redaction
@@ -88,11 +93,11 @@ export function globalErrorMiddleware(
     if (status >= 500) {
         log.Error('Unhandled route error', {
             errorId: body?.errors?.[0]?.id,
-            path: req.originalUrl,
+            path: redactUrlSecrets(req.originalUrl ?? ''),
             method: req.method,
             status,
             name: err instanceof Error ? err.name : undefined,
-            error: err instanceof Error ? err.message : String(err),
+            error: ErrorHandler.normalizeError(err).message,
             stack: err instanceof Error ? err.stack : undefined,
         });
     }

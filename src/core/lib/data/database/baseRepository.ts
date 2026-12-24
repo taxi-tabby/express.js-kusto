@@ -1,6 +1,10 @@
 ﻿import { prismaManager, PrismaManager } from '@lib/data/database/prismaManager';
 import { DatabaseClientMap } from '@lib/types/generated-db-types';
 import type { DatabaseNamesUnion } from '@lib/types/generated-db-types';
+import {
+    classifyConnectionFailure,
+    isRetryableTransactionError,
+} from '@lib/data/database/databaseErrors';
 import { log } from '@ext/winston';
 import {
     TransactionCommitManager,
@@ -161,10 +165,10 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
     ): Promise<R> {
         const config = {
             isolationLevel: options?.isolationLevel || 'Serializable',
-            maxWait: options?.maxWait || 5000,
-            timeout: options?.timeout || 30000,
-            retryAttempts: options?.retryAttempts || 1,
-            retryDelay: options?.retryDelay || 1000,
+            maxWait: options?.maxWait ?? 5000,
+            timeout: options?.timeout ?? 30000,
+            retryAttempts: Math.max(1, options?.retryAttempts ?? 1),
+            retryDelay: options?.retryDelay ?? 1000,
             enableLogging: options?.enableLogging ?? true,
             isExpectedError: options?.isExpectedError,
         };
@@ -198,7 +202,7 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
                 return result;
             } catch (error) {
                 const isLastAttempt = attempt >= config.retryAttempts;
-                const isRetryable = this.isRetryableError(error);
+                const isRetryable = isRetryableTransactionError(error);
 
                 if (!isRetryable || isLastAttempt) {
                     const duration = Number(process.hrtime.bigint() - startTime) / 1_000_000;
@@ -210,7 +214,7 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
                     // 예상된 업무 거절(예: 409 성격의 도메인 에러)은 인프라 실패와 소리를 달리한다.
                     // 판정은 호출부가 `isExpectedError` 로 옵트인한 경우에만 적용된다 —
                     // 프레임워크가 에러 메시지를 훑어 추측하지 않는다.
-                    if (config.isExpectedError?.(error)) {
+                    if (this.isExpected(error, config.isExpectedError)) {
                         log.Debug(`Transaction ${txId} rejected (expected)`, logDetails);
                     } else {
                         log.Error(`Transaction ${txId} failed`, logDetails);
@@ -230,21 +234,52 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
         throw new Error(`Transaction ${txId} failed after ${config.retryAttempts} attempts`);
     }
 
+    /** 판정 함수가 던져도 호출부는 트랜잭션의 원본 에러를 받아야 한다. */
+    private isExpected(error: unknown, predicate?: (e: unknown) => boolean): boolean {
+        try {
+            return predicate?.(error) ?? false;
+        } catch (predicateError) {
+            log.Warn('isExpectedError threw; treating the transaction error as unexpected', {
+                error: predicateError,
+            });
+            return false;
+        }
+    }
+
     /**
-     * 배치 작업 처리 - 대량 데이터 작업 최적화
+     * 작업을 `batchSize` 개씩 묶어 묶음마다 트랜잭션 하나로 순서대로 실행한다.
+     *
+     * 전체가 하나의 트랜잭션은 아니다. 중간 묶음이 실패하면 앞 묶음은 이미 커밋돼 있으므로,
+     * 던지는 에러에 `completedCount` 와 `completedResults` 를 붙인다 (이어서 실행하려면
+     * `operations.slice(error.completedCount)`).
      */
     public async $batchOperation<R>(
         operations: Array<(prisma: DatabaseClientMap[T]) => Promise<R>>,
         batchSize: number = 100,
     ): Promise<R[]> {
+        if (!Number.isInteger(batchSize) || batchSize < 1) {
+            throw new RangeError(`batchSize must be an integer of 1 or more, got ${batchSize}`);
+        }
         const results: R[] = [];
 
         for (let i = 0; i < operations.length; i += batchSize) {
             const batch = operations.slice(i, i + batchSize);
-            const batchResults = await this.$transaction(async (prisma) => {
-                return Promise.all(batch.map((op) => op(prisma)));
-            });
-            results.push(...batchResults);
+            try {
+                const batchResults = await this.$transaction(async (prisma) => {
+                    return Promise.all(batch.map((op) => op(prisma)));
+                });
+                results.push(...batchResults);
+            } catch (error) {
+                try {
+                    Object.assign(error as object, {
+                        completedCount: results.length,
+                        completedResults: results,
+                    });
+                } catch {
+                    // 얼려진 에러 — 부가 정보를 못 붙여도 원본을 던진다.
+                }
+                throw error;
+            }
         }
 
         return results;
@@ -296,22 +331,6 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
         const timestamp = Date.now().toString(36);
         const random = Math.random().toString(36).substring(2, 8);
         return `tx_${this.repositoryDatabaseName}_${timestamp}_${random}`;
-    }
-
-    /**
-     * 재시도 가능한 에러인지 확인
-     */
-    private isRetryableError(error: unknown): boolean {
-        if (!(error instanceof Error)) return false;
-        const message = error.message.toLowerCase();
-        return [
-            'deadlock',
-            'lock timeout',
-            'connection',
-            'timeout',
-            'serialization failure',
-            'transaction was aborted',
-        ].some((pattern) => message.includes(pattern));
     }
 
     /**
@@ -454,34 +473,40 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
             (p) => p.state === TransactionState.FAILED || p.state === TransactionState.TIMEOUT,
         );
 
-        const preparedParticipants = result.participants.filter(
-            (p) => p.state === TransactionState.PREPARED,
-        );
-
         const committedParticipants = result.participants.filter(
             (p) => p.state === TransactionState.COMMITTED,
         );
+        // 보상은 이미 실행된 뒤다 — 커밋됐는데 보상에 성공하지 못한 DB 만 사람 손이 필요하다.
+        const undone = new Set(
+            (result.compensationResults ?? []).filter((r) => r.success).map((r) => r.database),
+        );
+        const notUndone = committedParticipants.filter((p) => !undone.has(p.database));
 
-        if (failedParticipants.length === 0) {
-            analysis = 'Transaction completed successfully';
-            canRecover = true;
-            recoveryStrategy = 'retry';
-        } else if (preparedParticipants.length === result.participants.length) {
-            analysis = 'All participants prepared but commit phase failed';
-            canRecover = true;
-            recoveryStrategy = 'retry';
-            recommendations.push('Retry commit phase only');
-        } else if (committedParticipants.length > 0 && failedParticipants.length > 0) {
-            analysis = 'Partial commit detected - data inconsistency possible';
-            canRecover = true;
+        if (notUndone.length > 0) {
+            const databases = notUndone.map((p) => p.database).join(', ');
+            analysis = 'Some committed changes were not undone - data is inconsistent';
+            canRecover = false;
             recoveryStrategy = 'compensating-transaction';
-            recommendations.push('Execute compensating transactions for committed participants');
-            recommendations.push('Check data consistency across all databases');
+            recommendations.push(
+                `Undo the committed changes by hand in: ${databases}`,
+                'Do not retry before the committed changes are undone',
+            );
         } else {
-            analysis = 'Prepare phase failed - no data corruption';
+            analysis =
+                committedParticipants.length > 0
+                    ? 'Every committed change was undone by its rollbackOperation'
+                    : 'No participant committed';
             canRecover = true;
             recoveryStrategy = 'retry';
             recommendations.push('Fix underlying issues and retry');
+        }
+
+        for (const participant of failedParticipants) {
+            if (classifyConnectionFailure(participant.error) === 'ambiguous') {
+                recommendations.push(
+                    `The connection to ${participant.database} was lost; check whether its changes were committed`,
+                );
+            }
         }
 
         // 구체적인 에러 분석

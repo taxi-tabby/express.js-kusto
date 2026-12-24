@@ -4,12 +4,12 @@ import {
     OpenApiObjectSchema,
     OpenApiSchemaOrRef,
 } from '@lib/devtools/documentation/openApiTypes';
+import { isRequiredOnCreate } from '@lib/devtools/schema-api/prismaSchemaAnalyzer';
 import { fieldToSchema } from '@lib/devtools/documentation/dmmfToOpenApi';
 
 /**
  * JSON:API attributes schema — id 와 관계 필드를 제외한 모든 필드.
- * Prisma 7 의 _runtimeDataModel 은 isId 메타데이터를 일관되게 노출하지 않을 수 있어
- * model.primaryKey.fields 도 함께 제외 기준으로 사용한다.
+ * required 는 만들 때 꼭 보내야 하는 필드다 (기본값이 있거나 서버가 채우는 필드는 빠진다).
  */
 export function jsonApiAttributes(
     model: PrismaModelInfo,
@@ -25,7 +25,7 @@ export function jsonApiAttributes(
         if (pkFields.has(field.name)) continue;
         if (field.relationName) continue;
         properties[field.name] = fieldToSchema(field, enumValuesByName);
-        if (!field.isOptional && !field.isGenerated) required.push(field.name);
+        if (isRequiredOnCreate(field)) required.push(field.name);
     }
 
     const result: OpenApiObjectSchema = { type: 'object', properties };
@@ -65,7 +65,7 @@ export function jsonApiRelationships(model: PrismaModelInfo): OpenApiObjectSchem
 
 /**
  * JSON:API resource object schema — id/type/attributes/relationships 4 키.
- * type 은 const = 모델명 으로 고정 (3.1 / JSON Schema 2020-12).
+ * type 의 값은 라우트 경로나 `resourceType` 옵션이 정하므로 모델만으로는 고정할 수 없다.
  */
 export function jsonApiResource(
     model: PrismaModelInfo,
@@ -76,7 +76,7 @@ export function jsonApiResource(
 
     const properties: Record<string, OpenApiSchemaOrRef> = {
         id: { type: 'string' },
-        type: { type: 'string', const: model.name },
+        type: { type: 'string' },
         attributes,
     };
     if (Object.keys(relationships.properties).length > 0) {

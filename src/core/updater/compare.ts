@@ -268,10 +268,7 @@ export async function runUpdateCheck(): Promise<void> {
         displayUpdateStatus(result);
 
         if (result.updateAvailable) {
-            console.log(
-                '💡 To update, download the package and extract it to your framework directory.',
-            );
-            console.log('   Or run: npm run updater:download (if implemented)');
+            console.log('💡 To update, run: npx kusto update apply');
         }
     } catch (error) {
         console.error('Failed to check for updates:', error);

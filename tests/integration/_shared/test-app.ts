@@ -25,6 +25,9 @@ export function buildTestApp(
     const { ExpressRouter } = require('@lib/http/routing/expressRouter');
 
     const app = express();
+    // Core 와 같은 query parser. Express 5 기본값('simple')으로 두면 `filter[a][b]=c` 가 평면 키로 들어와
+    // 실제 앱에서만 생기는 중첩 객체 입력(연산자 주입 등)을 테스트가 놓친다.
+    app.set('query parser', 'extended');
     app.use(express.json());
     app.use(express.json({ type: 'application/vnd.api+json' }));
 

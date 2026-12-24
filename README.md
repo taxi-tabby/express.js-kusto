@@ -125,6 +125,7 @@ npm create kusto-app@latest my-app -- --react
 | 9 | [실시간 모니터](./docs/09-dev-monitor.md) |
 | 10 | [확장 시스템](./docs/10-extension-system.md) |
 | 11 | [0.2.9 마이그레이션](./docs/11-migration-0.2.9.md) |
+| 12 | [0.2.11 마이그레이션](./docs/12-migration-0.2.11.md) |
 
 > 일괄 포맷 커밋이 `git blame`을 가리지 않도록: `git config blame.ignoreRevsFile .git-blame-ignore-revs`
 

@@ -150,8 +150,9 @@ export class DependencyInjector {
                 );
 
                 if (typeof MiddlewareFunction === 'function') {
-                    // Execute the middleware function to get the actual middleware object
-                    this.middlewares[middlewareName] = MiddlewareFunction();
+                    // Execute the middleware function to get the actual middleware object.
+                    // An async factory must be awaited: an un-awaited promise has no guard functions.
+                    this.middlewares[middlewareName] = await MiddlewareFunction();
                 } else {
                     log.Warn(
                         `Middleware ${middlewareName} resolved to unexpected type: ${typeof MiddlewareFunction}`,

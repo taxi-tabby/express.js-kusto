@@ -1,4 +1,12 @@
-import { OpenApiObjectSchema } from '@lib/devtools/documentation/openApiTypes';
+import { OpenApiObjectSchema, OpenApiRef } from '@lib/devtools/documentation/openApiTypes';
+
+/**
+ * 모델의 components.schemas 이름. `CRUD()` 는 모델 이름(`PostTag`)과 클라이언트 속성 이름(`postTag`)을
+ * 모두 받으므로, 등록하는 쪽과 $ref 로 가리키는 쪽이 함께 이 함수를 쓴다.
+ */
+export function schemaName(modelName: string): string {
+    return modelName.charAt(0).toUpperCase() + modelName.slice(1);
+}
 
 /**
  * CRUD 라우트가 등록할 JSON:API request body schema 를 생성.
@@ -19,8 +27,10 @@ export function jsonApiBody(modelName: string, op: 'create' | 'update'): OpenApi
                 properties: {
                     type: { type: 'string' },
                     id: { type: 'string' },
-                    attributes: { $ref: `#/components/schemas/${modelName}Attributes` },
-                    relationships: { $ref: `#/components/schemas/${modelName}Relationships` },
+                    attributes: { $ref: `#/components/schemas/${schemaName(modelName)}Attributes` },
+                    relationships: {
+                        $ref: `#/components/schemas/${schemaName(modelName)}Relationships`,
+                    },
                 },
             },
         },
@@ -35,22 +45,16 @@ export function jsonApiResponse(modelName: string, _statusCode: number): OpenApi
         type: 'object',
         required: ['data'],
         properties: {
-            data: { $ref: `#/components/schemas/${modelName}` },
+            data: { $ref: `#/components/schemas/${schemaName(modelName)}` },
         },
     };
 }
 
 /**
- * 4xx/5xx 응답: errors 가 JsonApiError 의 errors[] 배열.
+ * 4xx/5xx 응답 본문. JsonApiError 가 이미 `{ errors: [...] }` 전체이므로 감싸지 않는다.
  */
-export function jsonApiErrorResponse(_statusCode: number): OpenApiObjectSchema {
-    return {
-        type: 'object',
-        required: ['errors'],
-        properties: {
-            errors: { $ref: '#/components/schemas/JsonApiError' },
-        },
-    };
+export function jsonApiErrorResponse(_statusCode: number): OpenApiRef {
+    return { $ref: '#/components/schemas/JsonApiError' };
 }
 
 /**
@@ -64,7 +68,7 @@ export function jsonApiCollectionResponse(modelName: string): OpenApiObjectSchem
         properties: {
             data: {
                 type: 'array',
-                items: { $ref: `#/components/schemas/${modelName}` },
+                items: { $ref: `#/components/schemas/${schemaName(modelName)}` },
             },
             meta: {
                 type: 'object',

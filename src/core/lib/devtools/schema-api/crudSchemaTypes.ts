@@ -25,16 +25,12 @@ export const PRISMA_TYPE_MAPPING: Record<string, string> = {
 };
 
 /**
- * Prisma 내장 스칼라 타입 목록 (단일 출처) — PRISMA_TYPE_MAPPING 키에서 파생한다.
- * enum 판별(isEnumType)에서 "내장 스칼라가 아닌가"를 검사하는 데 사용한다.
- */
-export const PRISMA_SCALAR_TYPES: readonly string[] = Object.keys(PRISMA_TYPE_MAPPING);
-
-/**
  * Prisma 필드 메타데이터
  */
 export interface PrismaFieldMetadata {
     name: string;
+    /** `@map` 으로 정한 실제 컬럼 이름 */
+    dbName?: string | undefined;
     type: string;
     jsType: string;
     isOptional: boolean;
@@ -42,9 +38,10 @@ export interface PrismaFieldMetadata {
     isId: boolean;
     isUnique: boolean;
     isReadOnly: boolean;
+    /** 서버나 DB 가 값을 만드는 기본 키 */
     isGenerated: boolean;
     isUpdatedAt: boolean;
-    default?: any;
+    hasDefaultValue?: boolean | undefined;
     relationName?: string | undefined;
     relationFromFields?: string[] | undefined;
     relationToFields?: string[] | undefined;
@@ -59,6 +56,12 @@ export interface PrismaRelationInfo {
     name: string;
     type: 'one-to-one' | 'one-to-many' | 'many-to-one' | 'many-to-many';
     model: string;
+    /** 양쪽 필드를 잇는 관계 이름 */
+    relationName?: string | undefined;
+    /** 상대 모델에서 이 관계를 가리키는 필드 이름 */
+    inverse?: string | undefined;
+    isOptional?: boolean | undefined;
+    /** 이 모델이 가진 외래 키 필드 */
     fields?: string[] | undefined;
     references?: string[] | undefined;
     onDelete?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault' | undefined;
@@ -121,11 +124,11 @@ export interface CrudEndpointInfo {
 export interface CrudSchemaInfo {
     databaseName: string;
     modelName: string;
+    /** 실제 마운트 경로. CRUD 라우트가 없는 모델은 빈 문자열. */
     basePath: string;
     primaryKey: string;
     primaryKeyType: string;
     enabledActions: string[];
-    //   endpoints: CrudEndpointInfo[];
     model: PrismaModelInfo;
     options: {
         softDelete?:
@@ -135,6 +138,14 @@ export interface CrudSchemaInfo {
               }
             | undefined;
         includeMerge?: boolean | undefined;
+        /** `?filter=` 에 쓸 수 있는 필드 */
+        allowedFilters: string[];
+        /** `?sort=` 에 쓸 수 있는 필드 */
+        allowedSorts: string[];
+        /** `?include=` 에 쓸 수 있는 관계 */
+        allowedIncludes: string[];
+        /** create/update 의 attributes 로 보낼 수 있는 필드 */
+        allowedAttributes: string[];
         middleware?: Record<string, string[]> | undefined;
         validation?: Record<string, any> | undefined;
         hooks?: Record<string, string> | undefined;

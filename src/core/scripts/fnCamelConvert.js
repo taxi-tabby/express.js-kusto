@@ -153,9 +153,43 @@ function toPascalCase(str) {
         .join('');
 }
 
+/**
+ * Turn any text into a valid TypeScript identifier (`order-history` -> `orderHistory`, `2fa` -> `_2fa`).
+ */
+function toIdentifier(text) {
+    const joined = text.replace(/[^\w$]+(\w)?/g, (_match, next) =>
+        next ? next.toUpperCase() : '',
+    );
+    return /^\d/.test(joined) ? `_${joined}` : joined;
+}
+
+/** Interface/object key: bare when it is an identifier, quoted otherwise. */
+function toPropertyKey(name) {
+    return /^[A-Za-z_$][\w$]*$/.test(name) ? name : `'${name}'`;
+}
+
+/**
+ * Two files that would get the same generated name overwrite each other silently, so stop instead.
+ * @param {Array<{name: string, file: string}>} entries
+ */
+function assertUniqueNames(kind, entries) {
+    const files = new Map();
+    for (const { name, file } of entries) {
+        files.set(name, [...(files.get(name) || []), file]);
+    }
+    const conflicts = [...files].filter(([, sources]) => sources.length > 1);
+    if (conflicts.length > 0) {
+        const lines = conflicts.map(([name, sources]) => `  '${name}': ${sources.join(', ')}`);
+        throw new Error(`${kind} name conflict, rename one of the files:\n${lines.join('\n')}`);
+    }
+}
+
 module.exports = {
+    assertUniqueNames,
     analyzeWordType,
     smartSplit,
     toCamelCase,
+    toIdentifier,
     toPascalCase,
+    toPropertyKey,
 };

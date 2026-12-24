@@ -22,7 +22,7 @@
 | 영역 | 수준 | 설명 |
 |------|------|------|
 | **라우팅** | 완전 자동 | 폴더 구조 = URL 경로. `route.ts`/`middleware.ts` 배치만으로 동작 |
-| **DB 발견** | 완전 자동 | `src/app/db/` 하위에 `schema.prisma` 폴더 존재만으로 자동 등록. Provider(pg/mysql/sqlite) 자동 감지 |
+| **DB 발견** | 완전 자동 | `src/app/db/` 하위에 `schema.prisma` 폴더 존재만으로 자동 등록. Provider(pg/mysql/sqlite) 자동 감지. 어댑터 패키지는 직접 설치: `@prisma/adapter-pg`, `@prisma/adapter-mariadb`(mysql), `@prisma/adapter-better-sqlite3` |
 | **Repository** | 관례 + Codegen | `*.repository.ts` 네이밍 → 키 자동 매핑. 단, 파일 추가/변경 시 `npm run generate` 실행 필요 |
 | **Injectable/DI** | 관례 + Codegen | 폴더 경로 → camelCase 키 자동 매핑. 단, 파일 추가/변경 시 `npm run generate` 실행 필요 |
 | **DB URL** | 명시적 설정 | `schema.prisma`에 `env("변수명")` 지정 또는 `{FOLDER}__KUSTO_RDB_URL` 컨벤션. [상세](./03-database-management.md) |
@@ -172,7 +172,7 @@ app/repos/
 
 `npm run dev`를 실행하면 다음이 자동으로 일어납니다:
 
-1. **환경 설정 확인**: `.env` 파일 로드
+1. **환경 설정 확인**: `.env` 파일 로드. 우선순위는 실제 환경변수 > `.env.dev`/`.env.prod` > `.env`. 로거보다 먼저 읽으므로 `LOG_LEVEL`, `LOG_DIR` 도 이 파일에 적을 수 있음
 2. **데이터베이스 연결**: `app/db/` 폴더의 Prisma 클라이언트 자동 초기화
 3. **리포지터리 로드**: `app/repos/` 폴더의 리포지터리 자동 등록
 4. **의존성 주입**: `app/injectable/` 폴더의 모듈/미들웨어 로드
@@ -189,7 +189,15 @@ app/repos/
 >
 > **라우트 모듈 실패도 부팅 실패입니다(0.2.9).** `route.ts` 나 라우트 폴더의 `middleware.ts`(루트 정책 `middleware.ts` 포함)가 싣는 중에 던지거나, Express 5 가 폴더에서 만든 경로를 거부하면, 로더는 나머지를 끝까지 싣고 실패한 파일을 모두 모아 `BootFailure`(stage `'route'`)로 던집니다 — 진입점은 `BOOT REFUSED` 와 파일 목록을 찍고 `exit(1)` 합니다. 빌드(webpack) 모드에서 라우트 맵 import 가 실패해도(모듈 하나의 최상위 throw 가 맵 전체를 실패시킨다) 빈 맵으로 이어 가지 않고 같은 방식으로 멈춥니다. 전에는 깨진 파일의 라우트만 조용히 404 가 되거나(빌드 모드는 **모든** 라우트), 가드 `middleware.ts` 실패는 가드 없이 열렸고, `/healthz` 는 200 이었습니다. 흔한 원인: Express 4 경로 문법(`'/:id?'`, `'*'`, `'(re)'`), 소비되지 않았거나 보호 없는 라우트가 뒤따르는 `WITH()`(build() 가 던짐).
 >
-> **`GET /healthz`**: readiness 엔드포인트. 정상이면 `200 { status: "ok", ready: true }`, DB 미연결 등으로 degraded 면 `503 { status: "degraded", ready: false }` 를 반환합니다. readiness 는 **생성된(generated) DB** 만 집계하며(미생성 폴더는 제외), 설정된 생성 DB 가 0개면 healthy 로 간주합니다. (`Core.setupHealthCheck`/`getReadiness`, `Application.getHealthStatus`)
+> **`GET /healthz`**: readiness 엔드포인트. 정상이면 `200 { status: "ok", ready: true }`, DB 미연결 등으로 degraded 면 `503 { status: "degraded", ready: false }` 를 반환합니다. readiness 는 **생성된(generated) DB** 만 집계하며(미생성 폴더는 제외), 설정된 생성 DB 가 0개면 healthy 로 간주합니다. 부팅 때의 결과가 아니라 **지금 상태**입니다: 요청이 오면 DB 마다 `SELECT 1` 을 보내고(3초 한도), 결과를 5초 동안 재사용합니다. 실행 중에 DB 가 죽으면 503, 돌아오면 200 이 됩니다. DB 에 닿지 못할 때도 재시작시키면 안 되는 플랫폼에서는 `/healthz` 를 liveness 가 아니라 readiness 프로브로 쓰세요. (`Core.setupHealthCheck`/`getReadiness`, `Application.getHealthStatus`)
+
+### 처리하지 않은 예외와 종료 코드
+
+로거는 처리하지 않은 예외와 Promise 거부를 기록하고 **프로세스를 계속 돌립니다**. 서버가 요청 하나의 실수로 죽지 않게 하기 위해서입니다. 대신 `process.exitCode` 를 1 로 남깁니다. 그래서 `@core` 나 `@ext/winston` 을 쓰는 일회성 작업(job, seed)이 실패하면 종료 코드가 1 이 되어 CI 와 cron 이 실패를 알 수 있습니다. 한 번이라도 그런 예외가 있었던 서버도 스스로 끝날 때 1 로 끝납니다. `process.exit(0)` 을 직접 부르면 그 값이 이깁니다.
+
+### 번들 배포 (`dist/`)
+
+번들은 DB 폴더(`dist/src/app/db`), 뷰(`dist/views`), 정적 파일(`dist/public`)을 **`server.js` 의 위치**에서 찾습니다. 작업 디렉터리가 어디든 되므로 `dist/` 만 배포해도 됩니다. DB 폴더가 없으면 `Database folder not found` 경고를 남기고 DB 없이 부팅합니다. `.env` 파일은 작업 디렉터리에서 읽습니다.
 
 ### 서버 수명: keep-alive 와 종료 드레인
 
@@ -198,8 +206,10 @@ app/repos/
 | 환경변수 | 기본값 | 설명 |
 |---|---|---|
 | `KEEP_ALIVE_TIMEOUT_MS` | `65000` | 프록시 idle timeout 보다 길게 |
-| `HEADERS_TIMEOUT_MS` | keepAlive + `5000` | 반드시 keepAlive 보다 커야 함 |
+| `HEADERS_TIMEOUT_MS` | keepAlive + `5000` | 반드시 keepAlive 보다 커야 함. keepAlive 가 `0`(제한 없음)이면 `70000` |
 | `SHUTDOWN_DRAIN_MS` | `25000` | 종료 드레인 유예. 0 이상의 정수가 아니면 기본값 |
+
+**재시작.** `Application.restart()` / `Core.restart()`, 그리고 `stop()` 뒤의 `start()` 는 DB 연결을 다시 만듭니다. 라우트, repository, 모듈은 다시 싣지 않습니다.
 
 **종료 드레인.** `Application.drain(graceMs?)` / `Core.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답이 끝나기를 유예까지 기다립니다. 모두 끝나면 `true`, 유예를 넘겨 남은 연결을 끊었으면 `false` 로 풀립니다(두 번 불러도 같은 Promise). 풀리는 시점에는 마지막 응답의 `res.on('close')` 리스너가 이미 돌았으므로, 그 안에서 일하는 코드(예: 응답 바이트 계량)의 결과를 호출자가 안전하게 밀어 낼 수 있습니다. 드레인 중 도착한 요청의 응답은 `Connection: close` 를 달아 풀링 프록시 앞에서도 수렴합니다. `stop()` 과 달리 **DB 연결을 건드리지 않습니다**. 유예는 플랫폼의 SIGTERM→SIGKILL 창보다 짧게 두세요.
 

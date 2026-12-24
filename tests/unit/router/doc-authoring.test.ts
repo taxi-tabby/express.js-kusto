@@ -3,15 +3,18 @@ import { DocumentationGenerator } from '@lib/devtools/documentation/documentatio
 
 /**
  * 라우트 문서 저작 surface 통합 테스트.
- * 문서 등록은 AUTO_DOCS=true && NODE_ENV!=production 일 때만 동작하므로 env 를 맞춘다.
+ * 문서 등록은 AUTO_DOCS=true && NODE_ENV=development 일 때만 동작하므로 env 를 맞춘다.
  */
 describe('ExpressRouter — 문서 저작 surface', () => {
     const prevAutoDocs = process.env.AUTO_DOCS;
+    const prevNodeEnv = process.env.NODE_ENV;
 
     beforeAll(() => {
         process.env.AUTO_DOCS = 'true';
+        process.env.NODE_ENV = 'development';
     });
     afterAll(() => {
+        process.env.NODE_ENV = prevNodeEnv;
         if (prevAutoDocs === undefined) delete process.env.AUTO_DOCS;
         else process.env.AUTO_DOCS = prevAutoDocs;
     });
@@ -22,6 +25,18 @@ describe('ExpressRouter — 문서 저작 surface', () => {
     const noop = async () => ({});
     const find = (method: string) =>
         DocumentationGenerator.getRoutes().find((r) => r.method === method);
+
+    it('*_FILE 은 path 옵션 경로에 multipart 본문으로 등록됨', () => {
+        const router = new ExpressRouter();
+        router.POST_SINGLE_FILE({} as any, 'avatar', noop, { path: '/photo', fileSize: 1 });
+        router.setBasePath('/users');
+        const route = find('POST');
+        expect([route?.path, route?.contentType]).toEqual(['/users/photo', 'multipart']);
+        expect(route?.parameters?.body).toEqual({
+            type: 'object',
+            properties: { avatar: { type: 'string', format: 'binary' } },
+        });
+    });
 
     it('verb 옵션의 summary/description/tags 가 등록됨 (basePath 선설정)', () => {
         const router = new ExpressRouter();

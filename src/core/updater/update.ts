@@ -5,11 +5,13 @@ import * as path from 'path';
 import * as https from 'https';
 import * as readline from 'readline';
 import { checkForUpdates } from './compare';
-import { PROJECT_ROOT, PACKAGE_JSON_PATH, UPDATER_DIR } from './paths';
+import { PROJECT_ROOT, PACKAGE_JSON_PATH, UPDATER_DIR, BACKUPS_DIR } from './paths';
 
 registerModuleAliases(PROJECT_ROOT);
 import { FileMap, matchesEntry, checksumFile, entryAlgo } from './checksum';
 import { extractZipSafe, isEntryInsideRoot } from './archive';
+import { isFrameworkOwnedPath } from './analy';
+import { DEPENDENCIES_FILE, dependencyDifferences, readDependencies } from './dependencies';
 
 /**
  * 프레임워크 자체 업데이트 적용기.
@@ -17,6 +19,7 @@ import { extractZipSafe, isEntryInsideRoot } from './archive';
  * 안전장치:
  *  - zip-slip 방어 추출(@see ./archive)
  *  - 패키지 무결성 검증: 추출된 소스 파일이 패키지 자신의 파일맵과 일치하는지 확인(변조/손상 탐지)
+ *  - 소유 경계: 패키지가 무엇을 담았든 프레임워크 소유 경로만 쓰고 지운다(@see ./analy isFrameworkOwnedPath)
  *  - 자동 백업 + 실패 시 롤백: 적용 중 오류가 나면 변경/삭제된 파일을 원복
  *  - 삭제 파일 처리: 직전 설치 맵 대비 사라진 파일을 백업 후 제거
  *  - --dry-run: 변경 미리보기만, --yes: 비대화형, --package <zip>: 로컬/오프라인 적용
@@ -39,6 +42,8 @@ interface UpdatePlan {
     unchanged: string[];
     /** 직전 설치 맵 대비 사라진(삭제 대상) 파일 */
     remove: string[];
+    /** 설치 이후 사용자가 고친, 이번에 덮어쓸 파일 */
+    locallyModified: string[];
 }
 
 /** 적용된 맵을 로컬에 보관 → 다음 업데이트에서 삭제 감지에 사용 */
@@ -49,12 +54,16 @@ const INSTALLED_MAP_PATH = path.join(UPDATER_DIR, '.installed-map.json');
 // ──────────────────────────────────────────────────────────────────────────
 
 function askUserConfirmation(question: string): Promise<boolean> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        // 답 없이 입력이 끝나면(CI 등) 콜백이 오지 않는다. 성공으로 끝나면 적용됐다고 오해한다.
+        rl.once('close', () =>
+            reject(new Error('No answer (end of input); nothing was applied. Use --yes in CI.')),
+        );
         rl.question(`${question} (y/N): `, (answer) => {
-            rl.close();
             const a = answer.toLowerCase().trim();
             resolve(a === 'y' || a === 'yes');
+            rl.close();
         });
     });
 }
@@ -166,6 +175,28 @@ function assertMapContained(fileMap: FileMap): void {
     }
 }
 
+/** 프레임워크 소유가 아닌 항목을 뺀 맵을 돌려준다. */
+function keepFrameworkOwned(fileMap: FileMap): FileMap {
+    return Object.fromEntries(Object.entries(fileMap).filter(([rel]) => isFrameworkOwnedPath(rel)));
+}
+
+/**
+ * 패키지 맵에서 적용할 항목만 고른다. 남는 것이 없으면 거부한다 — 빈 맵을 적용하면
+ * "모든 파일이 사라졌다" 로 읽혀 설치된 프레임워크 전체가 삭제된다.
+ */
+function selectApplicableEntries(packageMap: FileMap): FileMap {
+    const fileMap = keepFrameworkOwned(packageMap);
+    const skipped = Object.keys(packageMap).filter((rel) => !(rel in fileMap));
+    if (skipped.length > 0) {
+        console.warn(`\nIgnoring ${skipped.length} package file(s) the framework does not own:`);
+        skipped.forEach((rel) => console.warn(`     - ${rel}`));
+    }
+    if (Object.keys(fileMap).length === 0) {
+        throw new Error('Rejected update: the package file map lists no framework files');
+    }
+    return fileMap;
+}
+
 /**
  * 패키지 무결성 검증 — 추출된 각 소스 파일(files/<path>)의 체크섬이 *권위 있는* 파일맵과
  * 일치하는지 확인한다(엔트리 algo 기준). 불일치/누락 시 변조·손상으로 간주.
@@ -199,21 +230,36 @@ function verifyPackageIntegrity(filesDir: string, fileMap: FileMap): void {
 function loadInstalledMap(): FileMap | null {
     try {
         if (!fs.existsSync(INSTALLED_MAP_PATH)) return null;
-        return JSON.parse(fs.readFileSync(INSTALLED_MAP_PATH, 'utf8')) as FileMap;
+        // 0.2.1/0.2.2 가 기록한 맵에는 tests/, public/ 등 사용자 파일이 들어 있다.
+        return keepFrameworkOwned(
+            JSON.parse(fs.readFileSync(INSTALLED_MAP_PATH, 'utf8')) as FileMap,
+        );
     } catch {
         return null;
     }
 }
 
 function computePlan(fileMap: FileMap, installedMap: FileMap | null): UpdatePlan {
-    const plan: UpdatePlan = { create: [], update: [], unchanged: [], remove: [] };
+    const plan: UpdatePlan = {
+        create: [],
+        update: [],
+        unchanged: [],
+        remove: [],
+        locallyModified: [],
+    };
 
     for (const [rel, entry] of Object.entries(fileMap)) {
         const target = path.join(PROJECT_ROOT, rel);
         const m = matchesEntry(target, entry); // null=미존재, true=동일, false=상이
         if (m === null) plan.create.push(rel);
-        else if (m === false) plan.update.push(rel);
-        else plan.unchanged.push(rel);
+        else if (m === false) {
+            plan.update.push(rel);
+            const installedEntry = installedMap?.[rel];
+            // 설치 기록이 없으면(첫 업데이트) 고친 파일인지 알 수 없으므로 고친 것으로 다룬다.
+            if (!installedEntry || !matchesEntry(target, installedEntry)) {
+                plan.locallyModified.push(rel);
+            }
+        } else plan.unchanged.push(rel);
     }
 
     // 삭제: 직전 설치 맵에는 있었으나 새 맵에 없는 파일.
@@ -251,6 +297,29 @@ function printPlan(plan: UpdatePlan): void {
     preview('To create', plan.create);
     preview('To update', plan.update);
     preview('To remove', plan.remove);
+
+    if (plan.locallyModified.length > 0) {
+        console.warn(
+            '\n   These files differ from the installed version (or it was not recorded) and will be OVERWRITTEN:',
+        );
+        plan.locallyModified.forEach((p) => console.warn(`     - ${p}`));
+        console.warn('   Your versions are kept in the backup folder.');
+    }
+}
+
+/** 이 버전이 요구하는 의존성과 프로젝트의 의존성 차이를 알린다. package.json 은 고치지 않는다. */
+function printDependencyDifferences(extractDir: string): void {
+    const requiredPath = path.join(extractDir, DEPENDENCIES_FILE);
+    if (!fs.existsSync(requiredPath)) return; // 0.2.10 이하가 만든 패키지
+    const differences = dependencyDifferences(
+        readDependencies(PACKAGE_JSON_PATH),
+        readDependencies(requiredPath),
+    );
+    if (differences.length === 0) return;
+    console.warn('\n   package.json is not updated automatically. This version was built with:');
+    differences.forEach(({ name, installed, required }) =>
+        console.warn(`     - ${name}: ${installed ?? '(not installed)'} -> ${required}`),
+    );
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -366,16 +435,15 @@ async function downloadJson(url: string, tempPath: string): Promise<any> {
 export async function performUpdate(options: UpdateOptions = {}): Promise<void> {
     const tempDir = path.join(UPDATER_DIR, 'temp-update');
     const extractDir = path.join(tempDir, 'extracted');
-    const backupDir = path.join(tempDir, 'backup');
+    const backupDir = path.join(BACKUPS_DIR, new Date().toISOString().replace(/[:.]/g, '-'));
     let targetVersion: string | null = null;
     let packageZip: string;
     let authoritativeMap: FileMap | null = null;
-    // 롤백이 불완전하면 백업을 보존해야 하므로 finally 의 정리를 막는다.
+    // 참이면 끝날 때 백업을 지우지 않는다(--keep-backup, 불완전한 롤백, 사용자가 고친 파일).
     let preserveBackup = !!options.keepBackup;
 
     fs.rmSync(tempDir, { recursive: true, force: true });
     fs.mkdirSync(extractDir, { recursive: true });
-    fs.mkdirSync(backupDir, { recursive: true });
 
     try {
         // 1) 패키지 확보: 로컬(--package) 또는 GitHub 최신 릴리스
@@ -429,15 +497,17 @@ export async function performUpdate(options: UpdateOptions = {}): Promise<void> 
             throw new Error('Invalid update package: files directory not found');
         }
         // 권위 맵이 없으면(로컬 모드) 패키지 내부 맵 사용.
-        const fileMap: FileMap = authoritativeMap ?? loadPackageFileMap(extractDir);
+        const packageMap: FileMap = authoritativeMap ?? loadPackageFileMap(extractDir);
 
         // 3) 경로 탈출 키 봉쇄 + 무결성 검증(권위 맵 기준)
-        assertMapContained(fileMap);
+        assertMapContained(packageMap);
+        const fileMap = selectApplicableEntries(packageMap);
         verifyPackageIntegrity(filesDir, fileMap);
 
         // 4) 계획 수립 + 출력
         const plan = computePlan(fileMap, loadInstalledMap());
         printPlan(plan);
+        printDependencyDifferences(extractDir);
         const empty =
             plan.create.length === 0 && plan.update.length === 0 && plan.remove.length === 0;
 
@@ -468,6 +538,10 @@ export async function performUpdate(options: UpdateOptions = {}): Promise<void> 
             }
         }
 
+        // 사용자가 고친 파일을 덮어썼다면 성공해도 백업을 지우지 않는다.
+        if (plan.locallyModified.length > 0) preserveBackup = true;
+        fs.mkdirSync(backupDir, { recursive: true });
+
         // 8) 적용(백업) + 실패 시 정확한 롤백
         const ops: AppliedOps = { created: [], backedUp: [], removed: [] };
         try {
@@ -493,9 +567,8 @@ export async function performUpdate(options: UpdateOptions = {}): Promise<void> 
         console.log('Restart your application to use the new version.');
         if (preserveBackup) console.log(`Backup kept at: ${backupDir}`);
     } finally {
-        if (!preserveBackup) {
-            fs.rmSync(tempDir, { recursive: true, force: true });
-        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (!preserveBackup) fs.rmSync(backupDir, { recursive: true, force: true });
     }
 }
 

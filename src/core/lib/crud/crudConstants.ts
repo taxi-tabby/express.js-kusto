@@ -15,6 +15,12 @@ export const DEFAULT_SOFT_DELETE_FIELD = 'deletedAt';
 /** index 페이지네이션 기본 페이지 크기 */
 export const DEFAULT_PAGE_SIZE = 10;
 
+/** `maxPageSize` 미지정 시 page[size] / page[limit] 의 상한 */
+export const DEFAULT_MAX_PAGE_SIZE = 1000;
+
+/** `maxAtomicOperations` 미지정 시 `/atomic` 한 요청의 작업 수 상한 */
+export const DEFAULT_MAX_ATOMIC_OPERATIONS = 100;
+
 /** 기본 CRUD 액션 (recover 제외) */
 export const CRUD_ACTIONS: readonly string[] = ['index', 'show', 'create', 'update', 'destroy'];
 

@@ -11,7 +11,11 @@ const origLog = console.log;
 console.error = () => {};
 console.log = () => {};
 
-const { parseMigrationName, validateMigrationTarget } = require('@/src/core/scripts/kusto-db-cli');
+const {
+    matchMigration,
+    parseMigrationName,
+    validateMigrationTarget,
+} = require('@/src/core/scripts/kusto-db-cli');
 
 process.argv = originalArgv;
 process.exit = originalExit;
@@ -38,5 +42,28 @@ describe('validateMigrationTarget', () => {
             errSpy.mockRestore();
             logSpy.mockRestore();
         }
+    });
+});
+
+describe('matchMigration', () => {
+    const migrations = [
+        '20240101000000_add_users_table',
+        '20240201000000_add_user',
+        '20240301000000_add_orders',
+    ];
+
+    it('이름이 정확히 같은 것을 부분 일치보다 먼저 고른다', () => {
+        expect(matchMigration(migrations, 'add_user')).toEqual(['20240201000000_add_user']);
+        expect(matchMigration(migrations, '20240201000000_add_user')).toEqual([
+            '20240201000000_add_user',
+        ]);
+    });
+
+    it('부분 이름이 하나에만 맞으면 그것을 고른다', () => {
+        expect(matchMigration(migrations, 'orders')).toEqual(['20240301000000_add_orders']);
+    });
+
+    it('여럿에 맞으면 고르지 않고 모두 돌려준다', () => {
+        expect(matchMigration(migrations, 'add_')).toEqual(migrations);
     });
 });

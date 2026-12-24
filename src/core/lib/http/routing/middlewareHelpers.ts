@@ -25,6 +25,17 @@ export type ValidatedMiddlewareHandlerFunction = (
 ) => Promise<any> | any;
 
 /**
+ * 던져진 값을 `next()` 에 넘겨도 반드시 오류로 읽히게 한다. Express 는 거짓 값을 "계속 진행",
+ * `'route'`/`'router'` 를 "건너뛰기" 로 읽으므로, `reject()` 한 가드의 값을 그대로 넘기면 뒤의
+ * 핸들러가 열린다.
+ */
+export function reasonOrError(reason: unknown): unknown {
+    return reason && reason !== 'route' && reason !== 'router'
+        ? reason
+        : new Error('Rejected without an error object');
+}
+
+/**
  * next 를 최대 한 번만 호출하도록 보장하는 가드.
  * async 래퍼에서 핸들러가 next() 를 호출한 뒤(또는 응답을 보낸 뒤) throw 하면
  * catch 의 next(error) 와 합쳐져 double-next 가 되는데, 이를 방지한다.
@@ -55,7 +66,7 @@ export function wrapMiddleware(handler: MiddlewareHandlerFunction): RequestHandl
             const injected = DependencyInjector.getInstance().getInjectedModules();
             await handler(req, res, safeNext, injected, repositoryManager, prismaManager);
         } catch (error) {
-            safeNext(error);
+            safeNext(reasonOrError(error));
         }
     };
 }
@@ -84,7 +95,7 @@ export function wrapValidatedMiddleware(
             );
             return result;
         } catch (error) {
-            safeNext(error);
+            safeNext(reasonOrError(error));
         }
     };
 }

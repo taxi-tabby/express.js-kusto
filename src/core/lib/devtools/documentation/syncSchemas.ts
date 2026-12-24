@@ -10,14 +10,17 @@ import {
     jsonApiRelationships,
     jsonApiErrorObject,
 } from '@lib/devtools/documentation/jsonApiSchemas';
+import { schemaName } from '@lib/devtools/documentation/jsonApiHelpers';
 import { enumToOpenApi } from '@lib/devtools/documentation/dmmfToOpenApi';
+import { prismaManager } from '@lib/data/database/prismaManager';
 import { log } from '@ext/winston';
 
 /**
  * 분석기 1개 → 모든 model 의 JSON:API 3변형 + enum 들을
  * DocumentationGenerator.registerSchema 로 등록.
  *
- * AUTO_DOCS off / production 에서는 즉시 return.
+ * 이름은 `CRUD()` 의 $ref 와 같은 규칙(`schemaName`)으로 정한다.
+ * AUTO_DOCS off / 개발 외 환경 에서는 즉시 return.
  */
 export function syncSchemasFromAnalyzer(
     analyzer: PrismaSchemaAnalyzer,
@@ -34,15 +37,13 @@ export function syncSchemasFromAnalyzer(
     }
 
     for (const model of models) {
-        DocumentationGenerator.registerSchema(model.name, jsonApiResource(model, enumValuesByName));
+        const name = schemaName(model.name);
+        DocumentationGenerator.registerSchema(name, jsonApiResource(model, enumValuesByName));
         DocumentationGenerator.registerSchema(
-            `${model.name}Attributes`,
+            `${name}Attributes`,
             jsonApiAttributes(model, enumValuesByName),
         );
-        DocumentationGenerator.registerSchema(
-            `${model.name}Relationships`,
-            jsonApiRelationships(model),
-        );
+        DocumentationGenerator.registerSchema(`${name}Relationships`, jsonApiRelationships(model));
     }
 
     log.Debug('Documentation schemas synced', {
@@ -50,6 +51,18 @@ export function syncSchemasFromAnalyzer(
         modelCount: models.length,
         enumCount: enumValuesByName.size,
     });
+}
+
+/** 연결된 모든 데이터베이스의 schema 를 등록한다. Schema API 가 꺼져 있어도 동작한다. */
+export function syncConnectedDatabases(): void {
+    for (const databaseName of prismaManager.getAvailableDatabases()) {
+        const client = prismaManager.getClientSync(databaseName);
+        syncSchemasFromAnalyzer(
+            PrismaSchemaAnalyzer.getInstance(client, databaseName),
+            databaseName,
+        );
+        registerJsonApiErrorSchema();
+    }
 }
 
 /**

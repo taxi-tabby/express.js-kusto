@@ -2,13 +2,12 @@
  * Primary key / ID 파서 헬퍼 모음
  *
  * ExpressRouter 의 CRUD 라우터에서 사용하는 순수(pure) ID 파싱 함수들을 모아둔 모듈.
- * 인스턴스 상태에 의존하지 않으며, 동작은 기존 ExpressRouter 정적/인스턴스 헬퍼와 byte-for-byte 동일하다.
+ * 인스턴스 상태에 의존하지 않으며, 실패는 던진 오류로 알린다(CRUD 는 400 으로 답한다).
  */
 
 /**
  * UUID 검증 정규식 (단일 출처 / SSOT).
- * lenient 규칙: 8-4-4-4-12 hex (RFC 버전/variant 비강제). crudHelpers.isValidUUID 와
- * crudRouteBuilder.parseRelationshipId 의 관계 ID 검증이 이 동일 규칙을 공유한다.
+ * lenient 규칙: 8-4-4-4-12 hex (RFC 버전/variant 비강제). 필터 값과 기본 키 검증이 이 규칙을 공유한다.
  */
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -36,11 +35,20 @@ export const parseString = (value: string): string => {
  * 정수 전용 파서 (검증 포함)
  */
 export const parseInt_ = (value: string): number => {
-    const parsed = parseInt(value, 10);
-    if (isNaN(parsed)) {
+    // parseInt 는 '12abc' 를 12 로 읽어 다른 행을 가리키게 한다 — 전체가 정수일 때만 받는다.
+    const parsed = /^[+-]?\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isSafeInteger(parsed)) {
         throw new Error(`Invalid integer format: ${value}`);
     }
     return parsed;
+};
+
+/** BigInt 기본 키 파서 (검증 포함) */
+export const parseBigInt = (value: string): bigint => {
+    if (!/^[+-]?\d+$/.test(value)) {
+        throw new Error(`Invalid integer format: ${value}`);
+    }
+    return BigInt(value);
 };
 
 /**
@@ -75,23 +83,26 @@ export const parseIdSmart = (id: string): any => {
     throw new Error(`Invalid ID format: '${id}' is not a valid UUID, number, or string identifier`);
 };
 
+/** 기본 키 필드에 대해 스키마에서 읽은 사실 */
+export interface PrimaryKeyFieldInfo {
+    type: string;
+    nativeType?: string;
+}
+
 /**
- * Primary key 타입을 자동으로 감지하고 적절한 파서를 반환하는 헬퍼
+ * 기본 키의 스키마 타입에 맞는 파서를 고른다.
+ * 스키마를 읽지 못했을 때만 필드 이름과 값의 모양으로 추정한다 — 추정은 String 키 '123' 을
+ * 숫자로 바꿔 조회를 깨뜨리므로 타입을 알면 쓰지 않는다.
  */
 export const getSmartPrimaryKeyParser = (
-    databaseName: string,
-    modelName: string,
     primaryKey: string,
+    field?: PrimaryKeyFieldInfo,
 ): ((value: string) => any) => {
-    // 간단한 타입 추론 로직
-    // 실제로는 Prisma 스키마나 메타데이터를 통해 판단할 수 있음
-    // 여기서는 일반적인 패턴을 기반으로 추론
-
-    // primaryKey 이름 기반 추론
-    if (primaryKey === 'uuid' || primaryKey.includes('uuid') || primaryKey.endsWith('_uuid')) {
-        return parseUuid;
+    if (field) {
+        if (field.nativeType === 'Uuid') return parseUuid;
+        if (field.type === 'Int') return parseInt_;
+        if (field.type === 'BigInt') return parseBigInt;
+        if (field.type === 'String') return parseString;
     }
-
-    // 기본적으로 스마트 파서 사용 (숫자인지 UUID인지 자동 판단)
-    return parseIdSmart;
+    return primaryKey.includes('uuid') ? parseUuid : parseIdSmart;
 };

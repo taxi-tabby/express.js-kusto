@@ -24,7 +24,9 @@ jest.mock('@lib/data/database/repositoryManager', () => ({
 }));
 jest.mock('@lib/data/di/kustoManager', () => ({ kustoManager: {} }));
 
-import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
+import { assertPagination } from '@lib/crud/crudRouteBuilder';
+import { formatCrudError, sendCrudError } from '@lib/crud/crudErrorResponse';
+import { assertResource } from '@lib/crud/crudWrites';
 import { CrudQueryParser } from '@lib/crud/crudHelpers';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { globalErrorMiddleware } from '@lib/http/routing/frameworkMiddleware';
@@ -42,6 +44,15 @@ function fakeRes() {
         },
     };
     return { res, out };
+}
+
+function thrownBy(run: () => unknown): unknown {
+    try {
+        run();
+    } catch (error) {
+        return error;
+    }
+    throw new Error('expected an error');
 }
 
 const req = { path: '/items', method: 'GET', query: {} } as any;
@@ -66,10 +77,8 @@ class PrismaClientValidationError extends Error {
 
 describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한다', () => {
     const before = process.env.NODE_ENV;
-    let builder: any;
     beforeEach(() => {
         process.env.NODE_ENV = 'production';
-        builder = new CrudRouteBuilder({} as any);
     });
     afterEach(() => {
         process.env.NODE_ENV = before;
@@ -77,8 +86,11 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
 
     it('page[size] 누락은 그 문장 그대로 — 내부 meta 는 여전히 없다', () => {
         const { res, out } = fakeRes();
-        const stopped = builder.validateIndexPagination(req, res, { page: { number: 1 } });
-        expect(stopped).toBe(true);
+        sendCrudError(
+            res,
+            thrownBy(() => assertPagination({ number: 1 }, 1000)),
+            req,
+        );
         expect(out.status).toBe(400);
         const e = out.body.errors[0];
         expect(e.detail).toBe('page[size] parameter is required and must be greater than 0');
@@ -89,20 +101,22 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
 
     it('페이지네이션 미지정도 그 문장 그대로', () => {
         const { res, out } = fakeRes();
-        builder.validateIndexPagination(req, res, {});
+        sendCrudError(
+            res,
+            thrownBy(() => assertPagination(undefined, 1000)),
+            req,
+        );
         expect(out.body.errors[0].detail).toMatch(/^Pagination is required/);
     });
 
     it('리소스 id 와 URL id 불일치는 그 문장 그대로', () => {
         const { res, out } = fakeRes();
-        const invalid = builder.validateJsonApiResource(
-            { type: 'items', id: 'a', attributes: {} },
-            'items',
-            { ...req, method: 'PATCH', params: { id: 'b' } },
+        const resource = { type: 'items', id: 'a', attributes: {} };
+        sendCrudError(
             res,
-            true,
+            thrownBy(() => assertResource(resource, 'b')),
+            req,
         );
-        expect(invalid).toBe(false);
         expect(out.status).toBe(400);
         expect(out.body.errors[0].detail).toBe('Resource id "a" does not match URL id "b"');
     });
@@ -110,7 +124,7 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
     it('CrudQueryParser 가 지은 잘못된 필터(INVALID_FILTER → 400)는 그 문장 그대로', () => {
         const { res, out } = fakeRes();
         const err = (CrudQueryParser as any).invalidFilterError('age', 'gt');
-        builder.sendMappedCrudError(res, err, req);
+        sendCrudError(res, err, req);
         expect(out.status).toBe(400);
         expect(out.body.errors[0].detail).toBe(
             'Invalid filter value for field "age" (operator "gt"): value failed validation',
@@ -126,7 +140,7 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
             thrown = e;
         }
         const { res, out } = fakeRes();
-        builder.sendMappedCrudError(res, thrown, req);
+        sendCrudError(res, thrown, req);
         expect(out.status).toBe(400);
         expect(out.body.errors[0].detail).toBe('Include path not allowed: "secret"');
     });
@@ -135,7 +149,7 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
         const { res, out } = fakeRes();
         const err: any = new Error('internal host db-1:5432 unreachable');
         err.statusCode = 400;
-        builder.sendMappedCrudError(res, err, req);
+        sendCrudError(res, err, req);
         expect(out.status).toBe(400);
         expect(out.body.errors[0].detail).toBe('Bad Request');
         expect(JSON.stringify(out.body)).not.toMatch(/db-1|5432|unreachable/);
@@ -143,7 +157,7 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
 
     it('statusCode 없는 순수 Error 가 CRUD 4xx 경로(관계 처리 422)에 닿아도 가린다', () => {
         const err = new Error('relation lookup failed on host db-1:5432');
-        const body = builder.formatJsonApiError(err, 'INVALID_RELATIONSHIP', 422, '/items');
+        const body = formatCrudError(err, 'INVALID_RELATIONSHIP', 422, '/items');
         expect(body.errors[0].detail).toBe('Unprocessable Entity');
         expect(JSON.stringify(body)).not.toMatch(/db-1|5432/);
     });
@@ -154,13 +168,13 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
             422,
             'INVALID_RELATIONSHIP',
         );
-        const body = builder.formatJsonApiError(err, 'INVALID_RELATIONSHIP', 422, '/items');
+        const body = formatCrudError(err, 'INVALID_RELATIONSHIP', 422, '/items');
         expect(body.errors[0].detail).toBe('Invalid relationship data: missing id in author');
     });
 
     it('Prisma 예외에서 온 4xx(P2002 → 409)는 가린다 — 제약/필드 이름이 문장에 있다', () => {
         const { res, out } = fakeRes();
-        builder.sendMappedCrudError(
+        sendCrudError(
             res,
             new PrismaClientKnownRequestError(
                 'Unique constraint failed on the fields: (`email`)',
@@ -176,7 +190,7 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
 
     it('PrismaClientValidationError(→ 400)도 가린다 — 스키마 구조가 문장에 있다', () => {
         const { res, out } = fakeRes();
-        builder.sendMappedCrudError(
+        sendCrudError(
             res,
             new PrismaClientValidationError('Unknown argument `secretColumn`. Available options …'),
             req,
@@ -190,7 +204,7 @@ describe('운영의 CRUD 4xx — 프레임워크가 지은 문장은 유지한�
         const { res, out } = fakeRes();
         const err: any = new Error('Hook execution failed: tenant lookup returned null');
         err.statusCode = 500;
-        builder.sendMappedCrudError(res, err, req);
+        sendCrudError(res, err, req);
         expect(out.status).toBe(500);
         expect(out.body.errors[0].detail).toBe('Internal server error');
     });
@@ -254,12 +268,11 @@ describe('운영의 CRUD 훅 — HttpRejection 은 그 상태·코드·문장으
         expect(res.body.errors[0].detail).toBe('This item is closed');
     });
 
-    it('sendMappedCrudError: HttpRejection 5xx 는 상태는 유지하되 문장은 가린다', () => {
+    it('sendCrudError: HttpRejection 5xx 는 상태는 유지하되 문장은 가린다', () => {
         const { HttpRejection } = require('@lib/http/errors/httpRejection');
         process.env.NODE_ENV = 'production';
-        const builder: any = new CrudRouteBuilder({} as any);
         const { res, out } = fakeRes();
-        builder.sendMappedCrudError(res, new HttpRejection(503, 'UPSTREAM_DOWN', 'db-1 down'), req);
+        sendCrudError(res, new HttpRejection(503, 'UPSTREAM_DOWN', 'db-1 down'), req);
         expect(out.status).toBe(503);
         expect(out.body.errors[0].code).toBe('UPSTREAM_DOWN');
         expect(out.body.errors[0].detail).toBe('Internal server error');

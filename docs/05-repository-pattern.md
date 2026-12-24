@@ -104,7 +104,7 @@ export default class ItemRepository extends BaseRepository<'product'> {
 | `$transaction()` | `public async` | 고급 트랜잭션 처리 (재시도, 모니터링) | `await this.$transaction(async (tx) => {...})` |
 | `$createDistributedOperation()` | `public` | 타입 안전한 분산 트랜잭션 작업 객체 생성 헬퍼 | `this.$createDistributedOperation('user', operation)` |
 | `$runDistributedTransaction()` | `public async` | 분산 트랜잭션 실행, 실패 시 자동 롤백 처리 (⚠️ 사용 권장하지 않음) | `await this.$runDistributedTransaction(operations)` |
-| `$batchOperation()` | `public async` | 배치 작업 처리 | `await this.$batchOperation(items, processor)` |
+| `$batchOperation()` | `public async` | 작업 함수 배열을 `batchSize`(기본 100) 개씩 묶어 묶음마다 트랜잭션 하나로 실행 | `await this.$batchOperation(items.map((item) => (tx) => tx.item.create({ data: item })), 50)` |
 
 #### `$transaction()` 에러 전달과 `isExpectedError`
 
@@ -116,6 +116,38 @@ export default class ItemRepository extends BaseRepository<'product'> {
 await this.$transaction(async (tx) => { /* ... throw new DomainRejected(...) */ }, {
     isExpectedError: (e) => e instanceof DomainRejected,
 });
+```
+
+`isExpectedError` 자체가 던져도 호출부는 원본 에러를 받습니다(그 에러는 `log.Error` 로 기록됩니다).
+
+#### 자동 재시도 규칙
+
+**연결 오류 (`this.client` 가 자동 처리).** 다시 보내도 두 번 반영되지 않는 경우만 재연결 후 최대 3회 재시도합니다.
+
+| 상황 | 읽기 (`find*`, `count`, `aggregate`, `groupBy`) | 쓰기, 원시 쿼리 | `$transaction(callback)` |
+|---|---|---|---|
+| 서버에 닿지 못함 (`P1001`, `P2024`, `ECONNREFUSED` 등) | 재시도 | 재시도 | 콜백 시작 전이면 재시도 |
+| 보낸 뒤 끊김 (`P1017`, `P1008`, `ECONNRESET` 등) | 재시도 | **재시도 안 함** | **재시도 안 함** |
+
+두 번째 줄의 쓰기 오류는 서버에 이미 반영됐을 수 있습니다. 다시 보내려면 앱에서 유니크 키나 멱등 키로 먼저 확인하세요.
+
+**트랜잭션 충돌 (`retryAttempts` 로 옵트인).** `$transaction(cb, { retryAttempts: 3 })` 은 롤백이 확정된 실패만 다시 실행합니다: 직렬화 실패와 데드락(`P2034`, SQLSTATE `40001`/`40P01`), 락 대기 초과(`55P03`), 트랜잭션 제한 시간 초과(`P2028`). 콜백이 던진 업무 에러는 문구에 "timeout" 이나 "connection" 이 있어도 다시 실행하지 않습니다.
+
+#### 배열 `$transaction([...])`
+
+`this.client.$transaction([this.client.user.create(...), this.client.post.create(...)])` 은 한 트랜잭션으로 실행됩니다. 쿼리는 `$transaction` 호출과 **같은 동기 구간에서** 만드세요. 만든 뒤 다른 `await` 를 거치면 쿼리가 먼저 단독으로 시작하고, `$transaction` 은 다시 실행하지 않고 오류를 냅니다. 중간에 `await` 가 필요하면 콜백 형태를 쓰세요.
+
+#### `$batchOperation()` 의 실패 처리
+
+묶음마다 따로 커밋하므로 전체가 하나의 트랜잭션은 아닙니다. 중간 묶음이 실패하면 앞 묶음은 이미 커밋돼 있고, 던져진 에러에 `completedCount`(커밋된 작업 수)와 `completedResults` 가 붙습니다. `batchSize` 는 1 이상의 정수여야 하며 아니면 `RangeError` 를 던집니다.
+
+```typescript
+try {
+    await this.$batchOperation(operations, 50);
+} catch (error) {
+    const rest = operations.slice((error as { completedCount?: number }).completedCount ?? 0);
+    // rest 만 다시 실행하거나 기록한다
+}
 ```
 
 #### 분산 트랜잭션 제약사항

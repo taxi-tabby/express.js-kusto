@@ -1,3 +1,4 @@
+import { multipartBody } from '@lib/devtools/documentation/multipartBody';
 import { buildOpenApiDocument } from '@lib/devtools/documentation/openApiBuilder';
 import { snapshotEnv } from '@tests/_setup/env-fixture';
 
@@ -336,6 +337,71 @@ describe('openApiBuilder', () => {
                 doc.paths['/x']?.get?.responses['200']?.content?.['application/vnd.api+json']
                     ?.schema;
             expect(resSchema).toEqual({ $ref: '#/components/schemas/User' });
+        });
+    });
+
+    describe('경로 파라미터', () => {
+        const build = (route: any) =>
+            buildOpenApiDocument({ routes: [route], schemas: {}, env: {}, packageJson: {} });
+
+        it('선언하지 않은 폴더 파라미터도 문서에 나온다', () => {
+            const spec = build({
+                method: 'GET',
+                path: '/users/:userId/posts/:postId',
+                parameters: {
+                    params: { postId: { type: 'uuid' }, stray: { type: 'string' } },
+                },
+            });
+            expect(spec.paths['/users/{userId}/posts/{postId}']?.get?.parameters).toEqual([
+                { name: 'userId', in: 'path', required: true, schema: { type: 'string' } },
+                {
+                    name: 'postId',
+                    in: 'path',
+                    required: true,
+                    schema: { type: 'string', format: 'uuid' },
+                },
+            ]);
+        });
+
+        it('multipart 라우트는 요청만 multipart/form-data 이고 응답은 JSON 이다', () => {
+            const spec = build({
+                method: 'POST',
+                path: '/upload',
+                contentType: 'multipart',
+                parameters: {
+                    body: multipartBody([
+                        { name: 'avatar', maxCount: 1 },
+                        { name: 'photos', maxCount: 3 },
+                    ]),
+                },
+            });
+            const operation = spec.paths['/upload']?.post;
+            expect(operation?.requestBody?.content).toEqual({
+                'multipart/form-data': {
+                    schema: {
+                        type: 'object',
+                        properties: {
+                            avatar: { type: 'string', format: 'binary' },
+                            photos: {
+                                type: 'array',
+                                items: { type: 'string', format: 'binary' },
+                                maxItems: 3,
+                            },
+                        },
+                    },
+                },
+            });
+            expect(Object.keys(operation?.responses['200']?.content ?? {})).toEqual([
+                'application/json',
+            ]);
+        });
+
+        it('필드 이름을 정하지 않은 업로드(ANY)는 모든 필드에 파일을 받는다', () => {
+            expect(multipartBody()).toEqual({
+                type: 'object',
+                properties: {},
+                additionalProperties: { type: 'string', format: 'binary' },
+            });
         });
     });
 });

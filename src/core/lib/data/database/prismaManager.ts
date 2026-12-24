@@ -4,13 +4,16 @@
 // import { PrismaClient } from '@prisma/client'; // Removed - using dynamic imports instead
 import * as fs from 'fs';
 import * as path from 'path';
-import { config } from 'dotenv';
 import { log } from '@ext/winston';
 import {
     PrismaManagerWrapOverloads,
     PrismaManagerClientOverloads,
 } from '@lib/types/generated-db-types';
+import { loadEnvFiles } from '@lib/config/envFiles';
 import { buildFieldTypeMapFromSchema, FieldTypeInfo } from '@lib/data/database/fieldTypeMap';
+import { parsePrismaSchema } from '@lib/data/database/prismaSchemaParser';
+import { resolveDatabaseUrl } from '@lib/data/database/databaseUrl';
+import { createReconnectingClient } from '@lib/data/database/reconnectingClient';
 
 /**
  * 폴더명을 환경변수명으로 변환.
@@ -23,8 +26,6 @@ import { buildFieldTypeMapFromSchema, FieldTypeInfo } from '@lib/data/database/f
  *   - `'default'` → `'DEFAULT__KUSTO_RDB_URL'`
  *   - `'myDatabase'` → `'MY_DATABASE__KUSTO_RDB_URL'`
  *   - `'user_account'` → `'USER_ACCOUNT__KUSTO_RDB_URL'`
- *
- * `getDatabaseUrl` 의 inline 로직과 동일하다 (Prisma 7 fallback 경로).
  *
  * 실제 구현은 의존성 없는 단일 출처 모듈 `./dbNaming` 에 있고 여기서 re-export 한다.
  * (CLI 와의 중복 제거 — 기존 `@lib/prismaManager` import 호환을 위해 re-export 유지)
@@ -79,12 +80,74 @@ function getDistDbBasePath(cwd: string = process.cwd()): string {
 
 /**
  * Base directory holding app database folders (`<base>/<name>/`), dist-aware. The webpack build
- * copies `src/app/db/**` to `dist/src/app/db/**`, so a bundled (dist-only) runtime discovers and
- * validates DBs under `dist/`; the dev source tree uses `src/app/db`. SINGLE SOURCE for every DB
- * folder/schema/client path resolution in this module.
+ * copies `src/app/db/**` to `<dist>/src/app/db/**`. Inside the bundle that folder is found from the
+ * bundle's own location (`__dirname`), not from the working directory: `node /app/dist/server.js` or
+ * a Docker `WORKDIR /app/dist` must find the same databases. A production run of the source tree
+ * with a built `dist/server.js` uses `<cwd>/dist`; otherwise `src/app/db`. SINGLE SOURCE for every
+ * DB folder/schema/client path resolution in this module.
  */
-export function getAppDbBasePath(cwd: string = process.cwd()): string {
+export function getAppDbBasePath(
+    cwd: string = process.cwd(),
+    bundleDir: string = __dirname,
+): string {
+    if (process.env.WEBPACK_BUILD === 'true') return path.join(bundleDir, 'src', 'app', 'db');
     return isBundledRuntime(cwd) ? getDistDbBasePath(cwd) : path.join(cwd, 'src', 'app', 'db');
+}
+
+/** 연결 확인용 쿼리 하나를 기다리는 한도. */
+const PING_TIMEOUT_MS = 3000;
+/** 응답이 늦어 교체한 클라이언트를 닫기 전에 두는 시간. */
+const RETIRE_DELAY_MS = 60000;
+/** `getCachedHealth()` 결과를 다시 쓰는 시간 — 프로브가 몰려도 DB 에는 쿼리 하나만 간다. */
+const HEALTH_CACHE_MS = 5000;
+
+/**
+ * `SELECT 1` 로 실제 연결을 확인한다. pg 어댑터의 `$connect()` 는 풀만 만들고 서버에 접속하지
+ * 않으므로, 성공했다고 해서 DB 에 닿는다는 뜻이 아니다.
+ */
+class PingTimeoutError extends Error {}
+
+async function pingClient(client: any): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        await Promise.race([
+            client.$queryRawUnsafe('SELECT 1'),
+            new Promise((_, reject) => {
+                timer = setTimeout(
+                    () =>
+                        reject(
+                            new PingTimeoutError(
+                                `Database ping timed out after ${PING_TIMEOUT_MS}ms`,
+                            ),
+                        ),
+                    PING_TIMEOUT_MS,
+                );
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** 버리는 클라이언트를 닫는다. 응답 없는 서버를 기다리지 않도록 호출부는 await 하지 않는다. */
+function discardClient(client: any, databaseName: string): void {
+    void Promise.resolve(client.$disconnect()).catch((error: unknown) =>
+        log.Debug(`Failed to close a discarded client: ${databaseName}`, { error }),
+    );
+}
+
+const isModuleMissing = (error: any, packageName: string): boolean =>
+    (error?.code === 'MODULE_NOT_FOUND' || error?.code === 'ERR_MODULE_NOT_FOUND') &&
+    String(error?.message).includes(packageName);
+
+export interface DatabaseHealth {
+    overall: 'healthy' | 'degraded' | 'unhealthy';
+    databases: Array<{
+        name: string;
+        status: 'healthy' | 'unhealthy' | 'not-connected';
+        responseTime?: number;
+        error?: string;
+    }>;
 }
 
 /**
@@ -99,6 +162,10 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
     private initialized: boolean = false;
     private reconnectionAttempts: Map<string, number> = new Map();
     private reconnectionCooldowns: Map<string, number> = new Map(); // 쿨다운 타임스탬프
+    private reconnections: Map<string, Promise<boolean>> = new Map(); // 진행 중인 재연결 (DB 당 하나)
+    private retiring: Map<any, NodeJS.Timeout> = new Map(); // 교체됐지만 아직 닫지 않은 클라이언트
+    private unreachable: Set<string> = new Set(); // 마지막 확인에서 응답하지 않은 DB
+    private cachedHealth: { expiresAt: number; result: Promise<DatabaseHealth> } | undefined;
     private readonly MAX_RECONNECTION_ATTEMPTS = 3;
     private readonly RECONNECTION_COOLDOWN_MS = 30000; // 30초 쿨다운
 
@@ -106,39 +173,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
      * Private constructor to enforce singleton pattern
      */
     private constructor() {
-        // Load environment variables when PrismaManager is created
-        this.loadEnvironmentVariables();
-    }
-
-    /**
-     * Load environment variables using the same logic as webpack config
-     */
-    private loadEnvironmentVariables(): void {
-        log.Debug('Loading environment variables...');
-
-        // 기본 .env 파일 로드
-        const defaultEnvPath = path.resolve(process.cwd(), '.env');
-        if (fs.existsSync(defaultEnvPath)) {
-            log.Debug(`Loading default .env file: ${defaultEnvPath}`);
-            config({ path: defaultEnvPath });
-        }
-
-        // NODE_ENV 기반 환경별 파일 로드
-        const nodeEnv = process.env.NODE_ENV || 'development';
-        let envSpecificPath = null;
-
-        if (nodeEnv === 'development') {
-            envSpecificPath = path.resolve(process.cwd(), '.env.dev');
-        } else if (nodeEnv === 'production') {
-            envSpecificPath = path.resolve(process.cwd(), '.env.prod');
-        }
-
-        if (envSpecificPath && fs.existsSync(envSpecificPath)) {
-            log.Debug(`Loading environment-specific file: ${envSpecificPath}`);
-            config({ path: envSpecificPath, override: true });
-        } else if (envSpecificPath) {
-            log.Warn(`Environment-specific file not found: ${envSpecificPath}`);
-        }
+        loadEnvFiles();
     }
 
     /**
@@ -161,8 +196,8 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             return;
         }
 
-        // Load environment variables first
-        this.loadEnvironmentVariables();
+        loadEnvFiles();
+        this.cachedHealth = undefined;
 
         const dbPath = getAppDbBasePath();
 
@@ -173,9 +208,11 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
 
         if (folders.length === 0) {
             this.initialized = true;
-            log.Info(
-                'No databases configured (DB base path absent or empty) — running without a database.',
-            );
+            if (fs.existsSync(dbPath)) {
+                log.Info('No databases configured; running without a database.');
+            } else {
+                log.Warn('Database folder not found; running without a database.', { dbPath });
+            }
             return;
         }
 
@@ -189,7 +226,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             try {
                 await this.processDatabaseFolder(folderName, dbPath);
             } catch (error) {
-                log.Error(`Failed to process database folder '${folderName}':`, error);
+                log.Error(`Failed to process database folder '${folderName}'`, { error });
                 // Continue with other databases instead of failing completely
             }
         }
@@ -197,7 +234,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
         this.initialized = true;
 
         // 간소화된 초기화 로그
-        const connectedCount = this.databases.size;
+        const connectedCount = this.getStatus().connectedDatabases;
         const totalCount = folders.length;
 
         if (connectedCount === 0) {
@@ -244,8 +281,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
 
             if (isWebpackBuild) {
                 // In webpack build/production environment
-                const distClientPath = path.join(getDistDbBasePath(), folderName, 'client');
-                const clientIndexPath = path.join(distClientPath, 'index.js');
+                const clientIndexPath = path.join(folderPath, 'client', 'index.js');
 
                 // Check if built client exists
                 if (!fs.existsSync(clientIndexPath)) {
@@ -275,22 +311,10 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                     }
 
                     log.Debug(`Successfully loaded Prisma client for ${folderName} from dist path`);
-                } catch (requireError: any) {
-                    log.Error(
-                        `Failed to load Prisma client from dist for ${folderName}:`,
-                        requireError,
+                } catch (error) {
+                    throw new Error(
+                        `Failed to load Prisma client for ${folderName} from ${clientIndexPath}: ${error instanceof Error ? error.message : String(error)}`,
                     );
-
-                    // Fallback: Try to load from source (for development in production mode)
-                    log.Debug(`Attempting fallback to source client for ${folderName}...`);
-                    const clientPath = path.join(folderPath, 'client');
-                    if (fs.existsSync(path.join(clientPath, 'index.js'))) {
-                        clientModule = await import(clientPath);
-                        DatabasePrismaClient = clientModule.PrismaClient;
-                        log.Debug(`Fallback successful for ${folderName}`);
-                    } else {
-                        throw requireError;
-                    }
                 }
             } else {
                 // Development environment - enhanced client loading with cache clearing
@@ -368,10 +392,10 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                         `Successfully loaded Prisma client for ${folderName} from development path`,
                     );
                 } catch (importError: any) {
-                    log.Error(
-                        `Failed to load Prisma client from development path for ${folderName}:`,
-                        importError,
-                    );
+                    log.Error(`Failed to load Prisma client for ${folderName}`, {
+                        clientPath,
+                        error: importError,
+                    });
 
                     // Try fallback to dist path if exists (development with build)
                     const distClientPath = path.join(getDistDbBasePath(), folderName, 'client');
@@ -415,55 +439,37 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             // Store the client type constructor for type information
             this.clientTypes.set(folderName, DatabasePrismaClient);
 
-            // Check if database URL is available
-            let connectionUrl;
-            try {
-                connectionUrl = this.getDatabaseUrl(folderName);
-            } catch (urlError) {
-                log.Error(`Database URL not configured for ${folderName}:`, urlError);
-                throw urlError;
-            }
+            const connectionUrl = this.getDatabaseUrl(folderName);
 
             // Create Prisma client instance with provider-specific driver adapter
             const clientOptions = await this.buildClientOptions(folderName, connectionUrl);
             const prismaClient = new DatabasePrismaClient(clientOptions);
 
-            // Test the connection with retry logic (maxAttempts=3, flat 1s delay)
-            await this.connectWithRetry(prismaClient, folderName, 3);
-
-            // Store the client instance with its original prototype and type information
+            // 서버가 지금 응답하지 않아도 클라이언트는 등록한다. CRUD() 가 라우트 등록 시점에
+            // getWrap() 을 부르고, DB 가 돌아오면 같은 클라이언트가 다시 접속한다.
             this.databases.set(folderName, prismaClient);
             this.configs.set(folderName, {
                 name: folderName,
                 schemaPath,
                 isGenerated: true,
             });
-
-            // Initialize reconnection state
             this.reconnectionAttempts.set(folderName, 0);
             this.reconnectionCooldowns.delete(folderName);
+
+            await this.connectOnBoot(prismaClient, folderName);
 
             // Dynamically extend the DatabaseClientMap interface with the actual client type
             this.extendDatabaseClientMap(folderName, DatabasePrismaClient);
 
             // Dynamically create getter methods for this database
             this.createDynamicMethods(folderName);
-
-            // 개발 환경에서만 성공 로그 출력
-            if (process.env.NODE_ENV === 'development') {
-                log.Debug(`Connected to database: ${folderName}`);
-            }
         } catch (error) {
-            log.Error(`Failed to connect to database ${folderName}:`, error);
-
             // Store failed config for reference
             this.configs.set(folderName, {
                 name: folderName,
                 schemaPath,
-                isGenerated: true, // We know it's generated, just connection failed
+                isGenerated: true, // We know it's generated, just the setup failed
             });
-
-            // Don't throw the error, let the application continue
             throw error;
         }
     }
@@ -512,138 +518,65 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
         }
     }
 
-    /**
-     * Read the datasource provider from schema.prisma for a given database folder
-     */
-    private getSchemaProvider(folderName: string): string {
-        try {
-            const schemaPath = path.join(getAppDbBasePath(), folderName, 'schema.prisma');
-            const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
-            // datasource 블록 내의 provider 값만 추출
-            const dsBlock = schemaContent.match(/datasource\s+\w+\s*{([\s\S]*?)}/m);
-            // 캡처 그룹은 매치 시 항상 문자열 — undefined 검사는 타입 좁히기용.
-            if (dsBlock && dsBlock[1] !== undefined) {
-                const providerMatch = dsBlock[1].match(/provider\s*=\s*["']([^"']+)["']/);
-                if (providerMatch && providerMatch[1] !== undefined) return providerMatch[1];
-            }
-        } catch (error: any) {
-            // schema.prisma 파싱 실패 시 잘못된 driver adapter 가 선택될 수 있음 — 가시화.
-            log.Warn(
-                `Failed to parse schema.prisma provider, falling back to 'postgresql': ${folderName}`,
-                { message: error?.message },
-            );
-        }
-        return 'postgresql';
+    private readSchema(folderName: string): string {
+        return fs.readFileSync(path.join(getAppDbBasePath(), folderName, 'schema.prisma'), 'utf-8');
     }
 
     /**
      * Create a driver adapter based on the schema provider.
-     * Dynamically imports the adapter package only when needed.
-     * Returns null for providers that don't require an adapter (e.g. sqlite).
+     * Prisma 7 needs a driver adapter for every provider; the package is imported only when used.
      */
-    private async createDriverAdapter(
-        folderName: string,
-        connectionUrl: string,
-    ): Promise<any | null> {
-        const provider = this.getSchemaProvider(folderName);
-
-        switch (provider) {
-            case 'postgresql':
-            case 'postgres': {
-                try {
+    private async createDriverAdapter(folderName: string, connectionUrl: string): Promise<any> {
+        const provider = parsePrismaSchema(this.readSchema(folderName)).datasource?.provider;
+        let packageName = '';
+        try {
+            switch (provider) {
+                case 'postgresql':
+                case 'postgres': {
+                    packageName = '@prisma/adapter-pg';
                     const { PrismaPg } = await import('@prisma/adapter-pg');
                     return new PrismaPg({ connectionString: connectionUrl });
-                } catch {
-                    throw new Error(
-                        `'@prisma/adapter-pg' 패키지가 필요합니다.\n` +
-                            `  npm install @prisma/adapter-pg`,
-                    );
+                }
+                case 'mysql': {
+                    packageName = '@prisma/adapter-mariadb';
+                    const { PrismaMariaDb } = await import('@prisma/adapter-mariadb' as string);
+                    return new PrismaMariaDb(connectionUrl);
+                }
+                case 'sqlite': {
+                    packageName = '@prisma/adapter-better-sqlite3';
+                    const { PrismaBetterSqlite3 } = await import('@prisma/adapter-better-sqlite3');
+                    return new PrismaBetterSqlite3({ url: connectionUrl });
                 }
             }
-            case 'mysql': {
-                try {
-                    const { PrismaMysql } = await import('@prisma/adapter-mysql' as string);
-                    return new PrismaMysql({ connectionString: connectionUrl });
-                } catch {
-                    throw new Error(
-                        `'@prisma/adapter-mysql' 패키지가 필요합니다.\n` +
-                            `  npm install @prisma/adapter-mysql`,
-                    );
-                }
-            }
-            case 'sqlite':
-                // SQLite는 어댑터 없이 직접 연결
-                return null;
-            default:
-                log.Warn(
-                    `Unknown provider '${provider}' for ${folderName}, attempting connection without adapter`,
-                );
-                return null;
+        } catch (error) {
+            if (!isModuleMissing(error, packageName)) throw error;
+            throw new Error(
+                `Database '${folderName}' (${provider}) needs the '${packageName}' package. Run: npm install ${packageName}`,
+            );
         }
+        throw new Error(
+            `Database '${folderName}' has unsupported datasource provider '${provider ?? 'none'}'. Supported: postgresql, mysql, sqlite`,
+        );
     }
 
-    /**
-     * Get database URL by parsing schema.prisma file to extract environment variable
-     * Supports both Prisma 6 (url in schema) and Prisma 7 (url in prisma.config.ts) formats
-     */
+    /** 스키마와 환경변수에서 접속 주소를 정한다. 규칙은 {@link resolveDatabaseUrl} 하나에 있다. */
     private getDatabaseUrl(folderName: string): string {
-        try {
-            const schemaPath = path.join(getAppDbBasePath(), folderName, 'schema.prisma');
-            const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
-
-            // Parse the schema to extract the env variable name (Prisma 6 format)
-            const urlMatch = schemaContent.match(/url\s*=\s*env\("([^"]+)"\)/);
-
-            let envVarName: string;
-            if (urlMatch && urlMatch[1]) {
-                // Prisma 6 format: url = env("DEFAULT_URL")
-                envVarName = urlMatch[1];
-            } else {
-                // Prisma 7 format: url is provided via CLI --url option
-                // Use folder name convention to determine env variable
-                // Convert folder name to env variable: default -> DEFAULT__KUSTO_RDB_URL, myDatabase -> MY_DATABASE__KUSTO_RDB_URL
-                envVarName = folderNameToEnvVarName(folderName);
-            }
-
-            const url = process.env[envVarName];
-
-            if (!url) {
-                throw new Error(
-                    `Environment variable ${envVarName} not found for database ${folderName}`,
-                );
-            }
-
-            return url;
-        } catch (error) {
-            log.Error(`Failed to get database URL for ${folderName}:`, error);
+        const { envVarName, origin, url } = resolveDatabaseUrl(
+            this.readSchema(folderName),
+            folderName,
+        );
+        if (!url) {
             throw new Error(
-                `Failed to get database URL for ${folderName}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+                `Environment variable ${envVarName} not found for database ${folderName}`,
             );
         }
-    }
-
-    /**
-     * Get datasource name from schema.prisma file
-     */
-    private getDatasourceName(folderName: string): string {
-        try {
-            const schemaPath = path.join(getAppDbBasePath(), folderName, 'schema.prisma');
-            const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
-
-            // Parse the schema to extract the datasource name
-            const datasourceMatch = schemaContent.match(/datasource\s+(\w+)\s*{/);
-
-            if (!datasourceMatch || !datasourceMatch[1]) {
-                throw new Error(`Could not parse datasource name from schema for ${folderName}`);
-            }
-
-            return datasourceMatch[1];
-        } catch (error) {
-            log.Error(`Failed to get datasource name for ${folderName}:`, error);
-            throw new Error(
-                `Failed to get datasource name for ${folderName}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        if (origin === 'commented-url') {
+            log.Warn(
+                `Database '${folderName}' uses ${envVarName} from a commented-out url line in schema.prisma; this fallback will be removed`,
+                { useInstead: folderNameToEnvVarName(folderName) },
             );
         }
+        return url;
     }
 
     /**
@@ -654,36 +587,11 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
         provider: string;
         connected: boolean;
     }> {
-        const providers: Array<{
-            database: string;
-            provider: string;
-            connected: boolean;
-        }> = [];
-
-        for (const config of this.getAllConfigs()) {
-            try {
-                // Read schema.prisma to get provider
-                const schemaPath = path.join(getAppDbBasePath(), config.name, 'schema.prisma');
-                const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
-                const providerMatch = schemaContent.match(/provider\s*=\s*["']([^"']+)["']/);
-
-                const provider = providerMatch?.[1] ?? 'unknown';
-
-                providers.push({
-                    database: config.name,
-                    provider: provider,
-                    connected: this.isConnected(config.name),
-                });
-            } catch (_error) {
-                providers.push({
-                    database: config.name,
-                    provider: 'unknown',
-                    connected: this.isConnected(config.name),
-                });
-            }
-        }
-
-        return providers;
+        return this.getAllConfigs().map(({ name }) => ({
+            database: name,
+            provider: this.getProviderForDatabase(name),
+            connected: this.isReachable(name),
+        }));
     }
 
     /**
@@ -703,14 +611,12 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
         }
 
         try {
-            const schemaPath = path.join(getAppDbBasePath(), databaseName, 'schema.prisma');
-            const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
-            const providerMatch = schemaContent.match(/provider\s*=\s*["']([^"']+)["']/);
-            const provider = providerMatch?.[1] ?? 'unknown';
+            const provider =
+                parsePrismaSchema(this.readSchema(databaseName)).datasource?.provider ?? 'unknown';
             this.providerCache.set(databaseName, provider);
             return provider;
         } catch (error) {
-            log.Error(`Failed to get provider for ${databaseName}:`, error);
+            log.Error(`Failed to get provider for ${databaseName}`, { error });
             return 'unknown';
         }
     }
@@ -741,9 +647,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
 
         let result: Map<string, FieldTypeInfo> | null = null;
         try {
-            const schemaPath = path.join(getAppDbBasePath(), databaseName, 'schema.prisma');
-            const schemaContent = fs.readFileSync(schemaPath, 'utf-8');
-            result = buildFieldTypeMapFromSchema(schemaContent, modelName);
+            result = buildFieldTypeMapFromSchema(this.readSchema(databaseName), modelName);
         } catch (error) {
             log.Debug(`getFieldTypeMap failed for ${cacheKey}: ${(error as Error).message}`);
             result = null;
@@ -754,167 +658,158 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
     }
 
     /**
-     * Reconnect to a specific database
-     * 서버리스 환경에서 슬립 복구 시 자동 재연결을 위해 public으로 노출
+     * 끊긴 DB 에 다시 붙는다. 동시에 여러 요청이 불러도 재연결은 DB 당 하나만 돌고 결과를 나눠 갖는다.
+     * @returns 지금 쓸 수 있는 클라이언트가 있으면 true
      */
-    public async reconnectDatabase(databaseName: string): Promise<boolean> {
-        const now = Date.now();
-        const attempts = this.reconnectionAttempts.get(databaseName) || 0;
+    public reconnectDatabase(databaseName: string): Promise<boolean> {
+        const running = this.reconnections.get(databaseName);
+        if (running) return running;
 
-        // 쿨다운 확인: 최근 실패 후 일정 시간 내에는 즉시 실패 반환 (불필요한 재시도 방지)
+        const reconnection = this.reconnect(databaseName).finally(() =>
+            this.reconnections.delete(databaseName),
+        );
+        this.reconnections.set(databaseName, reconnection);
+        return reconnection;
+    }
+
+    private async reconnect(databaseName: string): Promise<boolean> {
+        const now = Date.now();
         const cooldownUntil = this.reconnectionCooldowns.get(databaseName) || 0;
         if (now < cooldownUntil) {
             const remainingSec = Math.ceil((cooldownUntil - now) / 1000);
-            log.Warn(
+            log.Debug(
                 `Database '${databaseName}' reconnection in cooldown (${remainingSec}s remaining)`,
             );
             return false;
         }
 
-        // 최대 시도 횟수에 도달하면 쿨다운 설정 후 실패
-        if (attempts >= this.MAX_RECONNECTION_ATTEMPTS) {
-            log.Error(
-                `Max reconnection attempts (${this.MAX_RECONNECTION_ATTEMPTS}) reached for database '${databaseName}', cooldown ${this.RECONNECTION_COOLDOWN_MS / 1000}s`,
-            );
-            this.reconnectionCooldowns.set(databaseName, now + this.RECONNECTION_COOLDOWN_MS);
-            this.reconnectionAttempts.set(databaseName, 0);
-            return false;
-        }
-
         try {
-            this.reconnectionAttempts.set(databaseName, attempts + 1);
-
-            // 기존 클라이언트 정리 (타임아웃 3초)
-            const existingClient = this.databases.get(databaseName);
-            if (existingClient) {
-                try {
-                    await Promise.race([
-                        existingClient.$disconnect(),
-                        new Promise((_, reject) =>
-                            setTimeout(() => reject(new Error('Disconnect timeout')), 3000),
-                        ),
-                    ]);
-                } catch (disconnectError: any) {
-                    // 재연결 직전이라 무시하고 계속 진행하되, 연결 누수 추적용으로 기록.
-                    log.Debug(
-                        `Existing client disconnect failed before reconnect: ${databaseName}`,
-                        { message: disconnectError?.message },
-                    );
-                }
-            }
-
-            // Recreate the client
-            await this.recreateClient(databaseName);
-
-            // 성공 시 카운터 및 쿨다운 리셋
-            this.reconnectionAttempts.set(databaseName, 0);
-            this.reconnectionCooldowns.delete(databaseName);
-
-            log.Info(`Successfully reconnected to database '${databaseName}'`);
-            return true;
+            await this.pingOrReplaceClient(databaseName);
         } catch (error) {
-            log.Error(
-                `Failed to reconnect to database '${databaseName}' (attempt ${attempts + 1}/${this.MAX_RECONNECTION_ATTEMPTS}):`,
-                error instanceof Error ? error.message : error,
-            );
+            const attempts = (this.reconnectionAttempts.get(databaseName) || 0) + 1;
+            const limitReached = attempts >= this.MAX_RECONNECTION_ATTEMPTS;
+            this.unreachable.add(databaseName);
+            this.reconnectionAttempts.set(databaseName, limitReached ? 0 : attempts);
+            if (limitReached) {
+                this.reconnectionCooldowns.set(
+                    databaseName,
+                    Date.now() + this.RECONNECTION_COOLDOWN_MS,
+                );
+            }
+            log.Error(`Failed to reconnect to database '${databaseName}'`, {
+                attempt: attempts,
+                maxAttempts: this.MAX_RECONNECTION_ATTEMPTS,
+                ...(limitReached ? { cooldownMs: this.RECONNECTION_COOLDOWN_MS } : {}),
+                error,
+            });
             return false;
         }
+
+        this.unreachable.delete(databaseName);
+        this.reconnectionAttempts.set(databaseName, 0);
+        this.reconnectionCooldowns.delete(databaseName);
+        return true;
+    }
+
+    /**
+     * 기존 클라이언트가 응답하면 그대로 쓴다(풀은 끊긴 연결을 스스로 바꾼다). 아니면 새
+     * 클라이언트가 응답하는 것을 확인한 뒤에만 바꾼다 — 기존 것은 그때까지 등록된 채로 남는다.
+     */
+    private async pingOrReplaceClient(databaseName: string): Promise<void> {
+        const existing = this.databases.get(databaseName);
+        let timedOut = false;
+        if (existing) {
+            try {
+                await pingClient(existing);
+                return;
+            } catch (error) {
+                timedOut = error instanceof PingTimeoutError;
+                log.Debug(`Existing client did not answer: ${databaseName}`, { error });
+            }
+        }
+
+        const DatabasePrismaClient = this.clientTypes.get(databaseName);
+        if (!DatabasePrismaClient) {
+            throw new Error(`Cannot recreate client for '${databaseName}': client type not found`);
+        }
+        const replacement = new DatabasePrismaClient(
+            await this.buildClientOptions(databaseName, this.getDatabaseUrl(databaseName)),
+        );
+        try {
+            await replacement.$connect();
+            await pingClient(replacement);
+        } catch (error) {
+            discardClient(replacement, databaseName);
+            throw error;
+        }
+        // 재연결하는 동안 서버가 멈췄으면(disconnectAll) 새 클라이언트를 등록하지 않는다.
+        if (!this.initialized) {
+            discardClient(replacement, databaseName);
+            throw new Error('PrismaManager was disconnected during the reconnection');
+        }
+        this.databases.set(databaseName, replacement);
+        if (existing && timedOut) {
+            this.retireClient(existing, databaseName);
+        } else if (existing) {
+            discardClient(existing, databaseName);
+        }
+        log.Info(`Reconnected to database '${databaseName}' with a new client`);
+    }
+
+    /**
+     * 응답이 늦은 클라이언트는 죽은 것이 아니라 바쁜 것일 수 있다. 바로 닫으면 풀에서 연결을
+     * 기다리던 쿼리가 영영 끝나지 않으므로, 그 쿼리들이 끝날 시간을 준 뒤 닫는다.
+     */
+    private retireClient(client: any, databaseName: string): void {
+        const timer = setTimeout(() => {
+            this.retiring.delete(client);
+            discardClient(client, databaseName);
+        }, RETIRE_DELAY_MS);
+        timer.unref();
+        this.retiring.set(client, timer);
     }
 
     /**
      * Build Prisma client constructor options for a database.
      *
      * Shared by both the initial connection path (`processDatabaseFolder`) and the
-     * reconnection path (`recreateClient`) so the option shape stays in one place.
-     * Produces `{ log, errorFormat: 'minimal' }` plus a conditional driver adapter
-     * (omitted when the provider needs none, e.g. sqlite).
+     * reconnection path (`pingOrReplaceClient`) so the option shape stays in one place.
+     * Produces `{ log, errorFormat: 'minimal' }` plus the provider's driver adapter.
      */
     private async buildClientOptions(databaseName: string, connectionUrl: string): Promise<any> {
         const adapter = await this.createDriverAdapter(databaseName, connectionUrl);
-        const clientOptions: any = {
+        return {
             log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
             errorFormat: 'minimal',
+            adapter,
         };
-        if (adapter) {
-            clientOptions.adapter = adapter;
-        }
-        return clientOptions;
     }
 
     /**
-     * Test a freshly-created Prisma client's connection with a bounded `$connect`
-     * retry loop. Shared by the initial connection path and the reconnection path.
-     *
-     * Behavior (preserves the original `processDatabaseFolder` loop):
-     *   - Up to `maxAttempts` `$connect` calls.
-     *   - Flat 1s wait between attempts (no log on the interim waits).
-     *   - On the final failure: logs an Error and rethrows the connect error.
-     *
-     * With `maxAttempts === 1` this performs a single `$connect` (no interim wait),
-     * which is the single-attempt contract used by the reconnection path.
+     * 부팅 시 연결 확인: 1초 간격으로 최대 3회. 실패해도 던지지 않는다 — 서버는 뜨고
+     * `/healthz` 가 503 으로 알리며, DB 가 돌아오면 저절로 회복한다.
      */
-    private async connectWithRetry(
-        prismaClient: any,
-        databaseName: string,
-        maxAttempts: number,
-    ): Promise<void> {
-        let connectionAttempts = 0;
-
-        while (connectionAttempts < maxAttempts) {
+    private async connectOnBoot(client: any, databaseName: string): Promise<void> {
+        const maxAttempts = 3;
+        for (let attempt = 1; ; attempt++) {
             try {
-                await prismaClient.$connect();
-                return; // Connection successful
-            } catch (connectError) {
-                connectionAttempts++;
-                // 최종 실패 시에만 로그 출력 (성능 개선)
-                if (connectionAttempts >= maxAttempts) {
-                    log.Error(
-                        `Connection failed for ${databaseName} after ${maxAttempts} attempts:`,
-                        connectError,
-                    );
-                    throw connectError;
+                await client.$connect();
+                await pingClient(client);
+                this.unreachable.delete(databaseName);
+                log.Debug(`Connected to database: ${databaseName}`);
+                return;
+            } catch (error) {
+                if (attempt >= maxAttempts) {
+                    this.unreachable.add(databaseName);
+                    log.Error(`Database '${databaseName}' is not reachable`, {
+                        attempts: maxAttempts,
+                        error,
+                    });
+                    return;
                 }
-
-                // 짧은 대기 후 재시도 (로그 없음). 기존 초기연결 경로의 flat 1s 대기 보존.
                 await new Promise((resolve) => setTimeout(resolve, 1000));
             }
         }
-    }
-
-    /**
-     * Recreate a client for a specific database
-     * Prisma 7: PrismaPg adapter를 사용하여 연결 재생성
-     *
-     * 재시도는 상위 레이어(getWrap의 createRetryWrapper)가 단일 소유한다.
-     * 따라서 여기서는 단일 연결 시도만 수행한다 (내부 재시도 루프 제거).
-     * 이전에는 내부 3회 재시도 루프가 있어 createRetryWrapper의 시도/백오프와
-     * 곱셈적으로 누적되었다.
-     */
-    private async recreateClient(databaseName: string): Promise<void> {
-        const config = this.configs.get(databaseName);
-        if (!config || !config.isGenerated) {
-            throw new Error(
-                `Cannot recreate client for '${databaseName}': config not found or not generated`,
-            );
-        }
-
-        // Get client type constructor
-        const DatabasePrismaClient = this.clientTypes.get(databaseName);
-        if (!DatabasePrismaClient) {
-            throw new Error(`Cannot recreate client for '${databaseName}': client type not found`);
-        }
-
-        // Create new Prisma client instance with provider-specific adapter
-        const connectionUrl = this.getDatabaseUrl(databaseName);
-
-        const clientOptions = await this.buildClientOptions(databaseName, connectionUrl);
-        const prismaClient = new DatabasePrismaClient(clientOptions);
-
-        // 단일 연결 시도 (재시도는 createRetryWrapper가 소유)
-        await this.connectWithRetry(prismaClient, databaseName, 1);
-
-        // Store the new client instance
-        this.databases.set(databaseName, prismaClient);
     }
 
     /**
@@ -1044,125 +939,8 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
     }
 
     /**
-     * Prisma 에러 코드 (공식 문서 기반)
-     * @see https://www.prisma.io/docs/reference/api-reference/error-reference
-     */
-    private static readonly PRISMA_CONNECTION_ERROR_CODES = new Set([
-        // Common errors (P1xxx) - 연결 관련
-        'P1001', // Can't reach database server
-        'P1002', // Database server was reached but timed out
-        'P1003', // Database does not exist
-        'P1008', // Operations timed out
-        'P1009', // Database already exists
-        'P1010', // User was denied access
-        'P1011', // Error opening a TLS connection
-        'P1012', // Schema validation error (잘못된 연결 문자열 포함)
-        'P1013', // Invalid database string
-        'P1014', // Underlying model does not exist
-        'P1015', // Schema using features not supported
-        'P1016', // Raw query parameter count mismatch
-        'P1017', // Server has closed the connection
-
-        // Query engine errors (P2xxx) - 연결 풀/타임아웃 관련
-        'P2024', // Timed out fetching a new connection from pool
-    ]);
-
-    /**
-     * PostgreSQL 에러 코드 (공식 문서 기반)
-     * @see https://www.postgresql.org/docs/current/errcodes-appendix.html
-     */
-    private static readonly POSTGRES_CONNECTION_ERROR_CODES = new Set([
-        // Class 08 — Connection Exception
-        '08000', // connection_exception
-        '08003', // connection_does_not_exist
-        '08006', // connection_failure
-        '08001', // sqlclient_unable_to_establish_sqlconnection
-        '08004', // sqlserver_rejected_establishment_of_sqlconnection
-        '08007', // transaction_resolution_unknown
-        '08P01', // protocol_violation
-
-        // Class 53 — Insufficient Resources
-        '53000', // insufficient_resources
-        '53100', // disk_full
-        '53200', // out_of_memory
-        '53300', // too_many_connections
-
-        // Class 57 — Operator Intervention
-        '57000', // operator_intervention
-        '57014', // query_canceled
-        '57P01', // admin_shutdown
-        '57P02', // crash_shutdown
-        '57P03', // cannot_connect_now (DB starting up)
-        '57P04', // database_dropped
-
-        // Class 58 — System Error
-        '58000', // system_error
-        '58030', // io_error
-
-        // Class XX — Internal Error
-        'XX000', // internal_error
-        'XX001', // data_corrupted
-        'XX002', // index_corrupted
-    ]);
-
-    /**
-     * Node.js 시스템 에러 코드
-     */
-    private static readonly NODEJS_CONNECTION_ERROR_CODES = new Set([
-        'ECONNREFUSED', // 연결 거부됨
-        'ECONNRESET', // 연결이 리셋됨
-        'ENOTFOUND', // DNS 조회 실패
-        'ETIMEDOUT', // 연결 타임아웃
-        'ECONNABORTED', // 연결이 중단됨
-        'EHOSTUNREACH', // 호스트에 도달할 수 없음
-        'ENETUNREACH', // 네트워크에 도달할 수 없음
-        'EPIPE', // 파이프가 끊어짐
-        'EAI_AGAIN', // DNS 일시적 실패
-    ]);
-
-    /**
-     * 연결 오류인지 판단 (서버리스 슬립 복구용)
-     * 공식 에러 코드 기반으로 정확하게 판단
-     */
-    private isConnectionError(error: any): boolean {
-        if (!error) return false;
-
-        // 1. Prisma 에러 코드 체크
-        const prismaCode = error.code;
-        if (prismaCode && PrismaManager.PRISMA_CONNECTION_ERROR_CODES.has(prismaCode)) {
-            return true;
-        }
-
-        // 2. PostgreSQL 에러 코드 체크 (Prisma가 내부적으로 전달하는 경우)
-        const pgCode = error.meta?.code || error.errorCode;
-        if (pgCode && PrismaManager.POSTGRES_CONNECTION_ERROR_CODES.has(pgCode)) {
-            return true;
-        }
-
-        // 3. Node.js 시스템 에러 코드 체크
-        const nodeCode = error.code || error.cause?.code;
-        if (nodeCode && PrismaManager.NODEJS_CONNECTION_ERROR_CODES.has(nodeCode)) {
-            return true;
-        }
-
-        // 4. PrismaClientKnownRequestError / PrismaClientInitializationError 체크
-        const errorName = error.constructor?.name || error.name;
-        if (errorName === 'PrismaClientInitializationError') {
-            return true; // 초기화 에러는 항상 연결 문제
-        }
-
-        // 5. 중첩된 cause 체크 (에러 체이닝)
-        if (error.cause && this.isConnectionError(error.cause)) {
-            return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * Get a wrapped client with automatic reconnection on connection errors
-     * 성능 최적화: 정상 동작 시 오버헤드 없음, 연결 오류 시에만 재연결 시도
-     * 서버리스 DB 슬립 복구를 위해 충분한 재시도 시간 확보
+     * Get a wrapped client that reconnects and retries on connection errors.
+     * 다시 보내도 안전한 요청만 재시도한다 — 규칙은 {@link createReconnectingClient} 에 있다.
      * Synchronous version for use in repositories
      */
     public getWrap(databaseName: string): any {
@@ -1182,99 +960,13 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                 );
             }
 
-            // Proxy를 사용하여 모든 접근에 자동 재연결 로직 적용
-            // eslint-disable-next-line @typescript-eslint/no-this-alias
-            const manager = this;
-
-            /**
-             * 연결 오류 시 재연결 후 재시도하는 래퍼 함수 생성
-             * @param executeFn 실제 실행할 함수 (최신 클라이언트에서 호출)
-             */
-            const createRetryWrapper = (executeFn: (...args: any[]) => Promise<any>) => {
-                return async function (...args: any[]) {
-                    const maxRetries = 3;
-                    const baseDelay = 2000; // 2초부터 시작
-                    let lastError: Error | null = null;
-
-                    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-                        try {
-                            return await executeFn(...args);
-                        } catch (error: any) {
-                            lastError = error;
-
-                            if (manager.isConnectionError(error) && attempt < maxRetries) {
-                                const delay = Math.min(baseDelay * Math.pow(1.5, attempt), 8000);
-                                log.Debug(
-                                    `DB connection error detected (${error.message?.substring(0, 50)}...), retrying in ${delay / 1000}s... (${attempt + 1}/${maxRetries})`,
-                                );
-
-                                await new Promise((resolve) => setTimeout(resolve, delay));
-
-                                try {
-                                    await manager.reconnectDatabase(databaseName);
-                                } catch (reconnectError: any) {
-                                    // 재연결 실패해도 다음 시도에서 다시 시도하지만, 누적되면 root cause 추적이 어려우므로 기록.
-                                    log.Warn(
-                                        `Reconnection attempt failed (will retry on next attempt): ${databaseName}`,
-                                        { attempt: attempt + 1, message: reconnectError?.message },
-                                    );
-                                }
-                                continue;
-                            }
-
-                            throw error;
-                        }
-                    }
-
-                    throw lastError;
-                };
-            };
-
-            // 재연결 래핑이 불필요한 $ 메서드 (연결 관리용)
-            const noWrapMethods = new Set(['$connect', '$disconnect', '$on', '$extends']);
-
-            return new Proxy(existingClient, {
-                get(target, prop, receiver) {
-                    const value = Reflect.get(target, prop, receiver);
-                    const propStr = String(prop);
-
-                    // Symbol이나 래핑 불필요한 메서드는 그대로 반환
-                    if (typeof prop === 'symbol' || noWrapMethods.has(propStr)) {
-                        return value;
-                    }
-
-                    // $ 접두사 함수 ($transaction, $queryRaw, $queryRawUnsafe, $executeRaw 등)
-                    // 연결 오류 시 재연결 후 재시도
-                    if (propStr.startsWith('$') && typeof value === 'function') {
-                        return createRetryWrapper(async (...args: any[]) => {
-                            const currentClient = manager.databases.get(databaseName);
-                            return await (currentClient as any)[prop](...args);
-                        });
-                    }
-
-                    // 비-객체 (string, number, boolean 등) 그대로 반환
-                    if (typeof value !== 'object' || value === null) {
-                        return value;
-                    }
-
-                    // Prisma 모델 객체 (user, post 등)에 대한 Proxy
-                    return new Proxy(value, {
-                        get(modelTarget, modelProp, modelReceiver) {
-                            const modelValue = Reflect.get(modelTarget, modelProp, modelReceiver);
-
-                            if (typeof modelValue !== 'function') {
-                                return modelValue;
-                            }
-
-                            // Prisma 쿼리 메서드를 래핑 (findFirst, findMany, create, update 등)
-                            return createRetryWrapper(async (...args: any[]) => {
-                                const currentClient = manager.databases.get(databaseName);
-                                const currentModel = (currentClient as any)[prop];
-                                return await currentModel[modelProp](...args);
-                            });
-                        },
-                    });
+            return createReconnectingClient({
+                current: () => {
+                    const client = this.databases.get(databaseName);
+                    if (!client) throw new Error(`Database '${databaseName}' is disconnected`);
+                    return client;
                 },
+                reconnect: () => this.reconnectDatabase(databaseName),
             });
         } catch (error) {
             if (error instanceof Error) {
@@ -1306,10 +998,15 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
     }
 
     /**
-     * Check if a database is connected
+     * 클라이언트가 등록돼 있는지. 지금 DB 가 응답하는지는 {@link healthCheck} 로 확인한다.
      */
     public isConnected(databaseName: string): boolean {
         return this.databases.has(databaseName);
+    }
+
+    /** 등록돼 있고 마지막 확인에서 응답했는지. */
+    private isReachable(databaseName: string): boolean {
+        return this.databases.has(databaseName) && !this.unreachable.has(databaseName);
     }
 
     /** 해당 DB 의 현재 누적 재연결 시도 횟수(읽기 전용, 모니터링용). */
@@ -1321,20 +1018,25 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
      * Disconnect all databases
      */
     public async disconnectAll(): Promise<void> {
-        const disconnectPromises = Array.from(this.databases.values()).map((client) =>
+        this.initialized = false;
+        this.retiring.forEach((timer) => clearTimeout(timer));
+        const clients = [...this.databases.values(), ...this.retiring.keys()];
+        this.retiring.clear();
+        const disconnectPromises = clients.map((client) =>
             client
                 .$disconnect()
-                .catch((error: any) => log.Error('Error disconnecting Prisma client:', error)),
+                .catch((error: any) => log.Error('Error disconnecting Prisma client', { error })),
         );
 
         await Promise.all(disconnectPromises);
         this.databases.clear();
-        this.initialized = false;
+        this.unreachable.clear();
+        this.cachedHealth = undefined;
         log.Info('All Prisma clients disconnected');
     }
 
     /**
-     * Get connection status
+     * Get connection status. `connected` 는 마지막 연결 확인(부팅, 재연결, healthCheck) 결과다.
      */
     public getStatus(): {
         initialized: boolean;
@@ -1344,11 +1046,13 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
     } {
         return {
             initialized: this.initialized,
-            connectedDatabases: this.databases.size,
+            connectedDatabases: Array.from(this.configs.keys()).filter((name) =>
+                this.isReachable(name),
+            ).length,
             totalDatabases: this.configs.size,
             databases: Array.from(this.configs.values()).map((config) => ({
                 name: config.name,
-                connected: this.isConnected(config.name),
+                connected: this.isReachable(config.name),
                 generated: config.isGenerated,
             })),
         };
@@ -1390,73 +1094,52 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
     }
 
     /**
-     * Health check for all connected databases
+     * 설정된 모든 DB 에 `SELECT 1` 을 보낸다. 클라이언트가 없는 DB 도 결과에 들어가고 전체 판정에
+     * 반영된다. 설정된 DB 가 없으면 healthy 다.
      */
-    public async healthCheck(): Promise<{
-        overall: 'healthy' | 'degraded' | 'unhealthy';
-        databases: Array<{
-            name: string;
-            status: 'healthy' | 'unhealthy' | 'not-connected';
-            responseTime?: number;
-            error?: string;
-        }>;
-    }> {
-        const results = [];
-        let healthyCount = 0;
-        for (const dbName of this.getAvailableDatabases()) {
-            const start = Date.now();
-            try {
-                const client = await this.getClient(dbName);
-                // 프로바이더별 헬스체크 쿼리
-                const provider = this.getSchemaProvider(dbName);
-                if (provider === 'sqlite') {
-                    await client.$queryRawUnsafe('SELECT 1');
-                } else {
-                    await client.$queryRaw`SELECT 1 as health_check`;
-                }
-                const responseTime = Date.now() - start;
+    public async healthCheck(): Promise<DatabaseHealth> {
+        const databases = await Promise.all(
+            this.getAllConfigs().map(
+                async ({ name }): Promise<DatabaseHealth['databases'][number]> => {
+                    const client = this.databases.get(name);
+                    if (!client) return { name, status: 'not-connected' };
 
-                results.push({
-                    name: dbName,
-                    status: 'healthy' as const,
-                    responseTime,
-                });
-                healthyCount++;
-            } catch (error) {
-                results.push({
-                    name: dbName,
-                    status: 'unhealthy' as const,
-                    error: error instanceof Error ? error.message : 'Unknown error',
-                });
-            }
-        }
+                    const start = Date.now();
+                    try {
+                        await pingClient(client);
+                        this.unreachable.delete(name);
+                        return { name, status: 'healthy', responseTime: Date.now() - start };
+                    } catch (error) {
+                        this.unreachable.add(name);
+                        return {
+                            name,
+                            status: 'unhealthy',
+                            error: error instanceof Error ? error.message : String(error),
+                        };
+                    }
+                },
+            ),
+        );
 
-        // Add not-connected databases
-        for (const config of this.getAllConfigs()) {
-            if (!this.isConnected(config.name)) {
-                results.push({
-                    name: config.name,
-                    status: 'not-connected' as const,
-                });
-            }
-        }
-
-        const totalConnected = this.getAvailableDatabases().length;
-        let overall: 'healthy' | 'degraded' | 'unhealthy';
-
-        if (healthyCount === totalConnected && totalConnected > 0) {
-            overall = 'healthy';
-        } else if (healthyCount > 0) {
-            overall = 'degraded';
-        } else {
-            overall = 'unhealthy';
-        }
-
-        return {
-            overall,
-            databases: results,
-        };
+        const healthyCount = databases.filter(({ status }) => status === 'healthy').length;
+        const overall =
+            healthyCount === databases.length
+                ? 'healthy'
+                : healthyCount > 0
+                  ? 'degraded'
+                  : 'unhealthy';
+        return { overall, databases };
     }
+
+    /** `/healthz` 용: 최근 결과를 잠깐 다시 쓰고, 동시에 온 요청은 확인 하나를 나눠 갖는다. */
+    public getCachedHealth(): Promise<DatabaseHealth> {
+        const now = Date.now();
+        if (!this.cachedHealth || now >= this.cachedHealth.expiresAt) {
+            this.cachedHealth = { expiresAt: now + HEALTH_CACHE_MS, result: this.healthCheck() };
+        }
+        return this.cachedHealth.result;
+    }
+
     /**
      * Dynamically create typed getter methods for each database
      */
@@ -1488,8 +1171,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             }
         }
 
-        // Clear from cache
-        this.databases.delete(databaseName);
+        // 클라이언트는 새 것으로 바뀔 때까지 등록해 둔다(getWrap 이 조회한다).
         this.reconnectionAttempts.delete(databaseName);
         this.reconnectionCooldowns.delete(databaseName);
 
@@ -1533,7 +1215,7 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
             await this.processDatabaseFolder(databaseName, dbPath);
             log.Info(`Client refreshed for database: ${databaseName}`);
         } catch (error) {
-            log.Error(`Failed to refresh client for database: ${databaseName}`, error);
+            log.Error(`Failed to refresh client for database: ${databaseName}`, { error });
             throw error;
         }
     }
@@ -1571,13 +1253,16 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
 
                 // Try to regenerate the client
                 const { spawn } = require('child_process');
+                // Windows 의 npx 는 .cmd 라 셸이 필요하고, 셸에 넘기는 경로는 따옴표로 감싸야 한다.
+                const useShell = process.platform === 'win32';
+                const schemaArg = `--schema=${schemaPath}`;
                 return new Promise((resolve) => {
                     const generateProcess = spawn(
                         'npx',
-                        ['prisma', 'generate', `--schema=${schemaPath}`],
+                        ['prisma', 'generate', useShell ? `"${schemaArg}"` : schemaArg],
                         {
                             stdio: 'inherit',
-                            shell: true,
+                            shell: useShell,
                         },
                     );
 

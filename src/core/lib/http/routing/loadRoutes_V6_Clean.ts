@@ -1,4 +1,4 @@
-﻿import { Express, Router } from 'express';
+﻿import { Express, RequestHandler, Router } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { log } from '@ext/winston';
@@ -135,10 +135,13 @@ const ROUTE_PATTERNS = {
 
 interface DirectoryInfo {
     path: string;
+    /** 이 폴더 하나의 URL 세그먼트 (`me` / `:userId` / `*rest`). 루트는 빈 문자열. */
+    segment: string;
+    /** 루트부터 이 폴더까지의 전체 URL 경로. */
     parentRoute: string;
+    children: DirectoryInfo[];
     hasMiddleware: boolean;
     hasRoute: boolean;
-    depth: number;
 }
 
 /**
@@ -537,9 +540,12 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
     // Webpack 빌드 환경에서는 가상 파일 시스템 구조 생성
     if (process.env.WEBPACK_BUILD === 'true') {
         const directories: DirectoryInfo[] = [];
-        const queue: Array<{ path: string; parentRoute: string; depth: number }> = [
-            { path: '/', parentRoute: '', depth: 0 },
-        ];
+        const queue: Array<{
+            path: string;
+            segment: string;
+            parentRoute: string;
+            parent?: DirectoryInfo;
+        }> = [{ path: '/', segment: '', parentRoute: '' }];
 
         // BFS로 가상 파일 구조 탐색
         while (queue.length > 0) {
@@ -548,13 +554,15 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
 
             const dirInfo: DirectoryInfo = {
                 path: virtualPath,
+                segment: current.segment,
                 parentRoute: current.parentRoute,
+                children: [],
                 hasMiddleware: virtualFS.middlewares[virtualPath] !== undefined,
                 hasRoute: virtualFS.routes[virtualPath] !== undefined,
-                depth: current.depth,
             };
 
             directories.push(dirInfo);
+            current.parent?.children.push(dirInfo);
 
             // 하위 디렉토리 추가
             const subdirs = virtualFS.structure[virtualPath] || [];
@@ -564,8 +572,9 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
 
                 queue.push({
                     path: childPath,
+                    segment: convertFolderToUrlSegment(subdir),
                     parentRoute: routePath,
-                    depth: current.depth + 1,
+                    parent: dirInfo,
                 });
             }
         }
@@ -575,9 +584,12 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
 
     // 개발 환경에서는 실제 파일 시스템 스캔
     const directories: DirectoryInfo[] = [];
-    const queue: Array<{ dir: string; parentRoute: string; depth: number }> = [
-        { dir: rootDir, parentRoute: '', depth: 0 },
-    ];
+    const queue: Array<{
+        dir: string;
+        segment: string;
+        parentRoute: string;
+        parent?: DirectoryInfo;
+    }> = [{ dir: rootDir, segment: '', parentRoute: '' }];
 
     const fileExt = getFileExtension();
 
@@ -586,13 +598,15 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
 
         const dirInfo: DirectoryInfo = {
             path: current.dir,
+            segment: current.segment,
             parentRoute: current.parentRoute,
+            children: [],
             hasMiddleware: fileExists(path.join(current.dir, `middleware${fileExt}`)),
             hasRoute: fileExists(path.join(current.dir, `route${fileExt}`)),
-            depth: current.depth,
         };
 
         directories.push(dirInfo);
+        current.parent?.children.push(dirInfo);
 
         // 하위 디렉토리 추가
         const subdirs = getDirectories(current.dir);
@@ -602,8 +616,9 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
 
             queue.push({
                 dir: fullPath,
+                segment: convertFolderToUrlSegment(subdir),
                 parentRoute: routePath,
-                depth: current.depth + 1,
+                parent: dirInfo,
             });
         }
     }
@@ -611,73 +626,43 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
     return directories;
 }
 
-/**
- * 경로의 모든 미들웨어 수집 (깊은 곳에서 낮은 곳으로 역방향)
- * excludeGlobal이 true이면 최상위(전역) 미들웨어는 제외
- */
-function collectMiddlewares(
-    targetPath: string,
-    allDirectories: DirectoryInfo[],
-    excludeGlobal: boolean = false,
-): any[] {
-    const middlewares: any[] = [];
+/** 형제 폴더의 등록 순서: 고정 이름 → 동적(`:name`) → 와일드카드(`*name`). 같은 종류는 이름순. */
+function compareSiblings(a: DirectoryInfo, b: DirectoryInfo): number {
+    const rank = (d: DirectoryInfo): number =>
+        d.segment.startsWith('*') ? 2 : d.segment.startsWith(':') ? 1 : 0;
+    return rank(a) - rank(b) || (a.segment < b.segment ? -1 : a.segment > b.segment ? 1 : 0);
+}
 
-    if (process.env.WEBPACK_BUILD === 'true') {
-        // 빌드 환경에서는 가상 경로 기반으로 미들웨어 수집
-        const virtualPath = convertToVirtualPath(targetPath);
-        const pathParts = virtualPath.split('/').filter(Boolean);
+/** Express 는 인자 4개(err,req,res,next) 함수만 에러 핸들러로 취급한다 — 일반 미들웨어와 가른다. */
+function splitErrorHandlers(middlewares: unknown[]): {
+    pre: RequestHandler[];
+    errorHandlers: RequestHandler[];
+} {
+    const isErrorHandler = (m: unknown): boolean => typeof m === 'function' && m.length === 4;
+    const flat = middlewares.flat(Infinity) as RequestHandler[];
+    return {
+        pre: flat.filter((m) => !isErrorHandler(m)),
+        errorHandlers: flat.filter(isErrorHandler),
+    };
+}
 
-        // 깊은 경로부터 상위 경로로 역방향 미들웨어 수집
-        let currentPath = '/';
-        const globalMiddlewares = virtualFS.middlewares[currentPath];
-        if (!excludeGlobal && globalMiddlewares) {
-            middlewares.push(...globalMiddlewares);
-        }
-
-        for (let i = 0; i < pathParts.length; i++) {
-            currentPath =
-                currentPath === '/' ? `/${pathParts[i]}` : `${currentPath}/${pathParts[i]}`;
-            const levelMiddlewares = virtualFS.middlewares[currentPath];
-            if (levelMiddlewares) {
-                middlewares.push(...levelMiddlewares);
-            }
-        }
-
-        return middlewares;
-    }
-
-    // 개발 환경에서는 실제 파일 경로 기반으로 미들웨어 수집
-    const pathParts = targetPath.split(path.sep);
-
-    // 상위 경로부터 깊은 경로로 정방향 미들웨어 수집 (올바른 실행 순서)
-    for (let i = 0; i < pathParts.length; i++) {
-        const partialPath = pathParts.slice(0, i + 1).join(path.sep);
-        const dirInfo = allDirectories.find(
-            (d) => normalizeSlash(d.path) === normalizeSlash(partialPath),
-        );
-
-        if (dirInfo?.hasMiddleware) {
-            // 전역 미들웨어 제외 옵션이 활성화되고, 현재 디렉토리가 루트인 경우 건너뛰기
-            if (excludeGlobal && (dirInfo.parentRoute === '' || dirInfo.parentRoute === '/')) {
-                continue;
-            }
-
-            const dirMiddlewares = loadMiddleware(dirInfo.path);
-            middlewares.push(...dirMiddlewares);
-        }
-    }
-
-    return middlewares;
+/** 이 폴더나 그 아래에 등록할 것이 하나라도 있는가. */
+function hasModules(dir: DirectoryInfo): boolean {
+    return dir.hasRoute || dir.hasMiddleware || dir.children.some(hasModules);
 }
 
 /**
- * 🚀 클린 라우트 로더 V6
+ * 🚀 클린 라우트 로더 V6. `importer` 는 빌드 모드 라우트 맵의 시험용 주입점이다.
  */
-async function loadRoutes(app: Express, dir?: string): Promise<void> {
+async function loadRoutes(
+    app: Express,
+    dir?: string,
+    importer?: () => Promise<RouteMapModule>,
+): Promise<void> {
     const startTime = process.hrtime();
 
     // Webpack 빌드 환경에서는 먼저 동적 라우트 맵 로드 (실패는 BootFailure 로 부팅을 멈춘다)
-    await loadDynamicRouteMap();
+    await loadDynamicRouteMap(importer);
 
     // **라우트 모듈 실패는 부팅 실패다.** 예전엔 route.ts 하나가 던지면 로그만 남기고 그 파일을
     // 건너뛰어 해당 라우트가 조용히 404 가 됐고(가드 middleware.ts 실패는 가드 없이 열렸다),
@@ -686,7 +671,7 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
     const recordFailure = (error: unknown, fallbackName: string): void => {
         const name = error instanceof RouteModuleLoadError ? error.file : fallbackName;
         const cause = error instanceof RouteModuleLoadError ? error.cause : error;
-        if (failures.some((f) => f.name === name)) return; // 공통 상위 middleware.ts 는 한 번만
+        if (failures.some((f) => f.name === name)) return;
         failures.push({ stage: 'route', name, error: cause });
     };
     const throwIfFailed = (): void => {
@@ -722,10 +707,7 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
         // P1-7: Express 는 arity 4(err,req,res,next) 함수만 에러 핸들러로 취급한다.
         //       에러 핸들러가 라우트보다 먼저 mount 되면 라우트에서 던진 에러를 못 잡으므로,
         //       pre-미들웨어와 에러 핸들러를 분리하여 에러 핸들러는 라우트 등록 이후 맨 뒤에 mount 한다.
-        let globalErrorMiddlewares: any[] = [];
-        const rootDirectory = directories.find(
-            (d) => d.parentRoute === '' || d.parentRoute === '/',
-        );
+        const rootDirectory = directories.find((d) => d.parentRoute === '');
         let rootMiddlewares: any[] = [];
         try {
             rootMiddlewares =
@@ -738,12 +720,8 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
         }
 
         // app/routes/middleware.ts 의 pre-미들웨어(정책)와 4-arg 에러 핸들러를 분리.
-        const preMiddlewares = (rootMiddlewares || []).filter(
-            (m: any) => typeof m !== 'function' || m.length !== 4,
-        );
-        globalErrorMiddlewares = (rootMiddlewares || []).filter(
-            (m: any) => typeof m === 'function' && m.length === 4,
-        );
+        const { pre: preMiddlewares, errorHandlers: globalErrorMiddlewares } =
+            splitErrorHandlers(rootMiddlewares);
 
         if (preMiddlewares.length > 0) {
             // 사용자가 정의한 글로벌 정책 스택 사용.
@@ -760,79 +738,116 @@ async function loadRoutes(app: Express, dir?: string): Promise<void> {
             );
         }
 
-        // 2. 모든 라우트 모듈 사전 로드
+        // 2. 모든 라우트 모듈과 폴더 미들웨어를 먼저 싣는다 (깨진 파일을 한 번에 다 본다)
+        const fileExt = getFileExtension();
         const routeModules = new Map<string, Router>();
-        const middlewareCollections = new Map<string, any[]>();
-
-        // 라우트별로 모듈과 미들웨어 준비
-        for (const dirInfo of routeDirectories) {
-            const fileExt = getFileExtension();
-            const routeFilePath = path.join(dirInfo.path, `route${fileExt}`);
-            try {
-                const route = loadRoute(routeFilePath);
-                const middlewares = collectMiddlewares(dirInfo.path, directories, true); // 전역 미들웨어 제외
-
-                routeModules.set(dirInfo.path, route);
-                middlewareCollections.set(dirInfo.path, middlewares);
-
-                if (process.env.NODE_ENV === 'development') {
-                    log.Route(`Loaded: ${routeFilePath} (${middlewares.length} middlewares)`);
+        const folderMiddlewares = new Map<string, unknown[]>();
+        for (const dirInfo of directories) {
+            if (dirInfo.hasMiddleware && dirInfo !== rootDirectory) {
+                try {
+                    folderMiddlewares.set(dirInfo.path, loadMiddleware(dirInfo.path));
+                } catch (error) {
+                    recordFailure(error, path.join(dirInfo.path, `middleware${fileExt}`));
                 }
-            } catch (error) {
-                recordFailure(error, routeFilePath);
+            }
+            if (dirInfo.hasRoute) {
+                const routeFilePath = path.join(dirInfo.path, `route${fileExt}`);
+                try {
+                    routeModules.set(dirInfo.path, loadRoute(routeFilePath));
+                    log.Debug(`Loaded: ${routeFilePath}`);
+                } catch (error) {
+                    recordFailure(error, routeFilePath);
+                }
             }
         }
         throwIfFailed();
 
-        // 3. Express에 라우트 등록 (구체적인 경로 우선)
-        const sortedRoutes = routeDirectories.sort((a, b) => {
-            // 경로 길이로 먼저 정렬 (긴 경로가 먼저)
-            const pathLengthDiff = b.parentRoute.length - a.parentRoute.length;
-            if (pathLengthDiff !== 0) return pathLengthDiff;
-
-            // 경로 길이가 같으면 깊이로 정렬
-            return a.depth - b.depth;
-        });
-
-        for (const dirInfo of sortedRoutes) {
+        // 3. 폴더 트리를 따라 등록한다.
+        //    폴더마다 라우터 하나를 만들어 부모 안의 자기 세그먼트에 건다. 그 안의 순서는
+        //    폴더 middleware.ts → 자식 폴더(고정 → 동적 → 와일드카드) → 자기 route.ts → 폴더의 에러 핸들러.
+        //    - 미들웨어가 폴더 경로에 한 번만 걸리므로 하위 경로 전체를 덮고, `req.path` 는 늘 폴더 기준이다.
+        //    - 자기 route.ts 는 자식 뒤에 온다: 앞에 두면 루트의 NOTFOUND 나 `/:id` 가 자식 폴더를 가린다.
+        //    - 폴더 라우터 안에 가두므로 에러 핸들러가 형제 폴더의 오류를 가로채지 않는다.
+        const mountRoute = (parent: Pick<Router, 'use'>, dirInfo: DirectoryInfo): void => {
             const route = routeModules.get(dirInfo.path);
-            const middlewares = middlewareCollections.get(dirInfo.path);
-            if (route && middlewares) {
-                const routePath = normalizeSlash('/' + dirInfo.parentRoute);
+            if (!route) return;
+            const routePath = normalizeSlash('/' + dirInfo.parentRoute);
 
-                // 라우트에 basePath 설정 (ExpressRouter의 setBasePath 메서드 호출)
-                if (
-                    route &&
-                    'setBasePath' in route &&
-                    typeof (route as any).setBasePath === 'function'
-                ) {
-                    (route as any).setBasePath(routePath);
-                }
-
-                // 문서화 경로 업데이트를 위해 라우트 로드 전후의 등록된 라우트 수 추적
-                const routeCountBefore = DocumentationGenerator.getRouteCount();
-
-                try {
-                    app.use(routePath, ...middlewares, route);
-                } catch (error) {
-                    // 폴더명에서 만든 경로를 Express 5(path-to-regexp v8)가 거부하는 경우 등.
-                    recordFailure(error, path.join(dirInfo.path, `route${getFileExtension()}`));
-                    continue;
-                }
-
-                const routeCountAfter = DocumentationGenerator.getRouteCount();
-
-                // 새로 등록된 라우트들의 경로를 업데이트
-                if (routeCountAfter > routeCountBefore && routePath !== '/') {
-                    const newRouteIndices = Array.from(
-                        { length: routeCountAfter - routeCountBefore },
-                        (_, i) => routeCountBefore + i,
-                    );
-                    DocumentationGenerator.updateRoutePaths(routePath, newRouteIndices);
-                }
-
-                log.Route(`${routePath} (${middlewares.length} middlewares)`);
+            // 라우트에 basePath 설정 (ExpressRouter의 setBasePath 메서드 호출)
+            if ('setBasePath' in route && typeof (route as any).setBasePath === 'function') {
+                (route as any).setBasePath(routePath);
             }
+
+            // 문서화 경로 업데이트를 위해 등록 전후의 라우트 수를 비교한다.
+            const routeCountBefore = DocumentationGenerator.getRouteCount();
+            parent.use('/', route);
+            const routeCountAfter = DocumentationGenerator.getRouteCount();
+            if (routeCountAfter > routeCountBefore && routePath !== '/') {
+                const newRouteIndices = Array.from(
+                    { length: routeCountAfter - routeCountBefore },
+                    (_, i) => routeCountBefore + i,
+                );
+                DocumentationGenerator.updateRoutePaths(routePath, newRouteIndices);
+            }
+            log.Route(routePath);
+        };
+
+        //    - 와일드카드 폴더(`*path`)는 남은 경로를 모두 가져가 그 안의 자식이 맞을 경로가 남지 않는다.
+        //      그래서 자식을 `*path/자식` 으로 부모에 먼저 걸고, 와일드카드 폴더의 미들웨어를 함께 건다.
+        const mountFolder = (
+            parent: Pick<Router, 'use'>,
+            dirInfo: DirectoryInfo,
+            wildcard: { path: string; pre: RequestHandler[]; errorHandlers: RequestHandler[] } = {
+                path: '',
+                pre: [],
+                errorHandlers: [],
+            },
+        ): void => {
+            if (!hasModules(dirInfo)) return;
+            const mountPath = `${wildcard.path}/${dirInfo.segment}`;
+            const folder = Router({
+                mergeParams: true,
+                caseSensitive: app.enabled('case sensitive routing'),
+            });
+            const { pre, errorHandlers } = splitErrorHandlers(
+                folderMiddlewares.get(dirInfo.path) ?? [],
+            );
+            try {
+                if (pre.length > 0) folder.use(...pre);
+            } catch (error) {
+                recordFailure(error, path.join(dirInfo.path, `middleware${fileExt}`));
+            }
+            for (const child of [...dirInfo.children].sort(compareSiblings)) {
+                if (dirInfo.segment.startsWith('*')) {
+                    mountFolder(parent, child, {
+                        path: mountPath,
+                        pre: [...wildcard.pre, ...pre],
+                        errorHandlers: [...errorHandlers, ...wildcard.errorHandlers],
+                    });
+                } else {
+                    mountFolder(folder, child);
+                }
+            }
+            mountRoute(folder, dirInfo);
+            if (errorHandlers.length > 0) folder.use(...errorHandlers);
+            try {
+                parent.use(mountPath, ...wildcard.pre, folder, ...wildcard.errorHandlers);
+            } catch (error) {
+                // 폴더명에서 만든 경로를 Express 5(path-to-regexp v8)가 거부하는 경우 등.
+                const file = dirInfo.hasRoute
+                    ? `route${fileExt}`
+                    : dirInfo.hasMiddleware
+                      ? `middleware${fileExt}`
+                      : '';
+                recordFailure(error, path.join(dirInfo.path, file));
+            }
+        };
+
+        if (rootDirectory) {
+            for (const child of [...rootDirectory.children].sort(compareSiblings)) {
+                mountFolder(app, child);
+            }
+            mountRoute(app, rootDirectory);
         }
 
         throwIfFailed();

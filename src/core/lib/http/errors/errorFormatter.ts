@@ -47,4 +47,16 @@ export class ErrorFormatter {
 
         return { code: ERROR_CODES.INTERNAL_ERROR, status: 500 };
     }
+
+    /**
+     * CRUD 가 아닌 라우트(동사 · `*_VALIDATED`)에서 새어 나온 Prisma 오류 중 요청 탓인 것(4xx)만 고른다.
+     * 그 밖은 undefined — 500 으로 답하고 원인을 로그에 남겨야 하는 서버 쪽 실패다.
+     * `PrismaClientValidationError` 는 쿼리를 잘못 짠 코드의 버그이기 쉬워 여기서 4xx 로 바꾸지 않는다.
+     */
+    static prismaClientError(error: unknown): { code: string; status: number } | undefined {
+        if (!(error instanceof Error)) return undefined;
+        if (error.constructor.name !== 'PrismaClientKnownRequestError') return undefined;
+        const mapped = this.mapPrismaError(error);
+        return mapped.status < 500 ? mapped : undefined;
+    }
 }

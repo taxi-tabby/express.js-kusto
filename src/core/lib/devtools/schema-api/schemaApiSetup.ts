@@ -1,4 +1,4 @@
-﻿import { Application } from 'express';
+import { Application } from 'express';
 import { SchemaApiRouter } from '@lib/devtools/schema-api/schemaApiRouter';
 import { CrudSchemaRegistry } from '@lib/devtools/schema-api/crudSchemaRegistry';
 import { log } from '@ext/winston';
@@ -21,20 +21,8 @@ export class SchemaApiSetup {
             return;
         }
 
-        const nodeEnv = process.env.NODE_ENV?.toLowerCase();
-        const enableSchemaApi = process.env.ENABLE_SCHEMA_API?.toLowerCase();
-
-        log.Silly(
-            `Environment variable check: NODE_ENV=${nodeEnv || 'undefined'}, ENABLE_SCHEMA_API=${enableSchemaApi || 'undefined'}`,
-        );
-
-        // 스키마 API 활성화 판정은 CrudSchemaRegistry 의 단일 캐논 헬퍼로 위임 (중복 제거)
-        const isEnabled = CrudSchemaRegistry.getInstance().isSchemaApiEnabled();
-
-        if (!isEnabled) {
-            log.Debug(
-                'Schema API is enabled only in development mode. Set NODE_ENV=development or ENABLE_SCHEMA_API=true.',
-            );
+        if (!CrudSchemaRegistry.getInstance().isSchemaApiEnabled()) {
+            log.Debug('Schema API disabled: needs NODE_ENV=development and ENABLE_SCHEMA_API=true');
             return;
         }
 

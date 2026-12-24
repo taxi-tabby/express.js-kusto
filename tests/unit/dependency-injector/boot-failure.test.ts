@@ -61,6 +61,24 @@ describe('boot loaders - an item failure refuses boot', () => {
         expect(() => di.getInjectedModules()).toThrow(/not initialized/);
     });
 
+    it('async 미들웨어 팩토리는 결과를 기다려 싣고, 거절은 부팅을 막는다', async () => {
+        const guard = () => 'guard';
+        const ready = loadInjector({
+            MODULE_REGISTRY: {},
+            MIDDLEWARE_REGISTRY: { auth: async () => ({ default: async () => guard }) },
+        });
+        await ready.di.initialize();
+        expect(ready.di.getMiddleware('auth')).toBe(guard);
+
+        const broken = loadInjector({
+            MODULE_REGISTRY: {},
+            MIDDLEWARE_REGISTRY: {
+                auth: async () => ({ default: async () => Promise.reject(new Error('no key')) }),
+            },
+        });
+        await expect(broken.di.initialize()).rejects.toBeInstanceOf(broken.BootFailure);
+    });
+
     it('실패가 없으면 그대로 초기화된다', async () => {
         const { di } = loadInjector({
             MODULE_REGISTRY: { goodModule: async () => ({ default: class {} }) },

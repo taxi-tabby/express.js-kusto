@@ -892,21 +892,40 @@ const linkagesOf = (relationships: Record<string, any> | null | undefined) =>
         return relationship.data === undefined ? [] : [[name, relationship.data] as const];
     });
 
+/** 조건 어디에든 이 이름의 필드가 나오는가 */
+const mentions = (where: unknown, names: ReadonlySet<string>): boolean =>
+    Array.isArray(where)
+        ? where.some((item) => mentions(item, names))
+        : isObject(where) &&
+          Object.entries(where).some(([key, value]) => names.has(key) || mentions(value, names));
+
 /**
- * 관계를 떼어낸 뒤에 이 행을 저장할 조건. 떼어내면 그 관계에 건 `scope` 에서 이 행이 잠시 빠질 수 있으므로,
- * 이 트랜잭션이 `scope` 안에서 읽은 값(`before`) 그대로인 행도 받는다. 조건 없이 저장하면 그 사이 다른
- * 요청이 범위 밖으로 옮긴 행을 클라이언트의 값으로 되가져오게 된다.
+ * 관계(`detached`)를 떼어낸 뒤에 이 행을 저장할 조건. 언제나 `scope` 를 저장하는 문장에 건다 — 그 사이 다른
+ * 요청이 범위 밖으로 옮긴 행을 클라이언트의 값으로 되가져오지 않게 한다.
+ *
+ * `scope` 가 떼어낸 관계 자체를 조건으로 쓸 때만, 이 행이 스스로 잠시 빠질 수 있으므로 이 트랜잭션이 `scope`
+ * 안에서 읽은 값(`before`) 그대로인 행도 받는다. 모든 열을 견줄 수 없으면 받지 않는다.
  */
-function scopeOrUnchanged(rt: CrudRuntime, scope: Where, before: Record<string, any>): Where {
-    const comparable = [...(rt.graph.fields(rt.modelName) ?? [])].filter(
-        ([, { kind, isList, type }]) =>
-            (kind === 'scalar' || kind === 'enum') &&
+function savingScope(
+    rt: CrudRuntime,
+    scope: Where,
+    before: Record<string, any>,
+    detached: ReadonlySet<string>,
+): Where {
+    if (!mentions(scope, detached)) return scope;
+    const columns = [...(rt.graph.fields(rt.modelName) ?? [])].filter(
+        ([, { kind }]) => kind !== 'object',
+    );
+    const isComparable = columns.every(
+        ([name, { kind, isList, type }]) =>
+            kind !== 'unsupported' &&
             !isList &&
             type !== 'Json' &&
-            type !== 'Bytes',
+            type !== 'Bytes' &&
+            before[name] !== undefined,
     );
-    if (comparable.some(([name]) => before[name] === undefined)) return scope;
-    const unchanged = Object.fromEntries(comparable.map(([name]) => [name, before[name]] as const));
+    if (!isComparable) return scope;
+    const unchanged = Object.fromEntries(columns.map(([name]) => [name, before[name]] as const));
     return { OR: [scope, unchanged] };
 }
 
@@ -943,6 +962,7 @@ async function prepareUpdateData(
     const engineWrites = untouched(writes, data);
 
     const tasks: Task[] = [];
+    const detached = new Set<string>();
     writes.forEach((write, name) => {
         // 훅이 이 관계를 바꿨거나 뺐다면 훅의 뜻을 따른다.
         if (data[name] !== write.value) return;
@@ -952,12 +972,14 @@ async function prepareUpdateData(
         const softTask = ids && softReplace(rt, id, name, ids, within);
         if (softTask) {
             tasks.push(softTask);
+            detached.add(name);
             data = { ...data, [name]: { connect: write.value.set } };
             return;
         }
         const detach = detachChildren(rt, id, name, write, scope);
         if (detach) {
             tasks.push(detach.task);
+            detached.add(name);
             data = { ...data, [name]: detach.value };
         } else if (ids && hasUnseenRows(rt, target, scope)) {
             tasks.push(async (tx) => {
@@ -992,9 +1014,7 @@ async function prepareUpdateData(
             const row = await tx[rt.modelName].update({
                 where: rt.whereId(
                     id,
-                    scope && before && tasks.length > 0
-                        ? scopeOrUnchanged(rt, scope, before)
-                        : scope,
+                    scope && before ? savingScope(rt, scope, before, detached) : scope,
                     rt.aliveCondition,
                 ),
                 data,

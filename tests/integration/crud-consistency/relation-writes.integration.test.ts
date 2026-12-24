@@ -529,6 +529,37 @@ describe('CRUD 관계 쓰기 (통합)', () => {
             },
         );
 
+        it('저장하는 사이 다른 표의 변경으로 범위를 벗어난 행도 되가져오지 못한다', async () => {
+            const { ledger } = fixture.prisma;
+            await ledger.create({ data: { id: 1n, owner: 'a' } });
+            await ledger.create({ data: { id: 2n, owner: 'a' } });
+            await ledger.create({ data: { id: 3n, owner: 'x', parentId: 1n } });
+            const { CrudRuntime } = require('@lib/crud/crudRuntime');
+            const { prepareUpdate } = require('@lib/crud/crudWrites');
+            const rt = new CrudRuntime('default', fixture.prisma, 'Ledger', {
+                scope: () => ({ OR: [{ owner: 'a' }, { parent: { is: { owner: 'a' } } }] }),
+            });
+            const attributes = { parentId: '2' };
+            const relationships = { children: { data: [] } };
+            const data = { type: 'ledger', id: '3', attributes, relationships };
+            const write = await prepareUpdate(rt, {
+                params: { id: '3' },
+                query: {},
+                body: { data },
+            } as any);
+            // 확인한 뒤, 떼어내기 바로 앞에 부모의 소유자가 바뀐 것을 흉내 낸다.
+            const updateMany = async (query: any) => {
+                await ledger.update({ where: { id: 1n }, data: { owner: 'b' } });
+                return ledger.updateMany(query);
+            };
+            const model = new Proxy(ledger, {
+                get: (target, key) => (key === 'updateMany' ? updateMany : target[key]),
+            });
+            const saved = write.execute({ Ledger: model, ledger: model });
+            await expect(saved).rejects.toMatchObject({ code: 'P2025' });
+            expect((await ledger.findUnique({ where: { id: 3n } })).parentId).toBe(1n);
+        });
+
         it('외래 키 속성과 다른 오류가 겹쳐도 같은 답을 한다', async () => {
             const data = (id: string) => ({
                 type: 'comment',

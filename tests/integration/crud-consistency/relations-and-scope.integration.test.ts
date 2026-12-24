@@ -507,7 +507,7 @@ describe('CRUD 관계와 scope (통합)', () => {
 
         it('쓸 수 없는 nextCursor 를 주지 않는다', async () => {
             const res = await request(comments()).get(
-                '/comments?sort=slug&page[number]=1&page[size]=1',
+                '/comments?sort=id&page[number]=1&page[size]=1',
             );
             expect(res.status).toBe(200);
             expect(res.body.data[0].id).toBe('c1');

@@ -22,7 +22,7 @@ cli/
 - **Commands**:
   - `kusto db <...>` — mounts the `program` exported by `@core/scripts/kusto-db-cli` (renamed `db`).
   - `kusto update check | apply [--dry-run] [-y|--yes] [--package <zip>] [--keep-backup] | build` — `runUpdateCheck` (`@core/updater/compare`), `runUpdate` (`@core/updater/update`), `generateAndCompress` (`@core/updater/generate`).
-  - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — `runMonitor` (`./monitor/monitorTui`).
+  - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — loads the `.env` files like the server (`loadEnvFiles`), then `runMonitor` (`./monitor/monitorTui`). Port: `--port`, then an exported `PORT`, then `PORT` from `.env`, then 3000.
   - `kusto generate [--build]` — spawns `node src/core/scripts/generate.js` (child process, inherits stdio, exits with its status).
   - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook.
 - **Exports**: none (side-effecting entry module).
@@ -41,5 +41,5 @@ cli/
 
 ## Dependency direction
 
-- **Outbound**: `cli` is a top-level operator entry like `bootstrap`; it depends on `@core/scripts/kusto-db-cli`, `@core/updater/*`, `@lib/extensions/*` (lazy), `@lib/devtools/monitor/monitorTypes` (types + path constant only — the `MonitorSnapshot` contract shared with the server), `@ext/moduleAliases`, `@ext/winston` (passed to extension build hooks), `commander`.
+- **Outbound**: `cli` is a top-level operator entry like `bootstrap`; it depends on `@core/scripts/kusto-db-cli`, `@core/updater/*`, `@lib/extensions/*` (lazy), `@lib/devtools/monitor/monitorTypes` (types + path constant only — the `MonitorSnapshot` contract shared with the server), `@lib/config/envFiles`, `@ext/moduleAliases`, `@ext/winston` (passed to extension build hooks), `commander`.
 - **Inbound**: only `bin/kusto.js` and the `kusto` npm script. No runtime module (`bootstrap`, `lib/*`) imports `cli` — it is not part of the server bundle.

@@ -1,51 +1,10 @@
-import { spawnSync } from 'node:child_process';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import webpack from 'webpack';
+import { bundle, cleanUp, run } from './_bundle';
 
 /**
- * 실제 webpack 설정으로 작은 번들을 만들어 실행한다. 소스를 직접 돌리는 테스트로는 드러나지 않는 것:
+ * 소스를 직접 돌리는 테스트로는 드러나지 않는 것:
  * DefinePlugin 은 `process.env.NODE_ENV` 를 빌드 값으로 바꾸지만 인자로 받은 `env.NODE_ENV` 는
  * 그대로 두어, 같은 번들 안에서 두 읽기가 다른 환경을 가리킬 수 있다.
  */
-const projectRoot = path.resolve(__dirname, '../../..');
-const workDir = path.join(projectRoot, 'node_modules/.cache', `kusto-bundle-test-${process.pid}`);
-const makeConfig = require(path.join(projectRoot, 'webpack.config.js'));
-
-function bundle(name: string, mode: 'production' | 'development', files: Record<string, string>) {
-    const dir = path.join(workDir, name);
-    fs.mkdirSync(dir, { recursive: true });
-    for (const [file, code] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), code);
-    const config = makeConfig({}, { mode });
-    return new Promise<string>((resolve, reject) => {
-        webpack(
-            {
-                ...config,
-                entry: path.join(dir, 'main.js'),
-                output: { path: dir, filename: 'bundle.js' },
-                plugins: config.plugins.filter((p: unknown) => p instanceof webpack.DefinePlugin),
-            },
-            (error, stats) => {
-                if (error || stats?.hasErrors()) reject(error ?? new Error(stats?.toString()));
-                else resolve(path.join(dir, 'bundle.js'));
-            },
-        );
-    });
-}
-
-/** `.env` 가 있는 새 폴더에서 번들을 실행하고 마지막 줄을 돌려준다. */
-function run(file: string, dotenv: string, nodeEnv?: string): string {
-    const cwd = fs.mkdtempSync(path.join(workDir, 'run-'));
-    fs.writeFileSync(path.join(cwd, '.env'), dotenv);
-    fs.writeFileSync(path.join(cwd, '.env.dev'), 'WHICH=dev\n');
-    fs.writeFileSync(path.join(cwd, '.env.prod'), 'WHICH=prod\n');
-    const env: NodeJS.ProcessEnv = { ...process.env, LOG_LEVEL: 'silent', LOG_DIR: cwd };
-    delete env.NODE_ENV;
-    if (nodeEnv !== undefined) env.NODE_ENV = nodeEnv;
-    const { stdout, stderr } = spawnSync(process.execPath, [file], { cwd, env, encoding: 'utf8' });
-    return stdout.trim().split('\n').pop() || stderr;
-}
-
 const ENVIRONMENT_PROBE = {
     'main.js': `
         require('@lib/config/bootEnv');
@@ -54,7 +13,7 @@ const ENVIRONMENT_PROBE = {
     `,
 };
 
-afterAll(() => fs.rmSync(workDir, { recursive: true, force: true }));
+afterAll(cleanUp);
 
 describe('번들의 환경 판정', () => {
     let production: string;

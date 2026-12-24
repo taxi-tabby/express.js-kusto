@@ -68,9 +68,10 @@ function countRouteFiles(dir) {
 
             if (stat.isDirectory()) {
                 traverse(fullPath);
-            } else if (item.endsWith('.ts') || item.endsWith('.js')) {
-                if (item === 'route.ts' || item === 'route.js') routes++;
-                if (item === 'middleware.ts' || item === 'middleware.js') middlewares++;
+            } else if (item === 'route.ts') {
+                routes++;
+            } else if (item === 'middleware.ts') {
+                middlewares++;
             }
         }
     }

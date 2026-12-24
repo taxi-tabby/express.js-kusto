@@ -10,16 +10,17 @@ import {
     jsonApiRelationships,
     jsonApiErrorObject,
 } from '@lib/devtools/documentation/jsonApiSchemas';
-import { schemaName } from '@lib/devtools/documentation/jsonApiHelpers';
+import { schemaName } from '@lib/devtools/documentation/componentNames';
+import { OpenApiSchemaOrRef } from '@lib/devtools/documentation/openApiTypes';
 import { enumToOpenApi } from '@lib/devtools/documentation/dmmfToOpenApi';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { log } from '@ext/winston';
 
 /**
- * 분석기 1개 → 모든 model 의 JSON:API 3변형 + enum 들을
+ * 분석기 1개 → 모든 model 의 JSON:API 4변형 + enum 들을
  * DocumentationGenerator.registerSchema 로 등록.
  *
- * 이름은 `CRUD()` 의 $ref 와 같은 규칙(`schemaName`)으로 정한다.
+ * 이름은 `CRUD()` 의 $ref 와 같은 규칙(`componentNames`)으로 정한다.
  * AUTO_DOCS off / 개발 외 환경 에서는 즉시 return.
  */
 export function syncSchemasFromAnalyzer(
@@ -31,19 +32,25 @@ export function syncSchemasFromAnalyzer(
     const models = analyzer.getAllModels();
     const enumValuesByName = collectEnumValues(analyzer, models);
 
-    for (const enumName of enumValuesByName.keys()) {
-        const values = enumValuesByName.get(enumName)!;
-        DocumentationGenerator.registerSchema(enumName, enumToOpenApi(enumName, values));
+    const register = (name: string, schema: OpenApiSchemaOrRef): void =>
+        DocumentationGenerator.registerSchema(name, schema, databaseName);
+
+    for (const [enumName, values] of enumValuesByName) {
+        register(enumName, enumToOpenApi(enumName, values));
     }
 
     for (const model of models) {
         const name = schemaName(model.name);
-        DocumentationGenerator.registerSchema(name, jsonApiResource(model, enumValuesByName));
-        DocumentationGenerator.registerSchema(
+        register(name, jsonApiResource(model, enumValuesByName, databaseName));
+        register(
             `${name}Attributes`,
-            jsonApiAttributes(model, enumValuesByName),
+            jsonApiAttributes(model, enumValuesByName, { databaseName, usage: 'create' }),
         );
-        DocumentationGenerator.registerSchema(`${name}Relationships`, jsonApiRelationships(model));
+        register(
+            `${name}AttributesUpdate`,
+            jsonApiAttributes(model, enumValuesByName, { databaseName, usage: 'update' }),
+        );
+        register(`${name}Relationships`, jsonApiRelationships(model));
     }
 
     log.Debug('Documentation schemas synced', {

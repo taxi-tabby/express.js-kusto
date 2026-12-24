@@ -254,7 +254,8 @@ describe('자기 참조 관계와 scope', () => {
             const write = await prepareUpdate(areas(), request(attributes, '1'));
             const tx = {
                 area: {
-                    findFirst: async () => row,
+                    findFirst: async (query: any) =>
+                        query.where.id === 1 ? row : areas().model.findFirst(query),
                     update: async () => {
                         throw violation;
                     },
@@ -278,7 +279,12 @@ describe('자기 참조 관계와 scope', () => {
 
         it('create 에서 키를 다 알 수 없으면 원래 오류를 드러내지 않는다', async () => {
             const write = await prepareCreate(areas(), request({ code: 1, parentCode: 9 }));
-            expect(await write.explain(violation)).toMatchObject({ statusCode: 422 });
+            const create = async () => {
+                throw violation;
+            };
+            const error = await write.execute({ area: { create } }).catch((thrown) => thrown);
+            expect(error).toBe(violation);
+            expect(await write.explain(error)).toMatchObject({ statusCode: 422 });
         });
     });
 

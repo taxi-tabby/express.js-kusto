@@ -15,6 +15,7 @@ documentation/
 ├── schemaConverter.ts        # validator Schema/FieldSchema → OpenAPI schema
 ├── dmmfToOpenApi.ts          # Prisma scalar/enum field → OpenAPI schema
 ├── jsonApiSchemas.ts         # Prisma model → JSON:API resource/attributes/relationships/error schema
+├── componentNames.ts         # components.schemas names and $refs (per database, shortened when unique)
 ├── jsonApiHelpers.ts         # JSON:API request body/response schema for CRUD routes
 ├── multipartBody.ts          # request body schema of upload (*_FILE) routes
 ├── openApiBuilder.ts         # assembles the full OpenApiDocument (routes → paths/components)
@@ -27,7 +28,7 @@ documentation/
 
 ### index.ts
 - **Role**: barrel that re-exports the sub-modules from one place.
-- **export**: `export *` of `openApiTypes`, `pathConverter`, `contentTypeRule`, `infoSource`, `serversSource`, `schemaConverter`, `dmmfToOpenApi`, `jsonApiSchemas`, `openApiBuilder`, `syncSchemas`, `jsonApiHelpers`, `multipartBody`. (`documentationGenerator`/`staticFileMiddleware` are intentionally excluded — to avoid cycles and to encourage direct import.)
+- **export**: `export *` of `openApiTypes`, `pathConverter`, `contentTypeRule`, `infoSource`, `serversSource`, `schemaConverter`, `dmmfToOpenApi`, `jsonApiSchemas`, `openApiBuilder`, `syncSchemas`, `componentNames`, `jsonApiHelpers`, `multipartBody`. (`documentationGenerator`/`staticFileMiddleware` are intentionally excluded — to avoid cycles and to encourage direct import.)
 - **Depends on**: files within the same tier.
 
 ### openApiTypes.ts
@@ -61,19 +62,24 @@ documentation/
 - **Depends on**: `@lib/http/validation/validator` (`FieldSchema`, `Schema`, `ValidatorType`), `@lib/devtools/documentation/openApiTypes`.
 
 ### dmmfToOpenApi.ts
-- **Role**: maps Prisma scalar types/enums to OpenAPI primitive type+format. optional becomes a type union (`T | null`), list becomes an array wrapper. enum fields become a `$ref` (wrapped in an array when a list, in `anyOf [$ref, null]` when optional).
-- **Main exports**: `fieldToSchema(field, enumValuesByName)`, `enumToOpenApi(name, values)`.
-- **Depends on**: `@lib/devtools/schema-api/crudSchemaTypes` (`PrismaFieldMetadata`), `@lib/devtools/documentation/openApiTypes`, `@ext/winston` (`log`). **(depends on the lower-tier schema-api)**
+- **Role**: maps Prisma scalar types/enums to OpenAPI primitive type+format. optional becomes a type union (`T | null`), list becomes an array wrapper. enum fields become a `$ref` (wrapped in an array when a list, in `anyOf [$ref, null]` when optional). `BigInt` is a string in responses and a string or an integer in requests; `Json` is the unconstrained schema `{}`.
+- **Main exports**: `fieldToSchema(field, enumValuesByName, { databaseName?, isResponse? })`, `FieldSchemaOptions`, `enumToOpenApi(name, values)`.
+- **Depends on**: `@lib/devtools/schema-api/crudSchemaTypes` (`PrismaFieldMetadata`), `@lib/devtools/documentation/openApiTypes`, `componentNames` (`componentRef`), `@ext/winston` (`log`). **(depends on the lower-tier schema-api)**
 
 ### jsonApiSchemas.ts
-- **Role**: converts Prisma model metadata into the OpenAPI schema for JSON:API resource object components (attributes / relationships / resource / error). Excludes id, relation, and PK fields from attributes; `required` lists only what a create request must send. `type` is not pinned to the model name (the route path or `resourceType` decides it).
-- **Main exports**: `jsonApiAttributes(model, enumValuesByName)`, `jsonApiRelationships(model)`, `jsonApiResource(model, enumValuesByName)`, `jsonApiErrorObject()`.
+- **Role**: converts Prisma model metadata into the OpenAPI schema for JSON:API resource object components (attributes / relationships / resource / error). Excludes id, relation, and PK fields from attributes; `required` omits fields with a default or filled by the server. For `usage: 'create'` it also omits foreign keys that `relationships` can supply, i.e. those of a relation whose target has a single-field primary key (the rule of `CrudRuntime.linkKey`); `usage: 'update'` has no `required` at all. `data` of an optional to-one relationship may be null. `type` is not pinned to the model name (the route path or `resourceType` decides it).
+- **Main exports**: `jsonApiAttributes(model, enumValuesByName, { databaseName?, usage? })` (`usage`: 'create' (default) | 'update' | 'response'), `AttributesOptions`, `jsonApiRelationships(model)`, `jsonApiResource(model, enumValuesByName, databaseName?)`, `jsonApiErrorObject()`.
 - **Depends on**: `@lib/devtools/schema-api/crudSchemaTypes` (`PrismaModelInfo`), `@lib/devtools/documentation/openApiTypes`, `@lib/devtools/documentation/dmmfToOpenApi` (`fieldToSchema`), `@lib/devtools/schema-api/prismaSchemaAnalyzer` (`isRequiredOnCreate`). **(depends on the lower-tier schema-api)**
 
+### componentNames.ts
+- **Role**: the only place that builds `components.schemas` names and `$ref`s. Two databases may have a model or enum with the same name, so database schemas are registered and referenced as `{database}.{name}`; `shortenComponentNames` then removes the prefix from every name that occurs only once in the finished document. This happens at generation time because a route is registered before all names are known.
+- **Main exports**: `schemaName(modelName)` (`postTag` and `PostTag` → `PostTag`, because `CRUD()` accepts either spelling), `componentName(name, databaseName?)`, `componentRef(name, databaseName?)`, `shortenComponentNames(document, databaseComponents)`.
+- **Depends on**: `@lib/devtools/documentation/openApiTypes`.
+
 ### jsonApiHelpers.ts
-- **Role**: generates the JSON:API request body / single & collection response / error response schema registered by CRUD routes. attributes & relationships `$ref` the components that `syncSchemas` registers; both sides build the name with `schemaName()` (`postTag` and `PostTag` → `PostTag`), because `CRUD()` accepts either spelling. An error response is `$ref JsonApiError` itself, which already is `{ errors: [...] }`.
-- **Main exports**: `schemaName(modelName)`, `jsonApiBody(modelName, op)` ('create'|'update'), `jsonApiResponse(modelName, statusCode)`, `jsonApiErrorResponse(statusCode)`, `jsonApiCollectionResponse(modelName)`.
-- **Depends on**: `@lib/devtools/documentation/openApiTypes` (`OpenApiObjectSchema`, `OpenApiRef`).
+- **Role**: generates the JSON:API request body / single & collection response / error response schema registered by CRUD routes. attributes & relationships `$ref` the components that `syncSchemas` registers; both sides build the name with `componentNames`. Pass the `databaseName` that `CRUD()` received: without it the `$ref` cannot tell same-named models of two databases apart and does not resolve for them. A create body requires only `data.type`, because a model may be creatable from `relationships` alone. An update body requires only `data.id` (what the server enforces) and refers to `{Model}AttributesUpdate`. An error response is `$ref JsonApiError` itself, which already is `{ errors: [...] }`.
+- **Main exports**: `jsonApiBody(modelName, op, databaseName?)` ('create'|'update'), `jsonApiResponse(modelName, statusCode, databaseName?)`, `jsonApiErrorResponse(statusCode)`, `jsonApiCollectionResponse(modelName, databaseName?)`.
+- **Depends on**: `@lib/devtools/documentation/openApiTypes` (`OpenApiObjectSchema`, `OpenApiRef`), `componentNames`.
 
 ### multipartBody.ts
 - **Role**: request body schema for upload routes, used together with `contentType: 'multipart'`. `maxCount: 1` is a single file, otherwise an array; no field list (`*_ANY_FILE`) accepts files under any name.
@@ -86,14 +92,14 @@ documentation/
 - **Depends on**: `@lib/http/validation/validator` (`Schema`), `@lib/devtools/documentation/openApiTypes`, `schemaConverter`, `infoSource` (`buildInfo`), `serversSource` (`buildServers`), `pathConverter` (`toOpenApiPath`/`deriveResourceTag`/`deriveOperationId`), `contentTypeRule` (`mediaTypeFor`), `@ext/winston` (`log`).
 
 ### syncSchemas.ts
-- **Role**: `syncConnectedDatabases()` runs on every spec generation, for every connected database, whether or not the Schema API is on. It takes all models from a `PrismaSchemaAnalyzer` → registers each model's 3 JSON:API variants (resource/attributes/relationships) + enum schemas under `schemaName(model.name)` into components.schemas via `DocumentationGenerator.registerSchema`. Registers the shared `JsonApiError` schema. Returns immediately when the gate is off.
+- **Role**: `syncConnectedDatabases()` runs on every spec generation, for every connected database, whether or not the Schema API is on. It takes all models from a `PrismaSchemaAnalyzer` → registers each model's 4 JSON:API variants (`{Model}`, `{Model}Attributes`, `{Model}AttributesUpdate`, `{Model}Relationships`) + enum schemas, qualified by database, into components.schemas via `DocumentationGenerator.registerSchema`. Registers the shared `JsonApiError` schema. Returns immediately when the gate is off.
 - **Main exports**: `syncConnectedDatabases()`, `syncSchemasFromAnalyzer(analyzer, databaseName)`, `registerJsonApiErrorSchema()`.
-- **Depends on**: `@lib/devtools/schema-api/prismaSchemaAnalyzer`, `@lib/devtools/schema-api/crudSchemaTypes` (`PrismaModelInfo`), `documentationGenerator` (`DocumentationGenerator`/`isDocumentationEnabled`), `jsonApiSchemas`, `jsonApiHelpers` (`schemaName`), `dmmfToOpenApi` (`enumToOpenApi`), `@lib/data/database/prismaManager`, `@ext/winston` (`log`). **(the synchronization point that wires together both schema-api and documentationGenerator)**
+- **Depends on**: `@lib/devtools/schema-api/prismaSchemaAnalyzer`, `@lib/devtools/schema-api/crudSchemaTypes` (`PrismaModelInfo`), `documentationGenerator` (`DocumentationGenerator`/`isDocumentationEnabled`), `jsonApiSchemas`, `componentNames` (`schemaName`), `dmmfToOpenApi` (`enumToOpenApi`), `@lib/data/database/prismaManager`, `@ext/winston` (`log`). **(the synchronization point that wires together both schema-api and documentationGenerator)**
 
 ### documentationGenerator.ts
-- **Role**: a static registry that collects routes, schemas, and tag descriptions, and is also the document-artifact generator. Holds the single canonical gate `isDocumentationEnabled()`, and renders the Swagger UI 5.x HTML shell and the dev info page HTML. When the gate is off, every register/generate is a no-op.
+- **Role**: a static registry that collects routes, schemas, and tag descriptions, and is also the document-artifact generator. Holds the single canonical gate `isDocumentationEnabled()`, and renders the Swagger UI 5.x HTML shell and the dev info page HTML. `registerSchema(name, schema, databaseName?)` keeps same-named schemas of different databases apart (see `componentNames.ts`). When the gate is off, every register/generate is a no-op.
 - **Main exports**: `DocumentationGenerator` (static class — `registerRoute`/`registerTag`/`registerSchema`/`updateRoutePaths`/`generateOpenAPISpec`/`generateHTMLDocumentation`/`generateDevInfoPage`/`getRoutes`/`reset`, etc.), `isDocumentationEnabled()`, `RouteDocumentation` (interface), `ApiDocumentation` (= `OpenApiDocument` alias).
-- **Depends on**: `@lib/http/validation/requestHandler` (`ResponseConfig`), `@ext/winston` (`log`), `@lib/devtools/documentation` (barrel — `buildOpenApiDocument`/`syncConnectedDatabases`/types), `@lib/config/environmentLoader` (`isDevelopmentEnvironment`). Dynamically requires `package.json`.
+- **Depends on**: `@lib/http/validation/requestHandler` (`ResponseConfig`), `@ext/winston` (`log`), `@lib/devtools/documentation` (barrel — `buildOpenApiDocument`/`syncConnectedDatabases`/`componentNames`/types), `@lib/config/environmentLoader` (`isDevelopmentEnvironment`). Dynamically requires `package.json`.
 
 ### staticFileMiddleware.ts
 - **Role**: Express middleware serving dev-docs static assets (`.css`/`.js`) from the `static/` directory. Active only when `isDocumentationEnabled()`; all other requests pass through via `next()`.

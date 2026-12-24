@@ -1,21 +1,27 @@
 import { PrismaFieldMetadata } from '@lib/devtools/schema-api/crudSchemaTypes';
 import { OpenApiSchema, OpenApiSchemaOrRef } from '@lib/devtools/documentation/openApiTypes';
+import { componentRef } from '@lib/devtools/documentation/componentNames';
 import { log } from '@ext/winston';
 
+export interface FieldSchemaOptions {
+    /** enum 을 등록한 데이터베이스 */
+    databaseName?: string | undefined;
+    /** 서버가 내보내는 값인가 */
+    isResponse?: boolean | undefined;
+}
+
 /**
- * Prisma 스칼라 타입 → OpenAPI primitive type / format.
+ * Prisma 스칼라 타입 → OpenAPI type / format.
  */
-function prismaTypeToOpenApi(prismaType: string): {
-    type: 'string' | 'number' | 'integer' | 'boolean' | 'object';
-    format?: string;
-} {
+function prismaTypeToOpenApi(prismaType: string, isResponse: boolean): OpenApiSchema {
     switch (prismaType) {
         case 'String':
             return { type: 'string' };
         case 'Int':
             return { type: 'integer', format: 'int32' };
         case 'BigInt':
-            return { type: 'integer', format: 'int64' };
+            // 직렬화기는 정밀도를 잃지 않게 문자열로 보내고, 요청은 정수도 받는다.
+            return { type: isResponse ? 'string' : ['string', 'integer'], format: 'int64' };
         case 'Float':
             return { type: 'number', format: 'float' };
         case 'Decimal':
@@ -25,7 +31,8 @@ function prismaTypeToOpenApi(prismaType: string): {
         case 'DateTime':
             return { type: 'string', format: 'date-time' };
         case 'Json':
-            return { type: 'object' };
+            // 객체뿐 아니라 배열 · 문자열 · 숫자 · null 도 담는다.
+            return {};
         case 'Bytes':
             return { type: 'string', format: 'byte' };
         default:
@@ -42,23 +49,22 @@ function prismaTypeToOpenApi(prismaType: string): {
 export function fieldToSchema(
     field: PrismaFieldMetadata,
     enumValuesByName: Map<string, string[]>,
+    { databaseName, isResponse = false }: FieldSchemaOptions = {},
 ): OpenApiSchemaOrRef {
     if (enumValuesByName.has(field.type)) {
-        const ref = { $ref: `#/components/schemas/${field.type}` };
+        const ref = componentRef(field.type, databaseName);
         if (field.isList) return { type: 'array', items: ref };
         return field.isOptional ? { anyOf: [ref, { type: 'null' }] } : ref;
     }
 
-    const { type: baseType, format } = prismaTypeToOpenApi(field.type);
-    let schema: OpenApiSchema = { type: baseType };
-    if (format) schema.format = format;
+    let schema = prismaTypeToOpenApi(field.type, isResponse);
 
     if (field.isList) {
         schema = { type: 'array', items: schema };
     }
 
     if (field.isOptional) {
-        // type union 으로 nullable 표현
+        // type union 으로 nullable 표현. type 이 없는 Json 은 이미 null 도 받는다.
         const currentType = schema.type;
         if (Array.isArray(currentType)) {
             schema = { ...schema, type: [...currentType, 'null'] };

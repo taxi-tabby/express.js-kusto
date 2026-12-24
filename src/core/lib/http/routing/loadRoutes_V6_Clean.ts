@@ -166,41 +166,13 @@ function smartRequire(filePath: string): any {
 }
 
 /**
- * 파일 존재 확인 (캐싱) - 빌드 환경에서는 가상 파일 시스템 사용
+ * 파일 존재 확인 (캐싱)
  */
 function fileExists(filePath: string): boolean {
     if (fileExistsCache.has(filePath)) {
         return fileExistsCache.get(filePath)!;
     }
 
-    // Webpack 빌드 환경에서는 가상 파일 시스템 사용
-    if (process.env.WEBPACK_BUILD === 'true') {
-        // 가상 경로 변환
-        const virtualPath = convertToVirtualPath(filePath);
-
-        // 라우트 파일 확인
-        if (virtualPath.endsWith('/route')) {
-            const routePath = virtualPath.replace(/\/route$/, '');
-            const exists = virtualFS.routes[routePath] !== undefined;
-            fileExistsCache.set(filePath, exists);
-            return exists;
-        }
-
-        // 미들웨어 파일 확인
-        if (virtualPath.endsWith('/middleware')) {
-            const middlewarePath = virtualPath.replace(/\/middleware$/, '');
-            const exists = virtualFS.middlewares[middlewarePath] !== undefined;
-            fileExistsCache.set(filePath, exists);
-            return exists;
-        }
-
-        // 디렉토리 확인
-        const exists = virtualFS.structure[virtualPath] !== undefined;
-        fileExistsCache.set(filePath, exists);
-        return exists;
-    }
-
-    // 개발 환경에서는 실제 파일 시스템 사용
     try {
         fs.accessSync(filePath);
         fileExistsCache.set(filePath, true);
@@ -216,143 +188,6 @@ function fileExists(filePath: string): boolean {
         fileExistsCache.set(filePath, false);
         return false;
     }
-}
-
-/** 실제 파일 시스템의 라우트 뿌리를 가리키는 접두사. 이것이 없는 절대 경로는 로더 자신이 만든 가상 경로다. */
-const REAL_ROUTES_ROOT_MARKERS = ['/src/app/routes/', '/app/routes/'] as const;
-
-/**
- * 실제 파일 경로를 가상 경로로 변환
- *
- * **빌드 모드의 로더는 자기가 만든 경로를 다시 받는다.** `getRoutesDirectory()` 가 `/` 를 주므로
- * `scanDirectories` · `loadRoute` · `collectMiddlewares` 가 건네는 경로는 `/api/app/android/route.ts` 처럼
- * 이미 가상 경로다. 그런 경로에 아래의 실제 파일 시스템 접두사 추측 — `/routes/` 뒤를 자르기, 마지막
- * `/app/` 또는 `/src/` 뒤만 남기기 — 을 적용하면 `app` · `src` · `routes` 라는 이름의 라우트 폴더가 깎인다
- * (예: `/api/app/android` 가 `/android` 가 되어 라우트가 등록되지 않고 404 가 난다. 개발 모드는 실제 FS 를
- * 읽으므로 이 문제가 드러나지 않는다). 그래서 실제 뿌리 접두사(`REAL_ROUTES_ROOT_MARKERS`)가 없는 절대 경로는
- * 파일 이름만 떼고 그대로 돌려준다. 추측 분기들은 그 아래에 남아 상대 경로나 드라이브 문자가 붙은 경로만 받는다.
- */
-export function convertToVirtualPath(filePath: string): string {
-    if (process.env.WEBPACK_BUILD !== 'true') {
-        return filePath;
-    }
-
-    // 경로 정규화: 백슬래시를 슬래시로 변환하고 연속 슬래시 제거
-    let normalizedPath = filePath.replace(/\\/g, '/').replace(/\/+/g, '/');
-
-    // 이미 가상 경로인 절대 경로 — 파일 이름만 뗀다(위 주석).
-    if (
-        normalizedPath.startsWith('/') &&
-        !REAL_ROUTES_ROOT_MARKERS.some((m) => normalizedPath.includes(m))
-    ) {
-        const bare = normalizedPath.replace(/\/(route|middleware)\.(ts|js)$/, '');
-        return bare === '' ? '/' : bare;
-    }
-
-    // 라우트 파일인 경우 (route.ts)
-    if (normalizedPath.endsWith('/route.ts') || normalizedPath.endsWith('/route.js')) {
-        const pathWithoutFile = normalizedPath.replace(/\/route\.(ts|js)$/, '');
-
-        // 절대 경로를 상대 경로로 변환
-        if (pathWithoutFile.includes('/app/routes/')) {
-            const relativePath = pathWithoutFile.split('/app/routes/')[1] || '';
-            const result = relativePath ? `/${relativePath}` : '/';
-            return result;
-        }
-
-        if (pathWithoutFile.includes('/src/app/routes/')) {
-            const relativePath = pathWithoutFile.split('/src/app/routes/')[1] || '';
-            const result = relativePath ? `/${relativePath}` : '/';
-            return result;
-        }
-
-        if (pathWithoutFile.includes('/routes/')) {
-            const relativePath = pathWithoutFile.split('/routes/')[1] || '';
-            const result = relativePath ? `/${relativePath}` : '/';
-            return result;
-        }
-
-        // 경로에서 routes 이후의 전체 경로 추출
-        const parts = pathWithoutFile.split('/').filter(Boolean);
-        const routesIndex = parts.lastIndexOf('routes');
-        if (routesIndex !== -1 && routesIndex < parts.length - 1) {
-            const relativePath = parts.slice(routesIndex + 1).join('/');
-            const result = `/${relativePath}`;
-            return result;
-        }
-
-        // routes가 없는 경우에도 전체 경로 시도 (app, src 등이 포함된 절대 경로인 경우)
-        // Windows 드라이브 문자 제거 (C:, D: 등)
-        let cleanPath = pathWithoutFile.replace(/^[A-Za-z]:/, '');
-
-        // 시작 슬래시 정규화
-        if (!cleanPath.startsWith('/')) {
-            cleanPath = '/' + cleanPath;
-        }
-
-        // app이나 src 디렉토리 이후의 경로만 추출
-        if (cleanPath.includes('/app/')) {
-            const appIndex = cleanPath.lastIndexOf('/app/');
-            cleanPath = cleanPath.substring(appIndex + 5); // '/app/' 이후
-        } else if (cleanPath.includes('/src/')) {
-            const srcIndex = cleanPath.lastIndexOf('/src/');
-            cleanPath = cleanPath.substring(srcIndex + 5); // '/src/' 이후
-        }
-
-        // 시작 슬래시 보장
-        const result = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
-        return result;
-    }
-
-    // 미들웨어 파일인 경우 (middleware.ts)
-    if (normalizedPath.endsWith('/middleware.ts') || normalizedPath.endsWith('/middleware.js')) {
-        const pathWithoutFile = normalizedPath.replace(/\/middleware\.(ts|js)$/, '');
-
-        // 절대 경로를 상대 경로로 변환
-        if (pathWithoutFile.includes('/app/routes/')) {
-            const relativePath = pathWithoutFile.split('/app/routes/')[1] || '';
-            return relativePath ? `/${relativePath}` : '/';
-        }
-
-        if (pathWithoutFile.includes('/src/app/routes/')) {
-            const relativePath = pathWithoutFile.split('/src/app/routes/')[1] || '';
-            return relativePath ? `/${relativePath}` : '/';
-        }
-
-        if (pathWithoutFile.includes('/routes/')) {
-            const relativePath = pathWithoutFile.split('/routes/')[1] || '';
-            return relativePath ? `/${relativePath}` : '/';
-        }
-
-        // 경로에서 routes 이후의 전체 경로 추출
-        const parts = pathWithoutFile.split('/').filter(Boolean);
-        const routesIndex = parts.lastIndexOf('routes');
-        if (routesIndex !== -1 && routesIndex < parts.length - 1) {
-            const relativePath = parts.slice(routesIndex + 1).join('/');
-            return `/${relativePath}`;
-        }
-    }
-
-    // 일반 디렉토리 경로 처리
-    if (normalizedPath.includes('/app/routes/')) {
-        const relativePath = normalizedPath.split('/app/routes/')[1] || '';
-        return relativePath ? `/${relativePath}` : '/';
-    }
-
-    if (normalizedPath.includes('/src/app/routes/')) {
-        const relativePath = normalizedPath.split('/src/app/routes/')[1] || '';
-        return relativePath ? `/${relativePath}` : '/';
-    }
-
-    // 이미 루트 경로인 경우 그대로 반환
-    if (normalizedPath === '/' || normalizedPath === '') {
-        return '/';
-    }
-
-    // 기타 경로: 시작의 점이나 슬래시 제거
-    normalizedPath = normalizedPath.replace(/^\.\//, '');
-
-    return `/${normalizedPath}`;
 }
 
 /**
@@ -385,16 +220,9 @@ function buildRoutePath(parentRoute: string, dirName: string): string {
 }
 
 /**
- * 디렉토리 스캔 - 빌드 환경에서는 가상 파일 시스템 사용
+ * 하위 디렉토리 이름
  */
 function getDirectories(dir: string): string[] {
-    // Webpack 빌드 환경에서는 가상 파일 시스템 사용
-    if (process.env.WEBPACK_BUILD === 'true') {
-        const virtualPath = convertToVirtualPath(dir);
-        return virtualFS.structure[virtualPath] || [];
-    }
-
-    // 개발 환경에서는 실제 파일 시스템 사용
     try {
         return fs
             .readdirSync(dir, { withFileTypes: true })
@@ -413,7 +241,7 @@ function getDirectories(dir: string): string[] {
 }
 
 /**
- * 미들웨어 로드 - 빌드 환경에서는 가상 파일 시스템 사용
+ * 폴더의 미들웨어 로드. 빌드 환경에서 `dir` 은 스캔이 맵에서 읽은 키 그대로다.
  */
 function loadMiddleware(dir: string): any[] {
     if (middlewareCache.has(dir)) {
@@ -422,13 +250,16 @@ function loadMiddleware(dir: string): any[] {
 
     // Webpack 빌드 환경에서는 가상 파일 시스템 사용
     if (process.env.WEBPACK_BUILD === 'true') {
-        const virtualPath = convertToVirtualPath(dir);
-        const middlewares = virtualFS.middlewares[virtualPath] || [];
-
-        // 빌드 환경에서는 이미 로드된 미들웨어 배열이므로 배열의 길이를 정확히 측정
-        const result = Array.isArray(middlewares) ? middlewares : middlewares ? [middlewares] : [];
-        middlewareCache.set(dir, result);
-        return result;
+        const middlewares: unknown = virtualFS.middlewares[dir];
+        // 빈 배열로 넘기면 가드 없이 라우트가 열린다.
+        if (!Array.isArray(middlewares)) {
+            throw new RouteModuleLoadError(
+                path.join(dir, `middleware${getFileExtension()}`),
+                new Error('Middleware is missing from the build route map'),
+            );
+        }
+        middlewareCache.set(dir, middlewares);
+        return middlewares;
     }
 
     // 개발 환경에서는 실제 파일 시스템 사용
@@ -465,68 +296,30 @@ function loadMiddleware(dir: string): any[] {
 }
 
 /**
- * 라우트 파일 로드 - 빌드 환경에서는 가상 파일 시스템 사용
+ * 폴더의 라우트 로드. 빌드 환경에서는 스캔이 맵에서 읽은 키(`dir`)로 바로 찾는다 — 파일 경로에서 키를
+ * 되짚으면 `route` · `widget.js` · `app/routes` 같은 폴더 이름이 깎여 다른 폴더의 핸들러가 걸린다.
  */
-function loadRoute(filePath: string): Router {
-    if (routeCache.has(filePath)) {
-        return routeCache.get(filePath)!;
+function loadRoute(dir: string): Router {
+    if (routeCache.has(dir)) {
+        return routeCache.get(dir)!;
     }
 
-    // Webpack 빌드 환경에서는 가상 파일 시스템 사용
-    if (process.env.WEBPACK_BUILD === 'true') {
-        // 경로에서 route.ts 부분을 제거하고 가상 경로로 변환
-        let virtualPath = convertToVirtualPath(filePath);
-        if (virtualPath.endsWith('/route')) {
-            virtualPath = virtualPath.replace(/\/route$/, '');
-        } else if (virtualPath.endsWith('.ts') || virtualPath.endsWith('.js')) {
-            virtualPath = virtualPath.replace(/\.(ts|js)$/, '');
-        }
-
-        // 경로에서 연속된 슬래시 제거
-        virtualPath = virtualPath.replace(/\/+/g, '/');
-
-        // 정확한 경로로 먼저 시도
-        if (virtualFS.routes[virtualPath]) {
-            const route = virtualFS.routes[virtualPath];
-            routeCache.set(filePath, route);
-            return route;
-        }
-
-        // 다양한 경로 형식 시도
-        const alternativePaths = [
-            virtualPath,
-            virtualPath.replace(/^\//, ''), // 시작 슬래시 제거
-            `/${virtualPath.replace(/^\//, '')}`, // 시작 슬래시 보장
-            virtualPath.replace(/\/+/g, '/'), // 중복 슬래시 제거
-        ];
-
-        // 라우트 맵에 등록된 모든 키를 체크하여 비슷한 경로가 있는지 확인
-        const _availableRoutes = Object.keys(virtualFS.routes);
-
-        for (const altPath of alternativePaths) {
-            if (virtualFS.routes[altPath]) {
-                const route = virtualFS.routes[altPath];
-                routeCache.set(filePath, route);
-                return route;
-            }
-        }
-
-        // 확인용: 모든 디렉토리 구조 출력
-
-        throw new Error(`Failed to load route from virtual FS: ${virtualPath}`);
-    }
-
-    // 개발 환경에서는 실제 파일 시스템 사용
-    // 개발 환경에서만 캐시 무효화
-    if (process.env.NODE_ENV === 'development') {
-        delete require.cache[path.resolve(filePath)];
-    }
+    const filePath = path.join(dir, `route${getFileExtension()}`);
     try {
-        const route = smartRequire(filePath)?.default || smartRequire(filePath);
+        let route: any;
+        if (process.env.WEBPACK_BUILD === 'true') {
+            route = virtualFS.routes[dir];
+        } else {
+            // 개발 환경에서만 캐시 무효화
+            if (process.env.NODE_ENV === 'development') {
+                delete require.cache[path.resolve(filePath)];
+            }
+            route = smartRequire(filePath)?.default || smartRequire(filePath);
+        }
         if (!route || typeof route !== 'function') {
             throw new Error(`Route file does not export a valid router: ${filePath}`);
         }
-        routeCache.set(filePath, route);
+        routeCache.set(dir, route);
         return route;
     } catch (error) {
         throw new RouteModuleLoadError(filePath, error);
@@ -557,8 +350,9 @@ function scanDirectories(rootDir: string): DirectoryInfo[] {
                 segment: current.segment,
                 parentRoute: current.parentRoute,
                 children: [],
-                hasMiddleware: virtualFS.middlewares[virtualPath] !== undefined,
-                hasRoute: virtualFS.routes[virtualPath] !== undefined,
+                // 값이 아니라 키를 본다 — 내보내기가 없는 모듈도 "파일이 있다"로 세어야 부팅이 멈춘다.
+                hasMiddleware: virtualPath in virtualFS.middlewares,
+                hasRoute: virtualPath in virtualFS.routes,
             };
 
             directories.push(dirInfo);
@@ -753,7 +547,7 @@ async function loadRoutes(
             if (dirInfo.hasRoute) {
                 const routeFilePath = path.join(dirInfo.path, `route${fileExt}`);
                 try {
-                    routeModules.set(dirInfo.path, loadRoute(routeFilePath));
+                    routeModules.set(dirInfo.path, loadRoute(dirInfo.path));
                     log.Debug(`Loaded: ${routeFilePath}`);
                 } catch (error) {
                     recordFailure(error, routeFilePath);

@@ -1,5 +1,6 @@
 ﻿import { DatabaseClientMap, DatabaseNamesUnion } from '@lib/types/generated-db-types';
 import { PrismaManager } from '@lib/data/database/prismaManager';
+import { withTimeout } from '@ext/util';
 import { log } from '@ext/winston';
 
 /**
@@ -259,10 +260,12 @@ export class TransactionCommitManager {
 
         try {
             // 모든 참여자의 Prepare 단계 실행 (타임아웃 적용)
-            await Promise.race([
+            const timeoutMs = config.prepareTimeout!;
+            await withTimeout(
                 Promise.all(preparePromises),
-                this.createTimeoutPromise(config.prepareTimeout!, 'Prepare phase timeout'),
-            ]);
+                timeoutMs,
+                () => new Error(`Prepare phase timeout (${timeoutMs}ms)`),
+            );
 
             // 모든 참여자가 PREPARED 상태인지 확인
             const allPrepared = participants.every((p) => p.state === TransactionState.PREPARED);
@@ -875,17 +878,6 @@ export class TransactionCommitManager {
                 }
             }
         }
-    }
-
-    /**
-     * 타임아웃 Promise 생성
-     */
-    private createTimeoutPromise<T>(timeoutMs: number, message: string): Promise<T> {
-        return new Promise((_, reject) => {
-            setTimeout(() => {
-                reject(new Error(`${message} (${timeoutMs}ms)`));
-            }, timeoutMs);
-        });
     }
 
     /**

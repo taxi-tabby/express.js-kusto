@@ -27,9 +27,8 @@ function scanDirectory(dir, virtualPath = '/') {
         const items = fs.readdirSync(dir, { withFileTypes: true });
 
         // 라우트 파일 확인
-        const routeFile = items.find(
-            (item) => (item.name === 'route.ts' || item.name === 'route.js') && !item.isDirectory(),
-        );
+        // `.ts` 만 받는다 — 소스로 실행할 때의 로더와 같은 규칙이라야 남은 컴파일 결과물이 운영에서만 쓰이지 않는다.
+        const routeFile = items.find((item) => item.name === 'route.ts' && !item.isDirectory());
         if (routeFile) {
             const routePath = virtualPath;
             virtualFileSystem.routes[routePath] = {
@@ -40,9 +39,7 @@ function scanDirectory(dir, virtualPath = '/') {
 
         // 미들웨어 파일 확인
         const middlewareFile = items.find(
-            (item) =>
-                (item.name === 'middleware.ts' || item.name === 'middleware.js') &&
-                !item.isDirectory(),
+            (item) => item.name === 'middleware.ts' && !item.isDirectory(),
         );
         if (middlewareFile) {
             const middlewarePath = virtualPath;

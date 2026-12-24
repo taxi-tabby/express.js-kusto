@@ -43,12 +43,13 @@ export const parseInt_ = (value: string): number => {
     return parsed;
 };
 
-/** BigInt 기본 키 파서 (검증 포함) */
+/** BigInt 기본 키 파서 (검증 포함). 컬럼이 담지 못하는 64비트 밖의 값은 드라이버에서야 실패한다. */
 export const parseBigInt = (value: string): bigint => {
-    if (!/^[+-]?\d+$/.test(value)) {
+    const parsed = /^[+-]?\d+$/.test(value) ? BigInt(value) : undefined;
+    if (parsed === undefined || BigInt.asIntN(64, parsed) !== parsed) {
         throw new Error(`Invalid integer format: ${value}`);
     }
-    return BigInt(value);
+    return parsed;
 };
 
 /**

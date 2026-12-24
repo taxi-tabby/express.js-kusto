@@ -52,6 +52,9 @@ function hasUndefined(value: unknown): boolean {
     return Object.values(value).some(hasUndefined);
 }
 
+/** 한 번에 `scope` 를 확인하는 행 수. DB 마다 한 쿼리의 매개변수 수에 한도가 있다 (SQLite 999). */
+const SCOPE_CHECK_BATCH = 200;
+
 /**
  * `CRUD()` 호출 하나의 해석된 설정과, 모든 라우트가 함께 쓰는 조회 규칙.
  * 어떤 입구(개별 라우트 · 관계 라우트 · `/atomic`)로 들어와도 같은 범위와 삭제 규칙을 거치게 한다.
@@ -67,7 +70,7 @@ export class CrudRuntime {
     private readonly scopes = new WeakMap<Request, Promise<Where | undefined>>();
 
     constructor(
-        databaseName: string,
+        readonly databaseName: string,
         readonly client: any,
         readonly modelName: string,
         readonly options: CrudOptions = {},
@@ -96,7 +99,15 @@ export class CrudRuntime {
             modelName: this.modelName,
             rootModel: this.modelName,
             rootType: this.resourceType,
+            rootKey: this.primaryKey,
         };
+    }
+
+    /** 관계 대상을 가리키는 필드. 복합 키처럼 한 필드로 가리킬 수 없으면 undefined. */
+    linkKey(modelName: string): string | undefined {
+        if (this.policy.isKeyedRoot(modelName)) return this.primaryKey;
+        const keys = this.graph.primaryKeys(modelName);
+        return keys.length === 1 ? keys[0] : undefined;
     }
 
     /** 식별자 문자열을 키 타입으로. 형식이 틀리면 400. */
@@ -161,14 +172,12 @@ export class CrudRuntime {
         };
     }
 
-    /** 조회의 Prisma select/include. select 에는 식별자를 언제나 보탠다. */
-    readShape(params: CrudQueryParams, guard: RelationGuard): { select?: any; include?: any } {
+    /** 조회의 Prisma select/include. select 에는 식별자를 언제나 보탠다. 내보내기 전에 {@link guarded} 를 거친다. */
+    readShape(params: CrudQueryParams): { select?: any; include?: any } {
         if (params.select && this.projection(params)) {
-            return this.readShape({ include: this.includedPaths(params) }, guard);
+            return this.readShape({ include: this.includedPaths(params) });
         }
-        const shape = this.buildShape(params);
-        this.applyGuard(shape.select ?? shape.include, this.modelName, guard);
-        return shape;
+        return this.buildShape(params);
     }
 
     /**
@@ -183,28 +192,64 @@ export class CrudRuntime {
             : undefined;
     }
 
-    /** 목록 관계에 조건을 건다. Prisma 는 단일 관계의 where 를 받지 않는다({@link hideOutOfScope}). */
-    private applyGuard(
-        entries: Record<string, any> | undefined,
-        modelName: string,
-        guard: RelationGuard,
-    ): void {
-        for (const [name, value] of Object.entries(entries ?? {})) {
-            const relation = this.graph.relation(modelName, name);
-            if (!entries || !relation || !value) continue;
-            this.applyGuard(value.select ?? value.include, relation.type, guard);
-            const where = relation.isList ? guard(relation.type, true) : undefined;
-            if (where) entries[name] = { ...(value === true ? {} : value), where };
+    /**
+     * 목록 관계에 조건을 건다. Prisma 는 단일 관계의 where 를 받지 않는다({@link hideOutOfScope}).
+     * 훅이 관계를 바꿀 수 있으므로 before 훅 뒤에 부른다. 훅의 조건은 남기고 함께 건다.
+     * 훅이 돌려준 객체는 요청들이 공유할 수 있어 고치지 않고 새로 만든다.
+     */
+    guarded<T extends { select?: any; include?: any }>(find: T, guard: RelationGuard): T {
+        return this.guardShape(find, this.modelName, guard);
+    }
+
+    private guardShape(shape: any, modelName: string, guard: RelationGuard): any {
+        const guarded = { ...shape };
+        for (const part of ['select', 'include'] as const) {
+            if (!shape[part]) continue;
+            guarded[part] = { ...shape[part] };
+            for (const [name, value] of Object.entries<any>(shape[part])) {
+                if (name === '_count') {
+                    guarded[part][name] = this.guardCount(value, modelName, guard);
+                    continue;
+                }
+                const relation = this.graph.relation(modelName, name);
+                if (!relation || !value) continue;
+                const nested = value === true ? {} : this.guardShape(value, relation.type, guard);
+                const where = relation.isList ? guard(relation.type, true) : undefined;
+                if (where) nested.where = nested.where ? { AND: [nested.where, where] } : where;
+                guarded[part][name] = Object.keys(nested).length > 0 ? nested : true;
+            }
         }
+        return guarded;
+    }
+
+    /** 훅이 넣은 `_count`. 볼 수 없는 행의 개수도 알려 주지 않는다. `true` 는 모든 목록 관계를 센다. */
+    private guardCount(value: any, modelName: string, guard: RelationGuard): any {
+        const lists = [...(this.graph.fields(modelName) ?? [])]
+            .filter(([, field]) => field.kind === 'object' && field.isList)
+            .map(([name]) => [name, true] as const);
+        const select = value === true ? Object.fromEntries(lists) : value?.select;
+        if (!select || Object.keys(select).length === 0) return value;
+        return {
+            ...(value === true ? {} : value),
+            ...this.guardShape({ select }, modelName, guard),
+        };
     }
 
     /** 단일 관계로 돌아온 루트 모델의 행이 `scope` 밖이면 null 로 바꾼다. */
     async hideOutOfScope(req: Request, data: any): Promise<void> {
         const scope = await this.scope(req);
         if (!scope || !this.policy.hasSchema) return;
-        const [schemaKey] = this.graph.primaryKeys(this.modelName);
-        const key = this.graph.field(this.modelName, this.primaryKey) ? this.primaryKey : schemaKey;
-        const found: { holder: any; name: string; id: unknown }[] = [];
+        // `primaryKey` 옵션의 필드는 비어 있을 수 있으므로 스키마의 키로 비교한다. 훅이 그 키를 빼고
+        // 골랐을 때만 `primaryKey` 로 대신하고, 그것도 없으면 확인할 수 없으므로 감춘다.
+        const keySets = [this.graph.primaryKeys(this.modelName), [this.primaryKey]].filter(
+            (keys) => keys.length > 0 && keys.every((key) => this.graph.field(this.modelName, key)),
+        );
+        const identify = (row: any, keys: string[]): string | undefined =>
+            keys.some((key) => row[key] === undefined || row[key] === null)
+                ? undefined
+                : JSON.stringify([keys, keys.map((key) => String(row[key]))]);
+        const found: { holder: any; name: string; id: string | undefined }[] = [];
+        const wanted = new Map<string, Where>();
         const visit = (value: any, modelName: string): void => {
             if (Array.isArray(value)) return value.forEach((row) => visit(row, modelName));
             if (!value || typeof value !== 'object') return;
@@ -212,21 +257,35 @@ export class CrudRuntime {
                 const relation = this.graph.relation(modelName, name);
                 if (!relation || !child) continue;
                 if (!relation.isList && this.graph.sameModel(relation.type, this.modelName)) {
-                    found.push({ holder: value, name, id: key && child[key] });
+                    const keys = keySets.find((set) => identify(child, set) !== undefined);
+                    const id = keys && identify(child, keys);
+                    if (keys && id !== undefined) {
+                        wanted.set(id, Object.fromEntries(keys.map((key) => [key, child[key]])));
+                    }
+                    found.push({ holder: value, name, id });
                 }
                 visit(child, relation.type);
             }
         };
         visit(data, this.modelName);
-        if (found.length === 0 || key === undefined) return;
+        if (found.length === 0) return;
 
-        const ids = [...new Set(found.map(({ id }) => id).filter((id) => id !== undefined))];
-        const visible: any[] = await this.model.findMany({
-            where: { AND: [{ [key]: { in: ids } }, scope] },
-            select: { [key]: true },
-        });
-        const allowed = new Set(visible.map((row) => row[key]));
-        for (const { holder, name, id } of found) if (!allowed.has(id)) holder[name] = null;
+        const rows = [...wanted.values()];
+        const select = Object.fromEntries(keySets.flat().map((key) => [key, true]));
+        const allowed = new Set<string | undefined>();
+        for (let start = 0; start < rows.length; start += SCOPE_CHECK_BATCH) {
+            const batch = rows.slice(start, start + SCOPE_CHECK_BATCH);
+            const visible: any[] = await this.model.findMany({
+                where: { AND: [{ OR: batch }, scope] },
+                select,
+            });
+            for (const row of visible) {
+                for (const keys of keySets) allowed.add(identify(row, keys));
+            }
+        }
+        for (const { holder, name, id } of found) {
+            if (id === undefined || !allowed.has(id)) holder[name] = null;
+        }
     }
 
     private buildShape(params: CrudQueryParams): { select?: any; include?: any } {
@@ -253,6 +312,7 @@ export class CrudRuntime {
 
     private addIdentity(select: Record<string, any>, modelName: string): void {
         for (const key of this.graph.primaryKeys(modelName)) select[key] = true;
+        if (this.policy.isKeyedRoot(modelName)) select[this.primaryKey] = true;
         for (const [name, value] of Object.entries(select)) {
             const relation = this.graph.relation(modelName, name);
             if (relation && value?.select) this.addIdentity(value.select, relation.type);
@@ -341,26 +401,41 @@ export class CrudRuntime {
         );
     }
 
+    /** id 를 글자로 견줄 때 쓰는 표기. UUID 컬럼은 대소문자를 가리지 않는다. */
+    idText(id: unknown): string {
+        const isUuid = this.graph.field(this.modelName, this.primaryKey)?.nativeType === 'Uuid';
+        return isUuid ? String(id).toLowerCase() : String(id);
+    }
+
     /**
      * before 훅을 부르기 전에, 요청자가 손댈 수 없는 행이면 거부한다 — 훅이 파일 삭제나 외부 호출을
      * 할 수 있다. 저장은 같은 조건을 다시 걸므로 이 검사와 저장 사이의 변화도 안전하다.
-     * 아예 없는 행은 통과시킨다: `/atomic` 의 앞선 작업이 만들 행일 수 있다.
+     *
+     * `/atomic` 은 없는 행도 범위 밖의 행도 여기서 거부하지 않는다. 둘 다 훅을 건너뛰고 저장할 때 404 다.
+     * 앞선 작업이 만드는 행이면 훅을 부른다. 그 id 가 이미 있으면 만드는 작업이 어차피 실패하므로 부르지 않는다.
+     *
+     * @param created `/atomic` 의 앞선 작업들이 만드는 id. 개별 라우트면 undefined.
+     * @returns before 훅을 불러도 되는가. false 인데 훅이 있다면 저장할 때 404 로 끝내야 한다.
      */
     async assertReachable(
         id: unknown,
         scope: Where | undefined,
         wanted: 'alive' | 'deleted',
-    ): Promise<void> {
+        created?: ReadonlySet<string>,
+    ): Promise<boolean> {
         const field = this.softDeleteField;
-        if (!scope && !field) return;
-        const row = await this.model.findFirst({ where: this.whereId(id) });
-        if (!row) return;
-        if (scope && !(await this.model.findFirst({ where: this.whereId(id, scope) }))) {
-            throw this.notFound();
+        if (!scope && !field) return true;
+        const row = await this.model.findFirst({ where: this.whereId(id, scope) });
+        if (!row && !created) throw this.notFound();
+        if (!row) {
+            if (!scope) return true;
+            if (!created?.has(this.idText(id))) return false;
+            return !(await this.model.findFirst({ where: this.whereId(id) }));
         }
-        if (!field) return;
+        if (!field) return true;
         if (wanted === 'alive' && row[field]) throw this.deleted();
         if (wanted === 'deleted' && !row[field]) throw this.alreadyActive();
+        return true;
     }
 
     /**
@@ -392,8 +467,8 @@ export class CrudRuntime {
             // 훅이 관계 조건을 적었다면 그대로 두고, 빠져 있을 때만 채운다.
             const key = find.select ? 'select' : 'include';
             find[key] = { ...find[key], [relation]: find[key]?.[relation] || true };
-            this.applyGuard(find[key], this.modelName, await this.relationGuard(req));
         }
+        find = this.guarded(find, await this.relationGuard(req));
         // 훅이 where 를 통째로 바꿔도 삭제 조건과 범위는 남는다.
         const scope = await this.scope(req);
         const within = (alive: Where | undefined): Where => ({

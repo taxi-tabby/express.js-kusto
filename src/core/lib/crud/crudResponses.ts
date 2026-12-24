@@ -18,9 +18,16 @@ export function baseUrlOf(req: Request): string {
 }
 
 /** 사용자 serializer 를 원본 데이터에 적용한다. 응답으로 나가는 모든 행이 여기를 지난다. */
-async function sanitize<D>(rt: CrudRuntime, req: Request, data: D): Promise<D> {
+async function sanitize<D>(
+    rt: CrudRuntime,
+    req: Request,
+    data: D,
+    includeMerge: boolean = false,
+): Promise<D> {
     await rt.hideOutOfScope(req, data);
-    if (rt.policy.hasSchema) return applyPolicySerializers(data, rt.policy, req, rt.primaryKey);
+    if (rt.policy.hasSchema) {
+        return applyPolicySerializers(data, rt.policy, req, rt.primaryKey, includeMerge);
+    }
     return applyCrudSerializers(data, rt.options.serialize, rt.options.serializeIncludes, req, {
         primaryKey: rt.primaryKey,
     });
@@ -48,11 +55,11 @@ async function buildDocument(
     extra: { links?: any; meta?: any } = {},
 ) {
     const projection = rt.projection(params);
-    const sanitized = await sanitize(rt, req, rows);
+    const { includeMerge = false } = rt.options;
+    const sanitized = await sanitize(rt, req, rows, includeMerge);
     const data = projection ? project(sanitized, projection) : sanitized;
     const baseUrl = baseUrlOf(req);
     const paths = rt.includedPaths(params);
-    const { includeMerge = false } = rt.options;
     return JsonApiTransformer.createJsonApiResponse(data, rt.resourceType, {
         primaryKey: rt.primaryKey,
         fields: params.fields,

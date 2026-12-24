@@ -31,7 +31,7 @@ The SSOT that centrally defines all error-code constants. Provides per-category 
 A thin adapter that maps Prisma errors into the `{ code, status }` used in JSON:API responses. The only surface currently in use is `mapPrismaError`.
 
 - **Main exports**:
-  - `class ErrorFormatter` — `static mapPrismaError(error): { code; status }`. `PrismaClientValidationError` → 400; `PrismaClientKnownRequestError` P2001/P2015/P2018/P2025 → 404, P2002 → 409 (DUPLICATE_ENTRY), P2003/P2004 → 400, others → DATABASE_ERROR/500. An `Invalid UUID` message → INVALID_UUID/400; unknown errors fall back to INTERNAL_ERROR/500. `static prismaClientError(error)` — the same mapping for non-CRUD routes, limited to known request errors that map to a 4xx (else `undefined`).
+  - `class ErrorFormatter` — `static mapPrismaError(error): { code; status }`. `PrismaClientValidationError` → 400; `PrismaClientKnownRequestError` P2001/P2015/P2018/P2025 → 404, P2002 → 409 (DUPLICATE_ENTRY), P2003/P2004 → 400, P2014/P2017 (required relation) and P2020/P2033 (out of range) → the code and 422 of `PRISMA_CANONICAL_ERROR_MAP`, others → DATABASE_ERROR/500. An `Invalid UUID` message → INVALID_UUID/400; unknown errors fall back to INTERNAL_ERROR/500. `static prismaClientError(error)` — the same mapping for non-CRUD routes, limited to known request errors that map to a 4xx (else `undefined`).
 - **Depends on**: `@lib/http/errors/errorCodes` (`ERROR_CODES`).
 
 ### errorHandler.ts

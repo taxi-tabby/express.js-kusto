@@ -3,7 +3,7 @@
 import { log } from '@ext/winston';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { JSON_API_VERSION } from '@lib/crud/jsonApiConstants';
-import { isUuid } from '@lib/crud/primaryKeyParsers';
+import { isUuid, parseBigInt } from '@lib/crud/primaryKeyParsers';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_PRIMARY_KEY, DEFAULT_PAGE_SIZE } from '@lib/crud/crudConstants';
 import { getImplementationString } from '@lib/config/packageInfo';
@@ -772,7 +772,11 @@ export class CrudQueryParser {
                     ? Number(text)
                     : null;
             case 'BigInt':
-                return /^-?\d+$/.test(text) ? BigInt(text) : null;
+                try {
+                    return parseBigInt(text);
+                } catch {
+                    return null;
+                }
             case 'Float':
                 return text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : null;
             case 'Decimal':
@@ -1849,6 +1853,8 @@ export interface ResourceSchema {
     /** 라우터가 다루는 모델과 그 응답 type (`resourceType` 옵션) */
     rootModel: string;
     rootType: string;
+    /** 라우터가 행을 가리키는 필드 (`primaryKey` 옵션) */
+    rootKey: string;
 }
 
 /**
@@ -1870,6 +1876,16 @@ export class JsonApiTransformer {
     ): ResourceSchema | undefined {
         const relation = schema?.graph.relation(schema.modelName, relationName);
         return schema && relation ? { ...schema, modelName: relation.type } : undefined;
+    }
+
+    /**
+     * 관계로 닿은 행의 식별자 필드. 루트 모델이면 라우터의 `primaryKey` 다 —
+     * 같은 행이 경로에 따라 다른 id 를 가지면 링크가 끊기고 클라이언트에는 두 리소스로 보인다.
+     */
+    private static relatedKey(schema: ResourceSchema | undefined): string {
+        return schema?.graph.sameModel(schema.modelName, schema.rootModel)
+            ? schema.rootKey
+            : DEFAULT_PRIMARY_KEY;
     }
 
     /** 행의 JSON:API id. 스키마의 기본 키(복합 키 포함)를 먼저 쓴다. */
@@ -2098,7 +2114,7 @@ export class JsonApiTransformer {
     ): { data: JsonApiResourceIdentifier | JsonApiResourceIdentifier[] | null } {
         const identifier = (item: any): JsonApiResourceIdentifier => ({
             type: this.typeOf(schema) ?? '',
-            id: this.identityOf(item, DEFAULT_PRIMARY_KEY, schema) ?? '',
+            id: this.identityOf(item, this.relatedKey(schema), schema) ?? '',
         });
         if (Array.isArray(value)) return { data: value.map(identifier) };
         return { data: value ? identifier(value) : null };
@@ -2409,7 +2425,7 @@ export class JsonApiTransformer {
                 const isRoot = child && child.graph.sameModel(child.modelName, child.rootModel);
                 const resource = this.transformToResource(item, {
                     resourceType,
-                    primaryKey: DEFAULT_PRIMARY_KEY,
+                    primaryKey: this.relatedKey(child),
                     fields: this.fieldsFor(fieldsParams, resourceType, child?.modelName),
                     baseUrl: isRoot ? baseUrl : undefined,
                     schema: child,
@@ -2418,9 +2434,11 @@ export class JsonApiTransformer {
                 const seen = included.get(key);
                 if (!seen) {
                     included.set(key, resource);
-                } else if (resource.relationships) {
-                    // 같은 리소스를 다른 경로로 만나면 그 경로에서만 로드된 관계를 보탠다.
-                    seen.relationships = { ...resource.relationships, ...seen.relationships };
+                } else {
+                    // 같은 리소스를 다른 경로로 만나면 그 경로에서만 로드된 것을 보탠다.
+                    for (const part of ['attributes', 'relationships'] as const) {
+                        if (resource[part]) seen[part] = { ...resource[part], ...seen[part] };
+                    }
                 }
                 visit(item, rest, child);
             });

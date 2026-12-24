@@ -123,9 +123,10 @@ module.exports = (env, argv) => {
                         to: 'public',
                     },
 
-                    // Prisma 클라이언트 파일들 복사
+                    // Prisma 클라이언트 파일들 복사 — DB 없는 서비스에는 복사할 파일이 없다
                     {
                         from: 'src/app/db/**/client/**',
+                        noErrorOnMissing: true,
                         to: ({ context, absoluteFilename }) => {
                             const relativePath = path.relative(context, absoluteFilename);
                             return relativePath;
@@ -138,6 +139,7 @@ module.exports = (env, argv) => {
                     // Prisma 스키마 파일들 복사
                     {
                         from: 'src/app/db/**/schema.prisma',
+                        noErrorOnMissing: true,
                         to: ({ context, absoluteFilename }) => {
                             const relativePath = path.relative(context, absoluteFilename);
                             return relativePath;

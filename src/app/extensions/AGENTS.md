@@ -18,17 +18,25 @@ src/app/extensions/
 ```
 
 ```typescript
-// src/app/extensions/react.ts  — one-line activation
-import { react } from '@kusto/react';
+// src/app/extensions/react.ts
+import { react, type ReactRouteOptions } from '@expressjs-kusto/react';
+
+declare module '@lib/http/routing/expressRouter' {
+    interface ExpressRouter {
+        GET_REACT(component: string, options?: ReactRouteOptions): this;
+    }
+}
+
 export default react({ /* options */ });
 ```
 
 - Only `*.ts`/`*.js` files are loaded; `index`, `AGENTS`, and `*.d.ts` are skipped.
 - Files load in filename order. The default export must be a valid `KustoExtension`
   (`{ name, routerMethods?, onInit?, onBuild? }`), or boot fails with a clear error.
-- The activation file's `import` also pulls in the extension package's type augmentation
-  (`.d.ts`), so the new router methods (e.g. `router.GET_REACT(...)`) appear in IDE
-  IntelliSense across the project.
+- An extension that adds router methods needs its type augmentation in the activation file:
+  a `declare module` block as above or, if the package supports it, a
+  `/// <reference types="<package>/augment" />` line at the top. The `import` alone does not
+  add the types (`TS2339`).
 
-See `docs/10-extension-system.md` for authoring and usage details, and
+See `docs/10-extension-system.md` for the published extensions, authoring and usage details, and
 `src/core/lib/extensions/AGENTS.md` for the core implementation.

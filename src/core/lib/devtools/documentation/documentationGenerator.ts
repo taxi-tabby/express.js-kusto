@@ -2,6 +2,8 @@ import { ResponseConfig } from '@lib/http/validation/requestHandler';
 import { log } from '@ext/winston';
 import {
     buildOpenApiDocument,
+    componentName,
+    shortenComponentNames,
     syncConnectedDatabases,
     OpenApiSchemaOrRef,
     OpenApiDocument,
@@ -162,6 +164,8 @@ function renderDevInfoPage(routes: RouteDocumentation[]): string {
 export class DocumentationGenerator {
     private static routes: RouteDocumentation[] = [];
     private static schemas: Record<string, OpenApiSchemaOrRef> = {};
+    /** 데이터베이스에서 온 스키마: 데이터베이스 이름을 붙인 이름 → 원래 이름 */
+    private static databaseSchemas = new Map<string, string>();
     private static tagDescriptions: Record<string, string> = {};
 
     /** 라우트 문서 등록 */
@@ -206,9 +210,11 @@ export class DocumentationGenerator {
     }
 
     /** 스키마 등록 (syncSchemasFromAnalyzer 가 모델별 JSON:API 스키마를 등록할 때 사용) */
-    static registerSchema(name: string, schema: OpenApiSchemaOrRef): void {
+    static registerSchema(name: string, schema: OpenApiSchemaOrRef, databaseName?: string): void {
         if (!this.isDocumentationEnabled()) return;
-        this.schemas[name] = schema;
+        const key = componentName(name, databaseName);
+        this.schemas[key] = schema;
+        if (databaseName !== undefined) this.databaseSchemas.set(key, name);
     }
 
     private static isDocumentationEnabled(): boolean {
@@ -221,13 +227,14 @@ export class DocumentationGenerator {
             throw new Error('Documentation is not enabled');
         }
         syncConnectedDatabases();
-        return buildOpenApiDocument({
+        const document = buildOpenApiDocument({
             routes: this.routes as Parameters<typeof buildOpenApiDocument>[0]['routes'],
             schemas: this.schemas,
             env: process.env,
             packageJson: getPackageInfo(),
             tagDescriptions: this.tagDescriptions,
         });
+        return shortenComponentNames(document, this.databaseSchemas);
     }
 
     /** HTML 문서 생성 (Swagger UI 5.x) */
@@ -245,6 +252,7 @@ export class DocumentationGenerator {
     static reset(): void {
         this.routes = [];
         this.schemas = {};
+        this.databaseSchemas.clear();
         this.tagDescriptions = {};
     }
 

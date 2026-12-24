@@ -5,7 +5,7 @@ import { parse } from 'dotenv';
 /**
  * `.env` 파일 로딩의 단일 출처. 우선순위: 실제 환경변수 > `.env.dev`/`.env.prod` > `.env`.
  *
- * 서버 진입점, PrismaManager, `kusto db` CLI 가 모두 이 함수를 쓴다. 파일이 실제 환경변수를
+ * 서버 진입점, PrismaManager, `kusto` CLI(`db`, `monitor`) 가 모두 이 함수를 쓴다. 파일이 실제 환경변수를
  * 덮어쓰면 `DEFAULT__KUSTO_RDB_URL=<staging> npm run start` 가 파일에 적힌 DB 에 붙는다.
  *
  * 로거에 의존하지 않는다 — 로거 설정(LOG_*)도 이 파일들에서 오므로 로거보다 먼저 불려야 한다.

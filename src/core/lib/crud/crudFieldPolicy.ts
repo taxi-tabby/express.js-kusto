@@ -49,6 +49,19 @@ export class CrudFieldPolicy {
         return this.graph.fields(this.modelName) !== undefined;
     }
 
+    /** 루트 모델이고 `primaryKey` 가 실제 필드인가. 복합 키 모델에는 기본값 `id` 가 없다. */
+    isKeyedRoot(modelName: string): boolean {
+        return (
+            this.graph.sameModel(modelName, this.modelName) &&
+            this.graph.field(modelName, this.primaryKey) !== undefined
+        );
+    }
+
+    /** 이 모델의 행에서 응답의 `id` 가 되는 필드. serializer 로 감출 수 없는 것은 이것뿐이다. */
+    identityFields(modelName: string): string[] {
+        return this.isKeyedRoot(modelName) ? [this.primaryKey] : this.graph.primaryKeys(modelName);
+    }
+
     /** 루트에서 관계 경로를 따라간 모델. `''` 은 루트. */
     modelAt(path: string): string | undefined {
         if (path !== '') return this.graph.relationTarget(this.modelName, path);
@@ -117,7 +130,7 @@ export class CrudFieldPolicy {
     private visibility(path: string, field: string): 'visible' | 'hidden' | 'unknown' {
         const model = this.modelAt(path);
         if (path === '' && field === this.primaryKey) return 'visible';
-        if (model && this.graph.field(model, field)?.isId) return 'visible';
+        if (model && this.identityFields(model).includes(field)) return 'visible';
         let result: 'visible' | 'unknown' = 'visible';
         for (const { serializer } of this.serializersFor(path)) {
             if (typeof serializer === 'function') {

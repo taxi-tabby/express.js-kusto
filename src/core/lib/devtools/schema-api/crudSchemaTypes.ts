@@ -64,6 +64,8 @@ export interface PrismaRelationInfo {
     /** 이 모델이 가진 외래 키 필드 */
     fields?: string[] | undefined;
     references?: string[] | undefined;
+    /** 상대 모델의 기본 키 필드. 복합 키면 둘 이상이다. */
+    targetPrimaryKey?: string[] | undefined;
     onDelete?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault' | undefined;
     onUpdate?: 'Cascade' | 'Restrict' | 'NoAction' | 'SetNull' | 'SetDefault' | undefined;
 }

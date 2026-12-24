@@ -17,6 +17,9 @@ model User {
   removedAt DateTime? // P0-3: 커스텀 soft-delete 필드 테스트용 (non-default)
   posts     Post[]
   comments  Comment[]
+  folders   Folder[]
+  papers    Paper[]
+  badge     Badge?
 }
 
 model Post {
@@ -59,4 +62,88 @@ model Comment {
   replyTo   Comment?  @relation("Replies", fields: [replyToId], references: [id])
   replies   Comment[] @relation("Replies")
   hiddenAt  DateTime? // 위 관계의 soft delete 필드
+
+  slug String? @unique // 스키마의 기본 키가 아닌 `primaryKey` 옵션 검증용
+  rank Int? // 32비트 밖의 값 검증용
+}
+
+// 기본 키가 여러 필드이고, 고유 필드로 행을 가리키며, 기본 키가 아닌 필드로 이어지는 모델 검증용
+model Folder {
+  tenant String
+  no     Int
+  slug   String  @unique
+  title  String?
+
+  ownerMail String?
+  owner     User?   @relation(fields: [ownerMail], references: [email])
+
+  parentTenant String?
+  parentNo     Int?
+  parent       Folder?  @relation("Tree", fields: [parentTenant, parentNo], references: [tenant, no])
+  children     Folder[] @relation("Tree")
+
+  prevSlug String? @unique
+  prev     Folder? @relation("Order", fields: [prevSlug], references: [slug])
+  next     Folder? @relation("Order")
+
+  @@id([tenant, no])
+}
+
+// 복합 외래 키가 필수 열(tenant)과 선택 열(groupId)을 다른 용도와 함께 쓰는 모델 검증용
+model Paper {
+  id     String  @id
+  code   String? @unique
+  tenant String
+  no     Int
+
+  parentNo Int?
+  parent   Paper?  @relation("Parent", fields: [tenant, parentNo], references: [tenant, no], onDelete: NoAction, onUpdate: NoAction)
+  children Paper[] @relation("Parent")
+
+  groupId   String?
+  group     User?   @relation(fields: [groupId], references: [id])
+  followNo  Int?
+  follows   Paper?  @relation("Follow", fields: [groupId, followNo], references: [groupId, no], onDelete: NoAction, onUpdate: NoAction)
+  followers Paper[] @relation("Follow")
+
+  nextId   String? @unique
+  next     Paper?  @relation("Sequence", fields: [nextId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  previous Paper?  @relation("Sequence")
+
+  @@unique([tenant, no])
+  @@unique([groupId, no])
+}
+
+// 드라이버 값(bigint)과 파서 값(number)이 다른 키 검증용
+model Ledger {
+  id       BigInt   @id
+  owner    String
+  parentId BigInt?
+  parent   Ledger?  @relation("LedgerTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children Ledger[] @relation("LedgerTree")
+}
+
+// 기본 키가 외래 키이고 상대에게 필수인 1:1 관계 검증용
+model Badge {
+  userId String @id
+  label  String
+  user   User   @relation(fields: [userId], references: [id])
+}
+
+// 기본 키가 선택 복합 외래 키의 일부인 관계 검증용
+model Draft {
+  id        String        @id
+  currentNo Int?
+  current   DraftVersion? @relation("CurrentVersion", fields: [id, currentNo], references: [draftId, no], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([id, currentNo])
+}
+
+model DraftVersion {
+  id      String @id
+  draftId String
+  no      Int
+  draft   Draft? @relation("CurrentVersion")
+
+  @@unique([draftId, no])
 }

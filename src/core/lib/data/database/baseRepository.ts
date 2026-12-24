@@ -20,7 +20,8 @@ import {
  * @template TDatabase 데이터베이스 타입 (database 속성의 값에 따라 operation 매개변수 타입이 자동 추론됨)
  */
 export interface DistributedTransactionOperation<
-    TDatabase extends DatabaseNamesUnion = DatabaseNamesUnion,
+    // DB 가 없는 프로젝트에서는 이름 타입이 `never` 라 `<any>` 도 제약을 어긴다 — 그래서 string 으로 받는다.
+    TDatabase extends string = DatabaseNamesUnion,
 > {
     database: TDatabase;
     operation: (prisma: DatabaseClientMap[TDatabase]) => Promise<any>;
@@ -366,7 +367,7 @@ export abstract class BaseRepository<T extends DatabaseNamesUnion> {
         options: TransactionCommitOptions = {},
     ): Promise<TransactionCommitResult<TResult>> {
         const participants: Omit<TransactionParticipant, 'state'>[] = operations.map((op) => ({
-            database: op.database,
+            database: op.database as DatabaseNamesUnion,
             operation: op.operation,
             timeout: op.timeout,
             rollbackOperation: op.rollbackOperation,

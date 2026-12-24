@@ -8,7 +8,7 @@ import {
 } from '@lib/crud/crudHelpers';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { atomicHandler } from '@lib/crud/crudAtomic';
-import { sendCrudError } from '@lib/crud/crudErrorResponse';
+import { rejectFormBody, sendCrudError } from '@lib/crud/crudErrorResponse';
 import { CrudRuntime, type CrudOptions } from '@lib/crud/crudRuntime';
 import {
     collectionDocument,
@@ -153,7 +153,8 @@ export class CrudRouteBuilder {
         const handler: HandlerFunction = async (req, res) => {
             try {
                 res.setHeader('Content-Type', JSON_API_CONTENT_TYPE);
-                res.setHeader('Vary', 'Accept');
+                res.vary('Accept');
+                if (action === 'create' || action === 'update') rejectFormBody(req);
                 await run(req, res);
             } catch (error: any) {
                 this.fail(rt, req, res, error);
@@ -186,11 +187,24 @@ export class CrudRouteBuilder {
             const params = rt.parseQuery(req);
             assertPagination(params.page, maxPageSize);
             const byCursor = params.page?.cursor !== undefined && params.page.number === undefined;
+            // Prisma 의 커서 조건은 관계가 빈 행을 만나면 남은 행을 모두 놓친다.
+            const canUseCursor = !params.sort?.some(({ field }) =>
+                rt.graph.crossesNullable(modelName, field.replace(/^relationships\./, '')),
+            );
+            if (byCursor && !canUseCursor) {
+                throw new CrudClientError(
+                    'page[cursor] cannot be combined with sorting through an optional relationship; use page[number] or page[offset]',
+                    400,
+                    ERROR_CODES.INVALID_SORT,
+                    { parameter: 'sort' },
+                );
+            }
 
             const guard = await rt.relationGuard(req);
             let find = this.indexQuery(rt, params, byCursor, guard);
             const pageSize = find.take;
             find = (await options.hooks?.beforeIndex?.(find, req)) || find;
+            find = rt.guarded(find, guard);
 
             const conditions = [
                 find.where,
@@ -225,7 +239,17 @@ export class CrudRouteBuilder {
             const seen = (page.offset ?? ((page.number ?? 1) - 1) * (page.size ?? 0)) + rows.length;
             const hasMore = byCursor ? found.length > rows.length : seen < total;
             const lastId = rows[rows.length - 1]?.[rt.primaryKey];
-            const nextCursor = hasMore && lastId !== undefined ? String(lastId) : undefined;
+            const hasCursor = canUseCursor && lastId !== undefined && lastId !== null;
+            if (byCursor && hasMore && !hasCursor) {
+                // 조용히 끝내면 클라이언트는 마지막 쪽으로 안다.
+                throw new CrudClientError(
+                    `page[cursor] cannot continue after an item without "${rt.primaryKey}"; use page[number] or page[offset]`,
+                    400,
+                    ERROR_CODES.INVALID_PAGINATION_PARAMS,
+                    { parameter: 'page[cursor]' },
+                );
+            }
+            const nextCursor = hasMore && hasCursor ? String(lastId) : undefined;
             res.json(await collectionDocument(rt, req, rows, total, params, nextCursor));
         });
 
@@ -233,7 +257,7 @@ export class CrudRouteBuilder {
             summary: `Get ${modelName} list with required pagination, optional filtering and sorting`,
             parameters: { query: this.indexQueryDocs(rt, maxPageSize) },
             responses: {
-                200: jsonApiCollectionResponse(modelName),
+                200: jsonApiCollectionResponse(modelName, rt.databaseName),
                 400: jsonApiErrorResponse(400),
             },
         });
@@ -252,7 +276,7 @@ export class CrudRouteBuilder {
                 modelName: rt.modelName,
                 guard,
             }),
-            ...rt.readShape(params, guard),
+            ...rt.readShape(params),
         };
         if (byCursor) find.cursor = { [rt.primaryKey]: rt.parseId(page?.cursor) };
         // 순서가 정해져 있지 않으면 쪽 사이에서 행이 빠지거나 겹친다.
@@ -271,11 +295,7 @@ export class CrudRouteBuilder {
         this.route(rt, 'show', 'get', path, async (req, res) => {
             const id = rt.idFrom(req);
             const params = rt.parseQuery(req);
-            const row = await rt.findForShow(
-                req,
-                id,
-                rt.readShape(params, await rt.relationGuard(req)),
-            );
+            const row = await rt.findForShow(req, id, rt.readShape(params));
             res.json(await resourceDocument(rt, req, row, 'show', params));
         });
 
@@ -293,7 +313,7 @@ export class CrudRouteBuilder {
                 },
             },
             responses: {
-                200: jsonApiResponse(modelName, 200),
+                200: jsonApiResponse(modelName, 200, rt.databaseName),
                 400: jsonApiErrorResponse(400),
                 404: jsonApiErrorResponse(404),
                 ...(rt.softDeleteField && { 410: jsonApiErrorResponse(410) }),
@@ -307,7 +327,10 @@ export class CrudRouteBuilder {
         req: Request,
     ): Promise<{ params: CrudQueryParams; include: any }> {
         const { select: _select, ...params } = rt.parseQuery(req);
-        return { params, include: rt.readShape(params, await rt.relationGuard(req)).include };
+        return {
+            params,
+            include: rt.guarded(rt.readShape(params), await rt.relationGuard(req)).include,
+        };
     }
 
     private setupCreateRoute(rt: CrudRuntime): void {
@@ -320,9 +343,9 @@ export class CrudRouteBuilder {
 
         this.ctx.registerDocumentation('POST', '/', {
             summary: `Create new ${modelName} (JSON:API)`,
-            parameters: { body: jsonApiBody(modelName, 'create') },
+            parameters: { body: jsonApiBody(modelName, 'create', rt.databaseName) },
             responses: {
-                201: jsonApiResponse(modelName, 201),
+                201: jsonApiResponse(modelName, 201, rt.databaseName),
                 400: jsonApiErrorResponse(400),
                 422: jsonApiErrorResponse(422),
             },
@@ -340,9 +363,12 @@ export class CrudRouteBuilder {
             });
             this.ctx.registerDocumentation(verb.toUpperCase(), path, {
                 summary: `Update ${modelName} by ${primaryKey} (JSON:API)`,
-                parameters: { params: this.idDocs(rt), body: jsonApiBody(modelName, 'update') },
+                parameters: {
+                    params: this.idDocs(rt),
+                    body: jsonApiBody(modelName, 'update', rt.databaseName),
+                },
                 responses: {
-                    200: jsonApiResponse(modelName, 200),
+                    200: jsonApiResponse(modelName, 200, rt.databaseName),
                     400: jsonApiErrorResponse(400),
                     404: jsonApiErrorResponse(404),
                     422: jsonApiErrorResponse(422),
@@ -418,7 +444,7 @@ export class CrudRouteBuilder {
             summary: `Recover soft-deleted ${modelName} by ${primaryKey} (JSON:API)`,
             parameters: { params: this.idDocs(rt), body: options.validation?.recover?.body },
             responses: {
-                200: jsonApiResponse(modelName, 200),
+                200: jsonApiResponse(modelName, 200, rt.databaseName),
                 404: jsonApiErrorResponse(404),
                 409: jsonApiErrorResponse(409),
             },

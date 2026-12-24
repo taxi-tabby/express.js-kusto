@@ -3,7 +3,7 @@ import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { serialize } from '@lib/http/serialization/serializer';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_MAX_ATOMIC_OPERATIONS } from '@lib/crud/crudConstants';
-import { sendCrudError } from '@lib/crud/crudErrorResponse';
+import { rejectFormBody, sendCrudError } from '@lib/crud/crudErrorResponse';
 import { resourceObject } from '@lib/crud/crudResponses';
 import type { CrudRuntime } from '@lib/crud/crudRuntime';
 import {
@@ -17,7 +17,6 @@ import {
 import {
     JSON_API_ATOMIC_CONTENT_TYPE,
     JSON_API_ATOMIC_EXT,
-    JSON_API_CONTENT_TYPE,
     JSON_API_VERSION,
 } from '@lib/crud/jsonApiConstants';
 import type { MiddlewareHandlerFunction, RouterContext } from '@lib/http/routing/expressRouter';
@@ -167,14 +166,15 @@ function prepare(
     rt: CrudRuntime,
     req: Request,
     operation: AtomicOperation,
+    created: ReadonlySet<string>,
 ): Promise<PreparedWrite> {
     if (operation.relation) {
         const { name, change } = operation.relation;
-        return prepareRelationChange(rt, req, name, change, true);
+        return prepareRelationChange(rt, req, name, change, created);
     }
-    if (operation.action === 'create') return prepareCreate(rt, req, undefined, true);
-    if (operation.action === 'update') return prepareUpdate(rt, req, undefined, true);
-    return prepareDestroy(rt, req);
+    if (operation.action === 'create') return prepareCreate(rt, req, undefined, created);
+    if (operation.action === 'update') return prepareUpdate(rt, req, undefined, created);
+    return prepareDestroy(rt, req, created);
 }
 
 /**
@@ -193,18 +193,7 @@ export function atomicHandler(
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         let current: number | undefined;
         try {
-            // 폼은 다른 사이트가 사전 확인(preflight) 없이 쿠키와 함께 보낼 수 있다.
-            if (
-                /^(application\/x-www-form-urlencoded|multipart\/|text\/)/i.test(
-                    req.get('Content-Type') ?? '',
-                )
-            ) {
-                throw new CrudClientError(
-                    `Content-Type must be ${JSON_API_CONTENT_TYPE}`,
-                    415,
-                    'INVALID_CONTENT_TYPE',
-                );
-            }
+            rejectFormBody(req);
             const raw = req.body?.['atomic:operations'];
             if (!Array.isArray(raw)) {
                 throw invalid('Request must contain an atomic:operations array');
@@ -238,16 +227,17 @@ export function atomicHandler(
 
             const prepared: { write: PreparedWrite; req: Request; operation: AtomicOperation }[] =
                 [];
+            const created = new Set<string>();
             for (const [index, operation] of operations.entries()) {
                 current = index;
                 const scoped = requestFor(rt, req, operation);
                 const middlewares = rt.options.middleware?.[operation.action] ?? [];
                 if (!(await passMiddlewares(ctx, middlewares, scoped, res))) return;
-                prepared.push({
-                    write: await prepare(rt, scoped, operation),
-                    req: scoped,
-                    operation,
-                });
+                const write = await prepare(rt, scoped, operation, created);
+                const { createdId } = write;
+                if (createdId !== undefined && createdId !== null)
+                    created.add(rt.idText(createdId));
+                prepared.push({ write, req: scoped, operation });
             }
 
             const stored: any[] = [];

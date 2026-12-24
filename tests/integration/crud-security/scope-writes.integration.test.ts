@@ -231,6 +231,57 @@ describe('CRUD scope 와 쓰기 결과 (통합)', () => {
             },
         );
 
+        it('훅 호출 여부로도 없는 행과 범위 밖의 행을 구별할 수 없다', async () => {
+            const beforeUpdate = jest.fn();
+            for (const id of ['nope', 'theirs']) {
+                await send(
+                    comments({ hooks: { beforeUpdate } }),
+                    'post',
+                    '/comments/mine/relationships/replies',
+                    { data: [{ type: 'comment', id }] },
+                );
+            }
+            expect(beforeUpdate).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            [
+                '관계',
+                (id: string) => ({ relationships: { replyTo: { data: { type: 'comment', id } } } }),
+            ],
+            ['외래 키 속성', (id: string) => ({ attributes: { replyToId: id } })],
+        ])('atomic 의 다른 작업이 실패해도 구별할 수 없다 (%s)', async (_name, link) => {
+            const answer = async (id: string, next: any[]) => {
+                const update = { op: 'update', data: { type: 'comment', id: 'mine', ...link(id) } };
+                const res = await send(comments(), 'post', '/comments/atomic', {
+                    'atomic:operations': [update, ...next],
+                });
+                expect(res.status).toBeGreaterThanOrEqual(400);
+                const errors = res.body.errors.map(({ status, code, detail, source }: any) => ({
+                    status,
+                    code,
+                    detail,
+                    source,
+                }));
+                return { status: res.status, errors };
+            };
+            const invalid = {
+                op: 'update',
+                data: { type: 'comment', id: 'reply', attributes: { body: { set: 'x' } } },
+            };
+            for (const next of [[], [invalid]]) {
+                expect(await answer('theirs', next)).toEqual(await answer('nope', next));
+            }
+        });
+
+        it('다른 외래 키의 오류는 그대로 알린다', async () => {
+            const res = await patchComment('mine', {
+                attributes: { replyToId: 'reply', postId: 'nope' },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('replyToId');
+            expect((await comment('mine')).replyToId).toBeNull();
+        });
+
         it('atomic 의 앞선 작업이 만든 행은 이을 수 있고, 같은 행을 두 번 적어도 된다', async () => {
             const { prisma } = fixture;
             const attributes = { id: 'cx', body: 'x', postId: 'p1', authorId: 'u1' };

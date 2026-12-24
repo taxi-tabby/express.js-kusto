@@ -27,6 +27,10 @@ export interface PreparedWrite {
     after(result: any): Promise<any>;
 }
 
+/*
+ * `prepare*` 의 `inBatch`: `/atomic` 의 한 작업인가. 앞선 작업에 달린 검사를 저장할 때로 미룬다.
+ */
+
 /** 준비된 쓰기 하나를 실행한다 (개별 라우트용). */
 export async function runWrite(rt: CrudRuntime, write: PreparedWrite): Promise<any> {
     let result: any;
@@ -283,31 +287,28 @@ function relationWrite(
 
 /**
  * 같은 모델을 가리키는 관계(부모 · 자식 등)로 `scope` 밖의 행을 끌어오거나 떼어내지 못하게 한다.
+ * 없는 대상도 똑같이 거부한다 — 응답이 다르면 범위 밖 행의 존재를 알려 준다.
  *
- * 두 번 부른다. 훅이 돌기 전(`tx` 없음)에는 없는 대상을 통과시킨다 — `/atomic` 의 앞선 작업이 만들 수
- * 있다. 저장하는 트랜잭션에서는 없는 대상도 범위 밖과 똑같이 거부한다: 확인 직후 다른 요청이 만든
- * 행이 이어지지 않고, 응답으로 범위 밖 행의 존재를 알 수 없다. 확인을 통과한 행이 그 뒤에 범위를
- * 벗어나는 것은 이은 다음에 옮긴 것과 같다.
+ * 저장하는 트랜잭션에서 언제나 부르고, 개별 라우트는 훅이 돌기 전에도 부른다. `/atomic` 은 미리 보지
+ * 않는다: 앞선 작업이 만들 대상일 수 있고, 그 경우만 통과시키면 어느 작업의 오류가 먼저 나오는지로
+ * 존재가 드러난다. 확인을 통과한 행이 그 뒤에 범위를 벗어나는 것은 이은 다음에 옮긴 것과 같다.
  */
 async function assertTargetsInScope(
     rt: CrudRuntime,
+    client: any,
     name: string,
     write: RelationWrite,
     scope: Where | undefined,
-    tx?: any,
 ): Promise<void> {
     const relation = rt.graph.relation(rt.modelName, name);
     if (!scope || !write.targets?.length || !relation) return;
     if (!rt.graph.sameModel(relation.type, rt.modelName)) return;
     const [key] = rt.graph.primaryKeys(relation.type);
     if (key === undefined) return;
-    const targets = { [key]: { in: write.targets } };
-    const model = tx ? tx[rt.modelName] : rt.model;
-    const [required, reachable] = await Promise.all([
-        tx ? new Set(write.targets).size : model.count({ where: targets }),
-        model.count({ where: { AND: [targets, scope] } }),
-    ]);
-    if (reachable < required) {
+    const reachable = await client[rt.modelName].count({
+        where: { AND: [{ [key]: { in: write.targets } }, scope] },
+    });
+    if (reachable < new Set(write.targets).size) {
         throw invalidRelationship(`Relationship "${name}" refers to an unknown resource`, name);
     }
 }
@@ -338,6 +339,48 @@ async function replaceVisible(
     };
 }
 
+/** 클라이언트가 속성으로 보낸, 같은 모델을 가리키는 외래 키 */
+function sentSelfReferences(rt: CrudRuntime, clientFields: ReadonlySet<string>) {
+    return [...(rt.graph.fields(rt.modelName) ?? [])].flatMap(([name, field]) => {
+        const { fields: keys = [], references = [] } = field.relation ?? {};
+        const sent = keys.find((key) => clientFields.has(key));
+        if (sent === undefined || !rt.graph.sameModel(field.type, rt.modelName)) return [];
+        return [{ name, keys, references, sent }];
+    });
+}
+
+const unknownReference = (attribute: string): CrudClientError =>
+    new CrudClientError(
+        `Attribute "${attribute}" refers to an unknown resource`,
+        422,
+        ERROR_CODES.INVALID_RELATIONSHIP,
+        { pointer: `/data/attributes/${attribute}` },
+    );
+
+/**
+ * 외래 키 위반(P2003)이 같은 모델의 없는 행 때문이면, 범위 밖의 행을 보냈을 때와 같은 오류로 바꾼다.
+ * 다른 외래 키 때문이면 원래 오류를 둔다.
+ */
+async function explainReference(
+    rt: CrudRuntime,
+    error: any,
+    data: Record<string, any>,
+    scope: Where | undefined,
+    clientFields: ReadonlySet<string>,
+): Promise<unknown> {
+    if (error?.code !== 'P2003' || !scope) return error;
+    for (const { keys, references, sent } of sentSelfReferences(rt, clientFields)) {
+        if (keys.some((key) => data[key] === undefined || data[key] === null)) continue;
+        const target = Object.fromEntries(
+            keys.map((key, index) => [references[index], data[key]] as const),
+        );
+        if (!(await rt.model.findFirst({ where: { AND: [target, scope] } }))) {
+            return unknownReference(sent);
+        }
+    }
+    return error;
+}
+
 /**
  * 저장한 행이 여전히 `scope` 안인지 같은 트랜잭션에서 확인하고, 아니면 던져서 되돌린다.
  * 저장 전에는 알 수 없다: 범위를 정하는 값은 속성 · 관계 · 훅 어느 쪽으로도 들어오고, `scope` 는
@@ -360,19 +403,9 @@ async function assertStoredInScope(
             { pointer: '/data' },
         );
     }
-    for (const [name, field] of rt.graph.fields(rt.modelName) ?? []) {
-        const foreignKeys = field.relation?.fields ?? [];
-        const sent = foreignKeys.find((key) => clientFields.has(key));
-        if (sent === undefined || !rt.graph.sameModel(field.type, rt.modelName)) continue;
-        if (foreignKeys.some((key) => row[key] === null)) continue;
-        if (!(await within({ [name]: { is: scope } }))) {
-            throw new CrudClientError(
-                `Attribute "${sent}" refers to an unknown resource`,
-                422,
-                ERROR_CODES.INVALID_RELATIONSHIP,
-                { pointer: `/data/attributes/${sent}` },
-            );
-        }
+    for (const { name, keys, sent } of sentSelfReferences(rt, clientFields)) {
+        if (keys.some((key) => row[key] === null)) continue;
+        if (!(await within({ [name]: { is: scope } }))) throw unknownReference(sent);
     }
 }
 
@@ -448,6 +481,7 @@ async function prepareUpdateData(
     linkages: (readonly [string, unknown])[],
     change: RelationChange,
     include: any,
+    inBatch: boolean,
 ): Promise<PreparedWrite> {
     const scope = await rt.scope(req);
     await rt.assertReachable(id, scope, 'alive');
@@ -458,7 +492,7 @@ async function prepareUpdateData(
         assertAllowed(rt, name, `/data/relationships/${name}`);
         const write = relationWrite(rt, name, linkage, change);
         if (!write) continue;
-        await assertTargetsInScope(rt, name, write, scope);
+        if (!inBatch) await assertTargetsInScope(rt, rt.client, name, write, scope);
         writes.set(name, write);
         data[name] = write.value;
     }
@@ -486,7 +520,7 @@ async function prepareUpdateData(
         needsTransaction: tasks.length > 0 || scope !== undefined,
         async execute(tx) {
             for (const [name, write] of writes) {
-                await assertTargetsInScope(rt, name, write, scope, tx);
+                await assertTargetsInScope(rt, tx, name, write, scope);
             }
             for (const task of tasks) await task(tx);
             const row = await tx[rt.modelName].update({
@@ -497,7 +531,8 @@ async function prepareUpdateData(
             if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
             return row;
         },
-        explain: (error) => rt.explainMiss(error, id, scope),
+        explain: async (error) =>
+            rt.explainMiss(await explainReference(rt, error, data, scope, clientFields), id, scope),
         after: (result) => hook(rt, 'afterUpdate', result, req),
     };
 }
@@ -506,6 +541,7 @@ export async function prepareCreate(
     rt: CrudRuntime,
     req: Request,
     include?: any,
+    inBatch = false,
 ): Promise<PreparedWrite> {
     const resource = req.body?.data;
     if (!resource) {
@@ -542,7 +578,7 @@ export async function prepareCreate(
         assertAllowed(rt, name, `/data/relationships/${name}`);
         const write = relationWrite(rt, name, linkage, 'add');
         if (!write) continue;
-        await assertTargetsInScope(rt, name, write, scope);
+        if (!inBatch) await assertTargetsInScope(rt, rt.client, name, write, scope);
         writes.set(name, write);
         data[name] = write.value;
     }
@@ -552,13 +588,13 @@ export async function prepareCreate(
         needsTransaction: scope !== undefined,
         async execute(tx) {
             for (const [name, write] of writes) {
-                await assertTargetsInScope(rt, name, write, scope, tx);
+                await assertTargetsInScope(rt, tx, name, write, scope);
             }
             const row = await tx[rt.modelName].create({ data, ...(include && { include }) });
             if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
             return row;
         },
-        explain: async (error) => error,
+        explain: (error) => explainReference(rt, error, data, scope, clientFields),
         after: (result) => hook(rt, 'afterCreate', result, req),
     };
 }
@@ -567,6 +603,7 @@ export async function prepareUpdate(
     rt: CrudRuntime,
     req: Request,
     include?: any,
+    inBatch = false,
 ): Promise<PreparedWrite> {
     const id = rt.idFrom(req);
     const resource = req.body?.data;
@@ -588,6 +625,7 @@ export async function prepareUpdate(
         linkagesOf(resource.relationships),
         'replace',
         include,
+        inBatch,
     );
 }
 
@@ -597,6 +635,7 @@ export async function prepareRelationChange(
     req: Request,
     name: string,
     change: RelationChange,
+    inBatch = false,
 ): Promise<PreparedWrite> {
     const id = rt.idFrom(req);
     const linkage = req.body?.data;
@@ -607,7 +646,7 @@ export async function prepareRelationChange(
             '/data',
         );
     }
-    return prepareUpdateData(rt, req, id, {}, [[name, linkage]], change, undefined);
+    return prepareUpdateData(rt, req, id, {}, [[name, linkage]], change, undefined, inBatch);
 }
 
 export async function prepareDestroy(rt: CrudRuntime, req: Request): Promise<PreparedWrite> {

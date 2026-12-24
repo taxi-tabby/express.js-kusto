@@ -206,10 +206,10 @@ describe('자기 참조 관계와 scope', () => {
 
     it('범위 밖의 행을 부모로 이을 수 없다', async () => {
         await expect(
-            prepareRelationChange(build(node([1, 0])), req, 'parent', 'replace'),
+            prepareRelationChange(build(node([0])), req, 'parent', 'replace'),
         ).rejects.toMatchObject({ statusCode: 422 });
         await expect(
-            prepareRelationChange(build(node([1, 1])), { ...req }, 'parent', 'replace'),
+            prepareRelationChange(build(node([1])), { ...req }, 'parent', 'replace'),
         ).resolves.toBeDefined();
     });
 

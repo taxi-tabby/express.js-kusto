@@ -170,10 +170,10 @@ function prepare(
 ): Promise<PreparedWrite> {
     if (operation.relation) {
         const { name, change } = operation.relation;
-        return prepareRelationChange(rt, req, name, change);
+        return prepareRelationChange(rt, req, name, change, true);
     }
-    if (operation.action === 'create') return prepareCreate(rt, req);
-    if (operation.action === 'update') return prepareUpdate(rt, req);
+    if (operation.action === 'create') return prepareCreate(rt, req, undefined, true);
+    if (operation.action === 'update') return prepareUpdate(rt, req, undefined, true);
     return prepareDestroy(rt, req);
 }
 

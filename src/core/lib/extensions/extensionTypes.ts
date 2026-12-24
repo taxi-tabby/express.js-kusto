@@ -56,7 +56,7 @@ export interface ExtensionBuildContext {
  * file under `src/app/extensions/` that default-exports it. All hooks are optional.
  */
 export interface KustoExtension {
-    /** Unique identifier, e.g. '@kusto/react'. */
+    /** Unique identifier, e.g. '@expressjs-kusto/react'. */
     name: string;
     /** Optional version string (informational). */
     version?: string;

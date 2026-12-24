@@ -1,7 +1,7 @@
 # 🧩 확장 시스템 (Extension System)
 
 > **코어를 건드리지 않고 프레임워크 기능을 확장**
-> 별도 패키지로 배포되는 확장(extension)을 CoC 폴더에 한 줄로 활성화하면, `ExpressRouter`에 새 메서드가 **타입까지** 들어옵니다. 사용하지 않으면 의존성·타입 모두 0입니다.
+> 별도 패키지로 배포되는 확장(extension)을 CoC 폴더의 파일 하나로 활성화하면, `ExpressRouter`에 새 메서드가 **타입까지** 들어옵니다. 사용하지 않으면 의존성·타입 모두 0입니다.
 
 ## 개요
 
@@ -15,15 +15,42 @@
 
 ## 사용자: 확장 활성화
 
+### 공개된 확장
+
+| 패키지 | 추가되는 것 | Node |
+|---|---|---|
+| [`@expressjs-kusto/react`](https://github.com/taxi-tabby/express.js-kusto-ext-react) | `router.GET_REACT(...)` — React 페이지 (CSR·SSR) | 프레임워크와 같음 |
+| [`@expressjs-kusto/socket`](https://github.com/taxi-tabby/express.js-kusto-ext-socket) | `router.WS(...)` — WebSocket 라우트, 방, 브로드캐스트 | 20 이상 |
+| [`@expressjs-kusto/schedule`](https://github.com/taxi-tabby/express.js-kusto-ext-schedule) | `defineJob(...)` — cron·주기 작업, 겹침 방지, 종료할 때 실행 중인 작업 대기 | 20 이상 |
+| [`@expressjs-kusto/rate-limit`](https://github.com/taxi-tabby/express.js-kusto-ext-rate-limit) | `router.RATE_LIMIT(...)` — 라우트별 요청 제한 (메모리·Redis) | 20 이상 |
+| [`@expressjs-kusto/metrics`](https://github.com/taxi-tabby/express.js-kusto-ext-metrics) | `/metrics` — 라우트별 요청 수·지연·오류 (Prometheus) | 22, 24, 26 이상 |
+
+설정 방법은 각 저장소의 README 에 있습니다.
+
+> socket 과 schedule 을 함께 쓰면 `src/index.ts` 의 종료 함수를 [하나로 합치세요](https://github.com/taxi-tabby/express.js-kusto-ext-schedule#with-expressjs-kustosocket). 따로 두면 먼저 끝난 쪽이 프로세스를 끝내 실행 중이던 작업이 잘립니다.
+
+### 활성화 파일
+
 확장 패키지를 설치한 뒤, 활성화 파일을 하나 만듭니다.
 
 ```typescript
-// src/app/extensions/react.ts  — 한 줄 활성화
-import { react } from '@kusto/react';
+// src/app/extensions/react.ts
+import { react, type ReactRouteOptions } from '@expressjs-kusto/react';
+
+declare module '@lib/http/routing/expressRouter' {
+    interface ExpressRouter {
+        GET_REACT(component: string, options?: ReactRouteOptions): this;
+    }
+}
+
 export default react({ /* options */ });
 ```
 
-이 `import` 가 확장 패키지의 타입 보강(`.d.ts`)을 함께 끌어오므로, 이후 어느 `route.ts`에서나 새 메서드가 **IDE IntelliSense 에 노출**됩니다.
+`declare module` 블록이 있어야 어느 `route.ts`에서나 새 메서드가 타입 검사를 통과하고 **IDE IntelliSense 에 노출**됩니다. `import` 만으로는 `TS2339` 오류가 납니다. 확장마다 필요한 선언은 다음과 같습니다.
+
+- **react**: 위의 `declare module` 블록.
+- **socket·rate-limit**: 블록 대신 파일 맨 위에 `/// <reference types="@expressjs-kusto/socket/augment" />` 처럼 한 줄만 써도 됩니다.
+- **schedule·metrics**: 라우터 메서드를 추가하지 않으므로 필요 없습니다.
 
 ```typescript
 // 어느 route.ts 든
@@ -47,7 +74,7 @@ import { defineExtension } from '@core/index';
 
 export function react(options?: ReactExtensionOptions) {
   return defineExtension({
-    name: '@kusto/react',
+    name: '@expressjs-kusto/react',
     version: '0.1.0',
 
     // 1) 새 ExpressRouter 메서드 (라우트 로드 전에 prototype 에 등록됨)
@@ -78,10 +105,10 @@ export function react(options?: ReactExtensionOptions) {
 
 ### IDE 타입 합류 (declaration merging)
 
-새 메서드가 IDE 에 보이려면, 확장 패키지가 `ExpressRouter` 인터페이스를 보강하는 `.d.ts` 를 함께 배포해야 합니다(런타임 구현은 `routerMethods` 가, 타입은 이 `.d.ts` 가 담당).
+새 메서드가 IDE 에 보이려면, `ExpressRouter` 인터페이스를 보강하는 선언이 필요합니다(런타임 구현은 `routerMethods` 가, 타입은 이 선언이 담당). 별도 `.d.ts` 로 배포해 활성화 파일이 `/// <reference types="..." />` 로 읽게 하거나, 사용자가 활성화 파일에 적을 블록을 README 에 안내하세요.
 
 ```typescript
-// @kusto/react 패키지가 ships 하는 타입 보강 (패키지 types 엔트리에 포함)
+// 확장 패키지가 배포하는 타입 보강 (예: `<패키지>/augment`)
 import '<코어 안정 모듈 specifier>';
 declare module '<코어 안정 모듈 specifier>' {
   interface ExpressRouter {

@@ -53,4 +53,10 @@ model Comment {
   authorId String
   post     Post   @relation(fields: [postId], references: [id])
   author   User   @relation(fields: [authorId], references: [id])
+
+  // 자기 자신을 가리키는 관계 — scope 가 외래 키 속성과 목록 교체에도 걸리는지 검증용
+  replyToId String?
+  replyTo   Comment?  @relation("Replies", fields: [replyToId], references: [id])
+  replies   Comment[] @relation("Replies")
+  hiddenAt  DateTime? // 위 관계의 soft delete 필드
 }

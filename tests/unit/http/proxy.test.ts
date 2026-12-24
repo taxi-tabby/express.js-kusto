@@ -133,6 +133,26 @@ describe('본문 전달', () => {
         expect(seen[0]!.body).toBe(body);
     });
 
+    it.each([
+        ['최상위', '{"role":"user","role":"admin"}', '{"role":"admin"}'],
+        ['중첩', '{"a":[{"r":1,"\\u0072":2}]}', '{"a":[{"r":2}]}'],
+    ])('중복 키(%s)가 든 본문은 미들웨어가 본 값으로 보낸다', async (_name, body, forwarded) => {
+        await request(appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })))
+            .post('/hook')
+            .set('Content-Type', 'application/json')
+            .send(body);
+        expect(seen[0]!.body).toBe(forwarded);
+    });
+
+    it('문자열 값 안의 따옴표와 콜론은 중복 키로 보지 않는다', async () => {
+        const body = '{ "a": "\\"a\\": 1", "b" : ["a:", {"a": ""}] }';
+        await request(appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })))
+            .post('/hook')
+            .set('Content-Type', 'application/json')
+            .send(body);
+        expect(seen[0]!.body).toBe(body);
+    });
+
     it('미들웨어가 바꾼 본문은 바뀐 값으로 보낸다', async () => {
         const app = appWith(
             (r) => r.MIDDLE_PROXY_ROUTE({ target }),
@@ -199,17 +219,25 @@ describe('target 과 경로', () => {
         expect(seen).toHaveLength(1);
     });
 
-    it.each(['/pub/../admin', '/pub/%2e%2E/admin', '/pub/..%2fadmin', '/pub/..\\admin'])(
-        '점 세그먼트 %s 는 400 으로 거절한다',
-        async (path) => {
-            const answer = await raw(
-                appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })),
-                `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`,
-            );
-            expect(answer).toMatch(/^HTTP\/1\.1 400 /);
-            expect(seen).toEqual([]);
-        },
-    );
+    it.each([
+        '/pub/../admin',
+        '/pub/%2e%2E/admin',
+        '/pub/..%2fadmin',
+        '/pub/..\\admin',
+        '/pub/..;/admin',
+        '/pub/..;a=b/admin',
+        '/pub/%2e%2e%3bx/admin',
+        '/pub/%252e%252e/admin',
+        '/pub/..%25252fadmin',
+        '/pub#/../admin',
+    ])('점 세그먼트 %s 는 400 으로 거절한다', async (path) => {
+        const answer = await raw(
+            appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })),
+            `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`,
+        );
+        expect(answer).toMatch(/^HTTP\/1\.1 400 /);
+        expect(seen).toEqual([]);
+    });
 
     it('pathRewrite 가 만들어 낸 점 세그먼트도 거절한다', async () => {
         const answer = await raw(
@@ -223,9 +251,9 @@ describe('target 과 경로', () => {
     it('이름에 점이 든 경로와 쿼리의 .. 는 그대로 보낸다', async () => {
         await raw(
             appWith((r) => r.MIDDLE_PROXY_ROUTE({ target })),
-            'GET /a..b/.well-known?next=/../x HTTP/1.1\r\nHost: x\r\n\r\n',
+            'GET /a..b;v=1/.well-known/100%25?next=/../x HTTP/1.1\r\nHost: x\r\n\r\n',
         );
-        expect(seen[0]!.url).toBe('/a..b/.well-known?next=/../x');
+        expect(seen[0]!.url).toBe('/a..b;v=1/.well-known/100%25?next=/../x');
     });
 
     it('absolute-form 요청에서는 경로와 쿼리만 보낸다', async () => {

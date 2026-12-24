@@ -1,0 +1,165 @@
+import request from 'supertest';
+import { bootDbFixture, truncateAll, DbFixture } from '@tests/_setup/db-fixture';
+import { applyPrismaManagerMock, buildTestApp } from '../_shared/test-app';
+
+const JSON_API = 'application/vnd.api+json';
+
+/** 저장한 결과도 `scope` 안에 있어야 한다: 쓰기로 행을 범위 밖에 두거나 밖의 행과 이을 수 없다. */
+describe('CRUD scope 와 쓰기 결과 (통합)', () => {
+    let fixture: DbFixture;
+
+    beforeAll(async () => {
+        fixture = await bootDbFixture();
+        applyPrismaManagerMock(fixture);
+    });
+    afterAll(async () => {
+        await fixture.teardown();
+    });
+    afterEach(async () => {
+        await truncateAll(fixture);
+    });
+    beforeEach(async () => {
+        const { prisma } = fixture;
+        await prisma.user.create({ data: { id: 'u1', email: 'a@a.com', name: 'Alice' } });
+        await prisma.user.create({ data: { id: 'u2', email: 'b@b.com', name: 'Bob' } });
+        await prisma.post.create({ data: { id: 'p1', title: 'Hello', authorId: 'u1' } });
+        for (const [id, authorId, replyToId] of [
+            ['mine', 'u1', null],
+            ['reply', 'u1', 'mine'],
+            ['theirs', 'u2', null],
+            ['theirReply', 'u2', 'mine'],
+        ]) {
+            await prisma.comment.create({
+                data: { id, body: id, postId: 'p1', authorId, replyToId },
+            });
+        }
+    });
+
+    const scope = () => ({ authorId: 'u1' });
+    const posts = (options: any = {}) => buildTestApp(fixture, { scope, ...options });
+    const comments = (options: any = {}) =>
+        buildTestApp(fixture, { scope, ...options }, 'Comment', '/comments');
+    const send = (target: any, method: 'post' | 'patch' | 'delete', url: string, body: unknown) =>
+        request(target)[method](url).set('Content-Type', JSON_API).send(JSON.stringify(body));
+    const post = (id: string) => fixture.prisma.post.findUnique({ where: { id } });
+    const comment = (id: string) => fixture.prisma.comment.findUnique({ where: { id } });
+    const patchComment = (id: string, rest: any) =>
+        send(comments(), 'patch', `/comments/${id}`, { data: { type: 'comment', id, ...rest } });
+
+    describe('행을 범위 밖에 둘 수 없다', () => {
+        const toU2 = { author: { data: { type: 'user', id: 'u2' } } };
+
+        it.each([
+            ['속성', { attributes: { title: 'x', authorId: 'u2' } }],
+            ['관계', { attributes: { title: 'x' }, relationships: toU2 }],
+        ])('update: %s', async (_name, rest) => {
+            const res = await send(posts(), 'patch', '/posts/p1', {
+                data: { type: 'post', id: 'p1', ...rest },
+            });
+            expect(res.status).toBe(403);
+            expect(await post('p1')).toMatchObject({ title: 'Hello', authorId: 'u1' });
+        });
+
+        it('관계 라우트', async () => {
+            const res = await send(posts(), 'patch', '/posts/p1/relationships/author', toU2.author);
+            expect(res.status).toBe(403);
+            expect((await post('p1')).authorId).toBe('u1');
+        });
+
+        it('create', async () => {
+            const after = jest.fn();
+            const res = await send(posts({ hooks: { afterCreate: after } }), 'post', '/posts', {
+                data: { type: 'post', attributes: { id: 'px', title: 'x', authorId: 'u2' } },
+            });
+            expect(res.status).toBe(403);
+            expect(await post('px')).toBeNull();
+            expect(after).not.toHaveBeenCalled();
+        });
+
+        it('atomic 은 앞선 작업까지 되돌리고 어긋난 작업을 가리킨다', async () => {
+            const res = await send(posts(), 'post', '/posts/atomic', {
+                'atomic:operations': [
+                    { op: 'update', data: { type: 'post', id: 'p1', attributes: { title: 'x' } } },
+                    {
+                        op: 'add',
+                        data: {
+                            type: 'post',
+                            attributes: { id: 'px', title: 'x', authorId: 'u2' },
+                        },
+                    },
+                ],
+            });
+            expect(res.status).toBe(403);
+            expect(JSON.stringify(res.body.errors)).toContain('/atomic:operations/1');
+            expect((await post('p1')).title).toBe('Hello');
+            expect(await post('px')).toBeNull();
+        });
+    });
+
+    it('범위 안의 쓰기는 그대로 된다 (beforeCreate 가 채운 값 포함)', async () => {
+        const hooks = { beforeCreate: (data: any) => ({ ...data, authorId: 'u1' }) };
+        const created = await send(posts({ hooks }), 'post', '/posts', {
+            data: { type: 'post', attributes: { id: 'px', title: 'x', authorId: 'u2' } },
+        });
+        expect(created.status).toBe(201);
+        expect((await post('px')).authorId).toBe('u1');
+        const updated = await send(posts(), 'patch', '/posts/p1', {
+            data: { type: 'post', id: 'p1', attributes: { title: 'New' } },
+        });
+        expect(updated.status).toBe(200);
+        expect((await post('p1')).title).toBe('New');
+    });
+
+    describe('같은 모델의 관계', () => {
+        it('외래 키 속성으로 범위 밖의 행을 가리킬 수 없다', async () => {
+            const res = await patchComment('mine', { attributes: { replyToId: 'theirs' } });
+            expect(res.status).toBe(422);
+            expect(res.body.errors[0].source.pointer).toBe('/data/attributes/replyToId');
+            expect((await comment('mine')).replyToId).toBeNull();
+
+            const attributes = { id: 'cx', body: 'x', postId: 'p1', authorId: 'u1' };
+            const created = await send(comments(), 'post', '/comments', {
+                data: { type: 'comment', attributes: { ...attributes, replyToId: 'theirs' } },
+            });
+            expect(created.status).toBe(422);
+            expect(await comment('cx')).toBeNull();
+        });
+
+        it('범위 안의 행과 null 은 받는다', async () => {
+            const linked = await patchComment('mine', { attributes: { replyToId: 'reply' } });
+            expect(linked.status).toBe(200);
+            expect((await comment('mine')).replyToId).toBe('reply');
+            const cleared = await patchComment('mine', { attributes: { replyToId: null } });
+            expect(cleared.status).toBe(200);
+            expect((await comment('mine')).replyToId).toBeNull();
+        });
+
+        it('범위 밖의 행은 관계에서 뺄 수 없다', async () => {
+            const res = await send(comments(), 'delete', '/comments/mine/relationships/replies', {
+                data: [{ type: 'comment', id: 'theirReply' }],
+            });
+            expect(res.status).toBe(422);
+            expect((await comment('theirReply')).replyToId).toBe('mine');
+        });
+
+        it('목록을 통째로 바꿔도 범위 밖의 행은 그대로 이어져 있다', async () => {
+            const res = await patchComment('mine', { relationships: { replies: { data: [] } } });
+            expect(res.status).toBe(200);
+            expect((await comment('reply')).replyToId).toBeNull();
+            expect((await comment('theirReply')).replyToId).toBe('mine');
+        });
+
+        it('soft delete 로 목록을 바꿔도 범위 밖의 행에는 삭제 표시를 하지 않는다', async () => {
+            const options = { softDelete: { enabled: true, field: 'hiddenAt' } };
+            const res = await send(comments(options), 'patch', '/comments/mine', {
+                data: { type: 'comment', id: 'mine', relationships: { replies: { data: [] } } },
+            });
+            expect(res.status).toBe(200);
+            expect((await comment('reply')).hiddenAt).not.toBeNull();
+            expect(await comment('theirReply')).toMatchObject({
+                hiddenAt: null,
+                replyToId: 'mine',
+            });
+        });
+    });
+});

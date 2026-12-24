@@ -95,9 +95,9 @@ Core-owned essential middleware (registered by `Core` right after `kustoInitMidd
 ### proxyMiddleware.ts
 A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies.
 
-- **Request target**: only the path+query is forwarded (the origin of an absolute-form target is dropped). A dot segment (`..`, `%2e%2e`, also behind `%2f` or `\`) is rejected with 400 before `pathRewrite`.
+- **Request target**: only the path+query is forwarded (the origin of an absolute-form target is dropped). A dot segment (`..`, `%2e%2e`, also behind `%2f`, `\` or `#`, multiply encoded, or with a path parameter `..;x`) is rejected with 400 before and after `pathRewrite`.
 - **Headers**: hop-by-hop headers are removed. A header named in `Connection` is removed only when the client sent it with exactly that value, and never `content-length`/`host` — otherwise a client could strip a header set by a guard, or the body framing. `X-Forwarded-*` uses the actual TCP peer.
-- **Body**: when body-parser consumed it (`req._body === true` (body-parser 1) or `req.readableEnded && req.body !== undefined` (body-parser 2)), the original bytes are sent (`keepRawBodyForProxy`); if a middleware changed `req.body`, or no raw bytes exist, it is re-serialized by content type. `content-encoding` is dropped because the parser already inflated the body. An unconsumed body is piped, with explicit `transfer-encoding: chunked` when no `content-length` remains (Node omits it for GET/DELETE, which allows request smuggling).
+- **Body**: when body-parser consumed it (`req._body === true` (body-parser 1) or `req.readableEnded && req.body !== undefined` (body-parser 2)), the original bytes are sent (`keepRawBodyForProxy`); if a middleware changed `req.body`, the JSON has duplicate keys (parsers disagree on which one wins), or no raw bytes exist, `req.body` is re-serialized by content type. `content-encoding` is dropped because the parser already inflated the body. An unconsumed body is piped, with explicit `transfer-encoding: chunked` when no `content-length` remains (Node omits it for GET/DELETE, which allows request smuggling).
 - **Failures**: single-settle; timeouts → 504, everything else including a throwing `onProxyRes` → 502, with already copied upstream headers removed. There is no default timeout.
 
 - **Key exports**:

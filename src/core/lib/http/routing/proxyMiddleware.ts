@@ -49,7 +49,7 @@ const rawBodies = new WeakMap<http.IncomingMessage, { bytes: Buffer; encoding: s
 
 /**
  * body-parser 의 `verify` 훅. 프록시가 본문을 받은 그대로 전달할 수 있게 (압축을 푼) 원본 바이트를
- * 기억한다 — 다시 직렬화하면 큰 정수 · 중복 키 · 공백이 바뀌어 서명 검증이 깨진다.
+ * 기억한다 — 다시 직렬화하면 큰 정수 · 공백이 바뀌어 서명 검증이 깨진다.
  */
 export function keepRawBodyForProxy(
     req: http.IncomingMessage,
@@ -63,13 +63,15 @@ export function keepRawBodyForProxy(
 /**
  * 클라이언트가 보낸 요청 대상에서 업스트림에 넘길 경로+쿼리만 뽑는다. absolute-form
  * (`GET http://other/x`)의 오리진은 버리고, 상위 폴더로 벗어나는 점 세그먼트(`..`, `%2e%2e`)는 거절한다 —
- * 업스트림이 이를 풀면 마운트 경로 밖의 자원에 닿는다.
+ * 업스트림이 이를 풀면 마운트 경로 밖의 자원에 닿는다. 업스트림마다 해석이 다르므로 가장 넓게 읽는다:
+ * 여러 번 인코딩한 것(`%252e`), 경로 파라미터(`..;x`, 서블릿 컨테이너), `#` 뒤(요청 대상에는 없어야 한다)도 본다.
  */
 function toPathAndQuery(url: string): string {
     const relative = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
     const path = relative.startsWith('/') ? relative : `/${relative}`;
-    const segments = (path.split(/[?#]/, 1)[0] ?? '').split(/\/|\\|%2f|%5c/i);
-    if (segments.some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) {
+    const decodedOnce = (path.split('?', 1)[0] ?? '').replace(/%(?:25)+/g, '%');
+    const segments = decodedOnce.split(/\/|\\|#|%2f|%5c|%23/i);
+    if (segments.some((segment) => /^(?:\.|%2e){1,2}(?:;|%3b|$)/i.test(segment))) {
         throw new HttpRejection(
             400,
             ERROR_CODES.BAD_REQUEST,
@@ -208,8 +210,29 @@ function sendProxyError(err: NodeJS.ErrnoException, req: Request, res: Response)
     });
 }
 
-/** 원본 바이트를 다시 파싱한 값이 지금의 `req.body` 와 같은가 — 미들웨어가 본문을 바꿨는지 가린다. */
-function isBodyUnchanged(raw: { bytes: Buffer; encoding: string }, req: Request): boolean {
+function countKeys(value: unknown): number {
+    if (typeof value !== 'object' || value === null) return 0;
+    const own = Array.isArray(value) ? 0 : Object.keys(value).length;
+    return Object.values(value).reduce<number>((sum, item) => sum + countKeys(item), own);
+}
+
+/**
+ * 같은 키가 두 번 든 JSON 인가. `JSON.parse` 는 마지막 값만 남기지만 첫 값을 쓰는 파서도 있어,
+ * 원본을 넘기면 미들웨어가 검사한 값과 업스트림이 쓰는 값이 달라진다. 올바른 JSON 에서 콜론이
+ * 뒤따르는 문자열은 키뿐이므로, 그 수가 파싱한 키의 수보다 많으면 중복이다.
+ */
+function hasDuplicateKeys(text: string, parsed: unknown): boolean {
+    const strings = text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"\s*(:)?/g);
+    let keys = 0;
+    for (const [, colon] of strings) if (colon) keys += 1;
+    return keys !== countKeys(parsed);
+}
+
+/**
+ * 원본 바이트를 그대로 보내도 되는가: 다시 파싱한 값이 지금의 `req.body` 와 같고(미들웨어가 바꾸지
+ * 않았고), 파서마다 다르게 읽을 중복 키가 없어야 한다.
+ */
+function canForwardRaw(raw: { bytes: Buffer; encoding: string }, req: Request): boolean {
     if (!Buffer.isEncoding(raw.encoding)) return false;
     const text = raw.bytes.toString(raw.encoding);
     const isForm = String(req.headers['content-type'] || '').includes(
@@ -222,6 +245,7 @@ function isBodyUnchanged(raw: { bytes: Buffer; encoding: string }, req: Request)
                 : isForm
                   ? qs.parse(text, { allowPrototypes: true, arrayLimit: 1000, depth: 32 })
                   : JSON.parse(text);
+        if (!isForm && text !== '' && hasDuplicateKeys(text, parsed)) return false;
         return isDeepStrictEqual(parsed, req.body);
     } catch {
         return false;
@@ -231,7 +255,7 @@ function isBodyUnchanged(raw: { bytes: Buffer; encoding: string }, req: Request)
 /** 파서가 이미 읽은 본문을 업스트림에 보낼 바이트로. */
 function consumedBodyBytes(req: Request): Buffer {
     const raw = rawBodies.get(req);
-    if (raw && isBodyUnchanged(raw, req)) return raw.bytes;
+    if (raw && canForwardRaw(raw, req)) return raw.bytes;
 
     const body = req.body;
     if (Buffer.isBuffer(body)) return body;
@@ -249,8 +273,8 @@ function consumedBodyBytes(req: Request): Buffer {
 
 /**
  * 요청 본문을 업스트림으로 전달한다.
- * - 전역 body-parser 가 스트림을 소비한 경우: 받은 바이트 그대로 보낸다. 원본이 없거나 미들웨어가
- *   `req.body` 를 바꿨으면 content-type 에 맞춰 다시 직렬화한다. 파서가 압축을 풀었으므로
+ * - 전역 body-parser 가 스트림을 소비한 경우: 받은 바이트 그대로 보낸다. 원본이 없거나, 미들웨어가
+ *   `req.body` 를 바꿨거나, JSON 에 중복 키가 있으면 content-type 에 맞춰 다시 직렬화한다. 파서가 압축을 풀었으므로
  *   Content-Encoding 은 지우고 Content-Length 를 다시 계산한다.
  * - 파싱되지 않은 raw 요청: 스트림을 그대로 파이프한다. Content-Length 가 없으면 chunked 를 명시한다 —
  *   Node 는 GET/DELETE 등에 이를 붙이지 않아, 경계 없는 본문이 keep-alive 소켓에서 다음 요청으로

@@ -1112,11 +1112,11 @@ router
 > 지원 옵션(`ProxyOptions`): `target`(필수), `changeOrigin`, `pathRewrite`(객체/함수),
 > `headers`, `secure`(TLS 검증), `timeout`, 훅 `onProxyReq`/`onProxyRes`/`onError`.
 > 표준 `X-Forwarded-For/Proto/Host` 헤더를 자동 부가하며, 전역 body-parser 가 소비한
-> 본문은 받은 바이트 그대로 전달합니다(미들웨어가 `req.body` 를 바꿨으면 바뀐 값을 재직렬화).
+> 본문은 받은 바이트 그대로 전달합니다(미들웨어가 `req.body` 를 바꿨거나 JSON 에 중복 키가 있으면 `req.body` 를 재직렬화).
 > 업스트림 실패 시 502/504(JSON:API)로 응답합니다.
 > - `target` 은 오리진(`http://host:port`)만 받습니다. 경로·쿼리·자격증명이 있으면 등록 시 던집니다 — 경로는 `pathRewrite`, 인증은 `headers` 로 넣으세요.
 > - `timeout` 의 기본값은 없습니다(무제한). 멈춘 업스트림을 504 로 끊으려면 반드시 지정하세요.
-> - 점 세그먼트(`..`, `%2e%2e`)가 든 경로는 400 으로 거절합니다.
+> - 점 세그먼트(`..`, `%2e%2e`, `%252e%252e`, `..;x`)가 든 경로는 400 으로 거절합니다.
 > (WebSocket 업그레이드 프록시는 미지원.)
 ```typescript
 import { ExpressRouter } from '@lib/http/routing/expressRouter'

@@ -208,10 +208,12 @@ function clientAttributes(rt: CrudRuntime, attributes: Record<string, any>, id?:
 /** 관계 하나를 바꾸는 Prisma 조각과, 소프트 삭제로 옮길 수 있게 남겨 둔 대상 키 */
 interface RelationWrite {
     value: Record<string, any>;
-    /** 새로 이을 대상의 키 */
+    /** 요청이 지목한 (잇거나 뺄) 대상의 키 */
     targets?: unknown[];
     /** 목록 전체 교체일 때 새 목록의 키 */
     replacedWith?: unknown[];
+    /** 목록 전체 교체에서 건드리지 않을, 이미 이어져 있는 `scope` 밖의 키 */
+    untouched?: unknown[];
 }
 
 const invalidRelationship = (message: string, name: string): CrudClientError =>
@@ -273,14 +275,16 @@ function relationWrite(
     });
     const refs = ids.map((id) => ({ [key]: id }));
 
-    if (change === 'remove') return { value: { disconnect: isList ? refs : refs[0] } };
+    if (change === 'remove') {
+        return { value: { disconnect: isList ? refs : refs[0] }, targets: ids };
+    }
     if (change === 'replace' && isList)
         return { value: { set: refs }, targets: ids, replacedWith: ids };
     return { value: { connect: isList ? refs : refs[0] }, targets: ids };
 }
 
 /**
- * 같은 모델을 가리키는 관계(부모 · 자식 등)로 `scope` 밖의 행을 끌어오지 못하게 한다.
+ * 같은 모델을 가리키는 관계(부모 · 자식 등)로 `scope` 밖의 행을 끌어오거나 떼어내지 못하게 한다.
  * 아예 없는 대상은 저장할 때 드러난다 (`/atomic` 의 앞선 작업이 만들 수도 있다).
  */
 async function assertTargetsInScope(
@@ -304,6 +308,73 @@ async function assertTargetsInScope(
     }
 }
 
+/**
+ * 목록 교체는 요청에 없는 행을 모두 떼어낸다. 요청자가 볼 수 없는(`scope` 밖의) 행은 뺀 것이 아니라
+ * 모르는 것이므로 이어진 채로 둔다. 다른 모델의 행에는 `scope` 가 적용되지 않는다.
+ */
+async function keepUnseenLinks(
+    rt: CrudRuntime,
+    id: unknown,
+    name: string,
+    write: RelationWrite,
+    scope: Where | undefined,
+): Promise<void> {
+    const relation = rt.graph.relation(rt.modelName, name);
+    if (!scope || !write.replacedWith || !relation) return;
+    if (!rt.graph.sameModel(relation.type, rt.modelName)) return;
+    const [key] = rt.graph.primaryKeys(relation.type);
+    if (key === undefined) return;
+    const linked = async (where?: Where): Promise<unknown[]> => {
+        const row = await rt.model.findFirst({
+            where: rt.whereId(id),
+            select: { [name]: { select: { [key]: true }, ...(where && { where }) } },
+        });
+        return (row?.[name] ?? []).map((item: any) => item[key]);
+    };
+    const [all, visible] = await Promise.all([linked(), linked(scope)]);
+    const seen = new Set(visible);
+    write.untouched = all.filter((item) => !seen.has(item));
+    write.value.set = [...write.value.set, ...write.untouched.map((item) => ({ [key]: item }))];
+}
+
+/**
+ * 저장한 행이 여전히 `scope` 안인지 같은 트랜잭션에서 확인하고, 아니면 던져서 되돌린다.
+ * 저장 전에는 알 수 없다: 범위를 정하는 값은 속성 · 관계 · 훅 어느 쪽으로도 들어오고, `scope` 는
+ * 임의의 where 다. 같은 모델을 가리키는 외래 키를 속성으로 보냈다면 그 대상도 범위 안이어야 한다.
+ */
+async function assertStoredInScope(
+    rt: CrudRuntime,
+    tx: any,
+    row: any,
+    scope: Where,
+    clientFields: ReadonlySet<string>,
+): Promise<void> {
+    const within = (condition: Where): Promise<any> =>
+        tx[rt.modelName].findFirst({ where: rt.whereId(row[rt.primaryKey], condition) });
+    if (!(await within(scope))) {
+        throw new CrudClientError(
+            `${rt.modelName} would be outside the allowed scope`,
+            403,
+            ERROR_CODES.OPERATION_NOT_ALLOWED,
+            { pointer: '/data' },
+        );
+    }
+    for (const [name, field] of rt.graph.fields(rt.modelName) ?? []) {
+        const foreignKeys = field.relation?.fields ?? [];
+        const sent = foreignKeys.find((key) => clientFields.has(key));
+        if (sent === undefined || !rt.graph.sameModel(field.type, rt.modelName)) continue;
+        if (foreignKeys.some((key) => row[key] === null)) continue;
+        if (!(await within({ [name]: { is: scope } }))) {
+            throw new CrudClientError(
+                `Attribute "${sent}" refers to an unknown resource`,
+                422,
+                ERROR_CODES.INVALID_RELATIONSHIP,
+                { pointer: `/data/attributes/${sent}` },
+            );
+        }
+    }
+}
+
 type Task = (tx: any) => Promise<void>;
 
 /**
@@ -311,7 +382,13 @@ type Task = (tx: any) => Promise<void>;
  * 자식 모델과 외래 키는 스키마에서 정한다 — 요청의 `type` 은 어느 표를 고칠지 정하지 못한다.
  * 자식에 삭제 필드가 없거나 외래 키를 자식이 갖지 않으면 undefined (일반 `set`).
  */
-function softReplace(rt: CrudRuntime, id: unknown, name: string, ids: unknown[]): Task | undefined {
+function softReplace(
+    rt: CrudRuntime,
+    id: unknown,
+    name: string,
+    ids: unknown[],
+    untouched: unknown[],
+): Task | undefined {
     const { softDeleteField: field, graph, modelName } = rt;
     const relation = graph.relation(modelName, name);
     const foreignKey = graph.childForeignKey(modelName, name);
@@ -328,7 +405,11 @@ function softReplace(rt: CrudRuntime, id: unknown, name: string, ids: unknown[])
         }
         const children = tx[relation.type];
         await children.updateMany({
-            where: { [foreignKey.field]: parent, [field]: null, [childKey]: { notIn: ids } },
+            where: {
+                [foreignKey.field]: parent,
+                [field]: null,
+                [childKey]: { notIn: [...ids, ...untouched] },
+            },
             data: { [field]: new Date() },
         });
         await children.updateMany({
@@ -363,6 +444,7 @@ async function prepareUpdateData(
 ): Promise<PreparedWrite> {
     const scope = await rt.scope(req);
     await rt.assertReachable(id, scope, 'alive');
+    const clientFields = new Set(Object.keys(attributes));
     let data = attributes;
     const writes = new Map<string, RelationWrite>();
     for (const [name, linkage] of linkages) {
@@ -370,6 +452,7 @@ async function prepareUpdateData(
         const write = relationWrite(rt, name, linkage, change);
         if (!write) continue;
         await assertTargetsInScope(rt, name, write, scope);
+        await keepUnseenLinks(rt, id, name, write, scope);
         writes.set(name, write);
         data[name] = write.value;
     }
@@ -379,21 +462,23 @@ async function prepareUpdateData(
     writes.forEach((write, name) => {
         // 훅이 이 관계를 바꿨거나 뺐다면 훅의 뜻을 따른다.
         if (!write.replacedWith || data[name] !== write.value) return;
-        const task = softReplace(rt, id, name, write.replacedWith);
+        const task = softReplace(rt, id, name, write.replacedWith, write.untouched ?? []);
         if (!task) return;
         tasks.push(task);
         data = { ...data, [name]: { connect: write.value.set } };
     });
 
     return {
-        needsTransaction: tasks.length > 0,
+        needsTransaction: tasks.length > 0 || scope !== undefined,
         async execute(tx) {
             for (const task of tasks) await task(tx);
-            return tx[rt.modelName].update({
+            const row = await tx[rt.modelName].update({
                 where: rt.whereId(id, scope, rt.aliveCondition),
                 data,
                 ...(include && { include }),
             });
+            if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
+            return row;
         },
         explain: (error) => rt.explainMiss(error, id, scope),
         after: (result) => hook(rt, 'afterUpdate', result, req),
@@ -433,18 +518,24 @@ export async function prepareCreate(
                 ? rt.parseId(String(resource.id))
                 : resource.id;
     }
+    const scope = await rt.scope(req);
+    const clientFields = new Set(Object.keys(data));
     for (const [name, linkage] of linkagesOf(resource.relationships)) {
         assertAllowed(rt, name, `/data/relationships/${name}`);
         const write = relationWrite(rt, name, linkage, 'add');
         if (!write) continue;
-        await assertTargetsInScope(rt, name, write, await rt.scope(req));
+        await assertTargetsInScope(rt, name, write, scope);
         data[name] = write.value;
     }
     data = await hook(rt, 'beforeCreate', data, req);
 
     return {
-        needsTransaction: false,
-        execute: (tx) => tx[rt.modelName].create({ data, ...(include && { include }) }),
+        needsTransaction: scope !== undefined,
+        async execute(tx) {
+            const row = await tx[rt.modelName].create({ data, ...(include && { include }) });
+            if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
+            return row;
+        },
         explain: async (error) => error,
         after: (result) => hook(rt, 'afterCreate', result, req),
     };

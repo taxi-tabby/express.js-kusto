@@ -30,15 +30,15 @@ scripts/
 - **Exports** (CommonJS): `generateDatabaseTypes`, `buildDatabaseTypesContent` (pure content builder).
 
 ### generate-injectable-types.js
-- **Responsibility**: scans `src/app/injectable/` for `*.module.ts`, `*.middleware.ts`, `*.middleware.interface.ts` and writes `generated-injectable-types.ts` (path -> camelCase identifiers, middleware param mapping). Named exports of a module are ignored. A middleware takes the interface with the same file name, else the folder's interface when there is exactly one. Exits 1 on a name conflict or an interface file without `export interface`.
-- **Exports**: `generateInjectableTypes`. **Depends on**: `./fnCamelConvert`.
+- **Responsibility**: scans `src/app/injectable/` for `*.module.ts`, `*.middleware.ts`, `*.middleware.interface.ts` and writes `generated-injectable-types.ts` (path -> camelCase identifiers, middleware param mapping). Named exports of a module are ignored. A middleware takes the interface with the same file name, else the folder's interface when there is exactly one. Interfaces are found with the TypeScript parser, so `export interface` inside a comment or string is ignored. Exits 1 on a name conflict or an interface file without `export interface`.
+- **Exports**: `generateInjectableTypes`. **Depends on**: `./fnCamelConvert`, `typescript` (loaded only when there is an interface file).
 
 ### generate-repository-types.js
 - **Responsibility**: scans `src/app/repos/` for `*.repository.ts` and writes `generated-repository-types.ts`. Exits 1 on a name conflict.
 - **Exports**: `generateRepositoryTypes`. **Depends on**: `./fnCamelConvert`.
 
 ### generate-routes-map.js
-- **Responsibility**: build-time only. Writes `src/core/tmp/routes-map.ts`, a virtual file system of static imports of every `route.ts` / `middleware.ts`, so the webpack bundle can load routes without a runtime fs scan (consumed by `@lib/http/routing/loadRoutes_V6_Clean` in build mode).
+- **Responsibility**: build-time only. Writes `src/core/tmp/routes-map.ts`, a virtual file system of static imports of every `route.ts` / `middleware.ts`, so the webpack bundle can load routes without a runtime fs scan (consumed by `@lib/http/routing/loadRoutes_V6_Clean` in build mode). Only the `.ts` names count, the same rule as the source-mode loader; a leftover `route.js` is ignored.
 
 ### generate-extensions-map.js
 - **Responsibility**: build-time only. Writes `src/core/tmp/extensions-map.ts` statically importing each activation file in `src/app/extensions/` (same pattern as routes-map; consumed by `@lib/extensions/loadExtensions` in build mode).
@@ -65,6 +65,6 @@ scripts/
 
 ## Dependency direction
 
-- **Outbound**: the `.js` generators depend only on Node built-ins (and `./fnCamelConvert`); they read `src/app/**` and write `src/core/lib/types/generated-*.ts` or `src/core/tmp/*`. `kusto-db-cli.ts` depends on `@ext/moduleAliases`, `@lib/data/database/{dbNaming,databaseUrl}`, `@lib/config/envFiles`, `commander`, and the Prisma CLI (child process).
+- **Outbound**: the `.js` generators depend only on Node built-ins (and `./fnCamelConvert`; `generate-injectable-types.js` also on `typescript`); they read `src/app/**` and write `src/core/lib/types/generated-*.ts` or `src/core/tmp/*`. `kusto-db-cli.ts` depends on `@ext/moduleAliases`, `@lib/data/database/{dbNaming,databaseUrl}`, `@lib/config/envFiles`, `commander`, and the Prisma CLI (child process).
 - **Inbound**: npm scripts (`generate`, `clean`, `db`, `build`), `@core/cli/kusto` (`kusto db`, `kusto generate`). No runtime module imports this folder; the runtime consumes only the files these scripts generate.
 - Generated files are do-not-edit: change the generator (or the `src/app` source) and regenerate.

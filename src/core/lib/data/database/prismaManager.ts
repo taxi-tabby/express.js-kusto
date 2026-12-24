@@ -4,6 +4,8 @@
 // import { PrismaClient } from '@prisma/client'; // Removed - using dynamic imports instead
 import * as fs from 'fs';
 import * as path from 'path';
+import { nodeRequire } from '@ext/nodeRequire';
+import { withTimeout } from '@ext/util';
 import { log } from '@ext/winston';
 import {
     PrismaManagerWrapOverloads,
@@ -108,25 +110,11 @@ const HEALTH_CACHE_MS = 5000;
 class PingTimeoutError extends Error {}
 
 async function pingClient(client: any): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-        await Promise.race([
-            client.$queryRawUnsafe('SELECT 1'),
-            new Promise((_, reject) => {
-                timer = setTimeout(
-                    () =>
-                        reject(
-                            new PingTimeoutError(
-                                `Database ping timed out after ${PING_TIMEOUT_MS}ms`,
-                            ),
-                        ),
-                    PING_TIMEOUT_MS,
-                );
-            }),
-        ]);
-    } finally {
-        clearTimeout(timer);
-    }
+    await withTimeout(
+        client.$queryRawUnsafe('SELECT 1'),
+        PING_TIMEOUT_MS,
+        () => new PingTimeoutError(`Database ping timed out after ${PING_TIMEOUT_MS}ms`),
+    );
 }
 
 /** 버리는 클라이언트를 닫는다. 응답 없는 서버를 기다리지 않도록 호출부는 await 하지 않는다. */
@@ -289,18 +277,6 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                 }
 
                 try {
-                    // Multiple fallback strategies for loading the module
-                    let nodeRequire: any;
-
-                    // Strategy 1: Try Module.createRequire
-                    try {
-                        const Module = eval('require')('module');
-                        nodeRequire = Module.createRequire(__filename);
-                    } catch (_e) {
-                        // Strategy 2: Direct eval require
-                        nodeRequire = eval('require');
-                    }
-
                     // Clear cache and load the module
                     delete nodeRequire.cache[clientIndexPath];
                     clientModule = nodeRequire(clientIndexPath);
@@ -404,14 +380,6 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                     if (fs.existsSync(distClientIndexPath)) {
                         log.Debug(`Attempting fallback to dist client for ${folderName}...`);
                         try {
-                            let nodeRequire: any;
-                            try {
-                                const Module = eval('require')('module');
-                                nodeRequire = Module.createRequire(__filename);
-                            } catch (_e) {
-                                nodeRequire = eval('require');
-                            }
-
                             delete nodeRequire.cache[distClientIndexPath];
                             clientModule = nodeRequire(distClientIndexPath);
                             DatabasePrismaClient = clientModule.PrismaClient;
@@ -524,7 +492,9 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
 
     /**
      * Create a driver adapter based on the schema provider.
-     * Prisma 7 needs a driver adapter for every provider; the package is imported only when used.
+     * Prisma 7 needs a driver adapter for every provider; the package is loaded only when used.
+     * The mysql and sqlite packages are optional, so they go through `nodeRequire`, which keeps
+     * typecheck and webpack from resolving them.
      */
     private async createDriverAdapter(folderName: string, connectionUrl: string): Promise<any> {
         const provider = parsePrismaSchema(this.readSchema(folderName)).datasource?.provider;
@@ -539,12 +509,12 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
                 }
                 case 'mysql': {
                     packageName = '@prisma/adapter-mariadb';
-                    const { PrismaMariaDb } = await import('@prisma/adapter-mariadb' as string);
+                    const { PrismaMariaDb } = nodeRequire(packageName);
                     return new PrismaMariaDb(connectionUrl);
                 }
                 case 'sqlite': {
                     packageName = '@prisma/adapter-better-sqlite3';
-                    const { PrismaBetterSqlite3 } = await import('@prisma/adapter-better-sqlite3');
+                    const { PrismaBetterSqlite3 } = nodeRequire(packageName);
                     return new PrismaBetterSqlite3({ url: connectionUrl });
                 }
             }

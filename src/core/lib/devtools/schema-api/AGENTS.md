@@ -21,7 +21,7 @@ schema-api/
 - **Dependencies**: `@lib/crud/crudConstants` (re-exports `CRUD_ACTIONS`).
 
 ### prismaSchemaAnalyzer.ts
-- **Role**: Provides model/field/relation/enum metadata (`PrismaModelInfo`) for one database. Prisma 7's `_runtimeDataModel` lacks list/required/key/enum facts, so the analyzer parses the `schema.prisma` text embedded in the client (`_engineConfig.inlineSchema`) with `parsePrismaSchema`. Relation kind and inverse come from both sides of the relation, never from names. `getModel()` accepts the model name and the client property name (`PostTag`/`postTag`). Per-DB-name instance cache.
+- **Role**: Provides model/field/relation/enum metadata (`PrismaModelInfo`) for one database. Prisma 7's `_runtimeDataModel` lacks list/required/key/enum facts, so the analyzer parses the `schema.prisma` text embedded in the client (`_engineConfig.inlineSchema`) with `parsePrismaSchema`. Relation kind and inverse come from both sides of the relation, never from names; each relation also carries the primary key fields of its target (`targetPrimaryKey`). `getModel()` accepts the model name and the client property name (`PostTag`/`postTag`). Per-DB-name instance cache.
 - **Main exports**: `PrismaSchemaAnalyzer` (class — `getInstance()`/constructor, `getDatabaseName()`/`getAllModels()`/`getModel()`/`hasModel()`/`getPrimaryKeyField()`/`getRequiredFields()`/`getUpdatableFields()`/`getJsonFields()`/`isEnumType()`/`getEnumValues()`/`clearCache()`), `isRequiredOnCreate(field)`.
 - **Dependencies**: `@lib/data/database/prismaSchemaParser`, `@ext/winston` (`log`), `crudSchemaTypes`. The Prisma client is received across an `any` boundary.
 

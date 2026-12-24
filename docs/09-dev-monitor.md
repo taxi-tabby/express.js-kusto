@@ -18,14 +18,14 @@ npm run kusto -- monitor   # npm 스크립트로도 동일
 
 | 옵션 | 기본값 | 설명 |
 |------|--------|------|
-| `--port <n>` | `$PORT` 또는 `3000` | 서버 포트 |
+| `--port <n>` | `$PORT`(셸 또는 `.env`), 없으면 `3000` | 서버 포트 |
 | `--host <h>` | `localhost` | 서버 호스트 |
 | `--url <url>` | (host/port 로 구성) | 메트릭 URL 직접 지정 |
 | `--interval <ms>` | `1000` | 갱신 주기 |
 
 ## 표시 항목
 
-- **PROCESS**: RSS/heap 메모리 막대, CPU%, event-loop 지연(평균/최대), PID, Node 버전, uptime
+- **PROCESS**: RSS/heap 메모리 막대, CPU%, event-loop 지연(평균/최대, 한가하면 0 에 가깝다), PID, Node 버전, uptime
 - **REQUESTS**: req/s(스파크라인), in-flight, 상태코드 분포(2xx/3xx/4xx/5xx), 지연 p50/p95/p99/max/avg, 총 요청 수
 - **DATABASES**: DB별 연결 상태·프로바이더·재연결 시도 횟수
 - **APP**: 라우트 수, 로드된 repo/injectable 수, readiness(ready/degraded), 기능 플래그(AUTO_DOCS/ENABLE_SCHEMA_API)

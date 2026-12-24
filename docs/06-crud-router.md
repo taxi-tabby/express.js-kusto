@@ -67,7 +67,7 @@ router.CRUD('default', 'post', {
 
 조회·수정·삭제·복구·관계·atomic 모두에 `AND` 로 붙고, 범위 밖의 행은 404 입니다. 조건에 `undefined` 가 있으면 전체를 내주는 대신 500 으로 실패합니다. 관계를 돌아 같은 모델로 오는 행(`?include=author.posts`)도 걸러집니다. `scope` 는 이 모델의 행만 제한합니다. **새 행의 값은 `beforeCreate` 에서 정하고**(훅이 `data` 를 덮어써 클라이언트가 보낸 `tenantId` 를 무시합니다), 관계로 불러오거나 잇는 **다른 모델**의 행은 `allowedIncludes`·`allowedAttributes` 와 훅으로 제한하세요. `beforeIndex`/`beforeShow` 의 조건은 조회에만 적용되므로 권한 조건은 `scope` 에 적습니다.
 
-저장한 결과도 범위 안에 있어야 합니다. `{ "tenantId": "다른 테넌트" }` 처럼 행을 범위 밖에 두는 생성·수정은 **403** 이고 저장되지 않습니다. 훅이 정한 값도 같으므로, 행을 범위 밖으로 옮기는 기능은 별도 라우트로 만드세요. 같은 모델을 가리키는 관계(부모·답글 등)로 범위 밖의 행을 잇거나 빼면 **422** 입니다(외래 키 속성 포함). 없는 행을 보내도 같은 응답이라 범위 밖 행의 존재가 드러나지 않습니다. 다만 클라이언트가 id 를 정할 수 있으면 생성할 때의 중복 오류(409)로 드러나므로, 이것도 감추려면 `allowedAttributes` 에서 기본 키를 빼세요. 목록을 통째로 바꿔도 범위 밖의 행은 이어진 채로 남습니다.
+저장한 결과도 범위 안에 있어야 합니다. `{ "tenantId": "다른 테넌트" }` 처럼 행을 범위 밖에 두는 생성·수정은 **403** 이고 저장되지 않습니다. 훅이 정한 값도 같으므로, 행을 범위 밖으로 옮기는 기능은 별도 라우트로 만드세요. 같은 모델을 가리키는 관계(부모·답글 등)로 범위 밖의 행을 잇거나 빼면 **422** 입니다(외래 키 속성 포함). 없는 행을 보내도 같은 응답이라 범위 밖 행의 존재가 드러나지 않습니다. 다만 클라이언트가 id 를 정할 수 있으면 생성할 때의 중복 오류(409)로 드러나므로, 이것도 감추려면 `allowedAttributes` 에서 기본 키를 빼세요. 목록을 통째로 바꿔도 범위 밖의 행은 이어진 채로 남습니다. 1:1 관계에서 범위 밖의 행이 외래 키로 이 행을 가리키고 있으면, 비워도 그 연결은 남고 다른 행으로 바꾸려 하면 422 입니다.
 
 ### 받을 속성 (`allowedAttributes`)
 
@@ -89,7 +89,7 @@ router.CRUD('default', 'post', {
 - `serializeIncludes` 의 키는 `?include=` 경로입니다. 같은 모델에 다른 경로(`comments.author`)로 닿아도 적용되고, 관계를 돌아 루트 모델로 오면 `serialize` 가 적용됩니다. 여러 항목이 겹치면 모두 적용됩니다. 다만 정확한 경로의 항목이 `pick` 이면 그것만 씁니다.
 - 감춘 필드는 필터와 정렬에도 쓸 수 없습니다. 결과 개수나 순서로 값을 알아낼 수 있기 때문입니다. 없는 필드와 같은 문장으로 거부합니다.
 - serializer 가 **함수**면 무엇을 감추는지 알 수 없으므로 `allowedFilters`/`allowedSorts` 를 적어야 필터·정렬을 쓸 수 있습니다.
-- 식별자(기본 키)는 언제나 남습니다.
+- 응답의 `id` 가 되는 필드(`primaryKey`)는 언제나 남습니다. `primaryKey` 를 다른 필드로 바꿨다면 스키마의 기본 키는 다른 필드처럼 감출 수 있습니다.
 
 ### 필터·정렬 목록 (`allowedFilters`, `allowedSorts`)
 
@@ -131,6 +131,8 @@ router.CRUD('default', 'order', {
 ```
 
 파서를 적지 않으면 `schema.prisma` 의 필드 타입(`String`/`Int`/`BigInt`/`@db.Uuid`)으로 읽습니다. 형식이 틀리면(`12abc` 등) 400 입니다. `ExpressRouter.parseUuid`/`parseInt`/`parseString` 을 직접 지정할 수도 있습니다.
+
+`primaryKey` 는 이 모델의 행이 나오는 모든 곳에 쓰입니다. 관계나 `included` 로 닿은 같은 모델의 행도 이 필드가 `id` 이고, 관계를 바꿀 때도 이 값을 보냅니다. 비어 있을 수 없는 고유 필드를 쓰세요. 값이 빈 행은 스키마의 기본 키가 `id` 로 나오지만 그 주소로는 열리지 않습니다.
 
 ### 그 밖의 옵션
 
@@ -175,7 +177,7 @@ router.CRUD('default', 'user', {
 });
 ```
 
-`body` 스키마는 `data.attributes` 를 검사합니다. 스키마에 최상위 `data` 키가 있으면 문서 전체를, `recover` 는 본문 전체를 검사합니다. 실패는 필드마다 `source.pointer` 가 붙은 422 이고, 통과한 값은 `req.validatedData` 에 있습니다(저장되는 값은 요청 원본이므로 가공은 `beforeCreate`/`beforeUpdate` 에서 합니다).
+`body` 스키마는 `data.attributes` 를 검사합니다. 스키마에 최상위 `data` 키가 있으면 문서 전체를, `recover` 는 본문 전체를 검사합니다. 실패는 필드마다 `source.pointer` 가 붙은 422 이고, 통과한 값은 `req.validatedData` 에 있습니다(저장되는 값은 요청 원본이므로 가공은 `beforeCreate`/`beforeUpdate` 에서 합니다). **스키마에 없는 속성은 검사 없이 저장됩니다** — `role` 처럼 클라이언트가 정하면 안 되는 필드가 있으면 `allowedAttributes` 를 함께 적으세요.
 
 ### 훅
 
@@ -201,7 +203,11 @@ router.CRUD('default', 'user', {
 }
 ```
 
-모두 저장되거나 하나도 저장되지 않습니다. 오류의 `source.pointer` 는 `/atomic:operations/<번호>` 로 시작합니다. 이 라우터의 모델만 다루며 `href` 와 `lid` 는 지원하지 않습니다(400). 폼 본문은 415 입니다.
+모두 저장되거나 하나도 저장되지 않습니다. 오류의 `source.pointer` 는 `/atomic:operations/<번호>` 로 시작합니다. 이 라우터의 모델만 다루며 `href` 와 `lid` 는 지원하지 않습니다(400).
+
+### 폼 본문과 쿠키 인증
+
+본문을 받는 쓰기(생성·수정·관계 변경·atomic)는 폼과 `text/*` 본문을 415 로 거부합니다. 다른 사이트의 폼이 사용자의 쿠키로 저장하는 것을 막기 위해서입니다. 본문이 필요 없는 `POST /:id/recover` 는 이 방법으로 막을 수 없으니, 쿠키로 인증한다면 `SameSite` 쿠키나 CSRF 토큰을 따로 두세요.
 
 ## 4. 쿼리
 
@@ -214,6 +220,8 @@ GET /posts?page[cursor]=<nextCursor>&page[size]=10
 ```
 
 `metadata.pagination.nextCursor` 는 다음 요청의 `page[cursor]` 에 그대로 씁니다. 더 없으면 `nextCursor` 와 `links.next` 가 없습니다. `links` 는 현재 필터·정렬을 유지합니다. 정렬을 적지 않으면 기본 키 순서이고, 정렬 값이 같은 행의 순서도 기본 키로 고정됩니다. 세 방식은 섞을 수 없고(400), 목록에서 볼 수 없는 행은 커서가 될 수 없습니다(400).
+
+비어 있을 수 있는 관계를 지나는 정렬(`sort=parent.name` 에서 `parent` 가 `Parent?`)에는 커서를 쓸 수 없습니다. `page[cursor]` 는 400 `INVALID_SORT` 이고 `nextCursor` 도 나오지 않습니다. `page[number]` 나 `page[offset]` 을 쓰세요.
 
 ### include · select · fields
 
@@ -320,6 +328,9 @@ CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`
 | `ID_MISMATCH` | 본문 `id` 가 URL 과 다름 | 400 |
 | `OPERATION_NOT_ALLOWED` | `/atomic` 의 꺼진 액션, 허용되지 않은 `include_deleted` | 403 |
 | `CONFLICT` | 삭제되지 않은 행의 recover | 409 |
+| `INVALID_CONTENT_TYPE` | 쓰기 요청의 폼·`text/*` 본문 | 415 |
+| `RELATIONSHIP_VIOLATION` | 필수 외래 키를 가진 자식을 관계에서 떼어냄 | 422 |
+| `VALUE_OUT_OF_RANGE` | 컬럼이 담을 수 없는 수 | 422 |
 | `PAGINATION_REQUIRED` | index 호출 시 페이징 파라미터 누락 | 400 |
 | `INVALID_REQUEST` | 잘못된 JSON:API 요청 형식 | 400 |
 | `INCLUDE_LIMIT_EXCEEDED` / `INCLUDE_DEPTH_EXCEEDED` / `INCLUDE_NOT_ALLOWED` | include 정책 위반 | 400 |

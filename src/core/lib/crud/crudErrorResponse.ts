@@ -5,7 +5,11 @@ import { ERROR_CODES, isHttpErrorStatus } from '@lib/http/errors/errorCodes';
 import { HttpRejection } from '@lib/http/errors/httpRejection';
 import { isDevelopmentEnvironment } from '@lib/config/environmentLoader';
 import type { ValidationError } from '@lib/http/validation/validator';
-import { isCrudClientError, type CrudErrorSource } from '@lib/crud/crudClientError';
+import {
+    CrudClientError,
+    isCrudClientError,
+    type CrudErrorSource,
+} from '@lib/crud/crudClientError';
 import type { JsonApiErrorResponse } from '@lib/crud/crudHelpers';
 import { JSON_API_CONTENT_TYPE } from '@lib/crud/jsonApiConstants';
 
@@ -59,6 +63,17 @@ function classify(error: any): { status: number; code: string } {
         return { status: error.statusCode, code: error.code || ERROR_CODES.VALIDATION_ERROR };
     }
     return ErrorFormatter.mapPrismaError(error);
+}
+
+/** 폼 본문이면 415. 폼은 다른 사이트가 사전 확인(preflight) 없이 쿠키와 함께 보낼 수 있다. */
+export function rejectFormBody(req: Request): void {
+    const type = req.get('Content-Type') ?? '';
+    if (!/^(application\/x-www-form-urlencoded|multipart\/|text\/)/i.test(type)) return;
+    throw new CrudClientError(
+        `Content-Type must be ${JSON_API_CONTENT_TYPE}`,
+        415,
+        'INVALID_CONTENT_TYPE',
+    );
 }
 
 /** CRUD 라우트의 모든 오류가 나가는 한 곳. 응답이 이미 시작됐으면 아무것도 하지 않는다. */

@@ -31,8 +31,8 @@ monitor/
 - **Key exports**: `monitorMiddleware`.
 
 ### `monitorSetup.ts`
-- **Responsibility**: `buildSnapshot(ctx)` assembles collector + process (mem/cpu%/event-loop lag via perf_hooks/uptime) + prisma status + repo/DI counts + readiness + env flags + route count. `registerMonitor(app, ctx)` registers the middleware and the endpoint (localhost gate).
-- **Key exports**: `registerMonitor`, `buildSnapshot`, `isMonitorEnabled`, `isLocalRequest` (loopback gate — raw socket peer, exact match, no forwarding headers; also reused by `schema-api/schemaApiRouter`), `stopMonitor` (test cleanup), `MonitorContext`.
+- **Responsibility**: `buildSnapshot(ctx)` assembles collector + process (mem/cpu%/event-loop lag via perf_hooks/uptime) + prisma status + repo/DI counts + readiness + env flags + route count. The lag histogram records whole sampling intervals, so `eventLoopLag` subtracts the idle interval (the sampling period, rounded up to the 15.6 ms timer tick on Windows). `registerMonitor(app, ctx)` registers the middleware and the endpoint (localhost gate).
+- **Key exports**: `registerMonitor`, `buildSnapshot`, `eventLoopLag`, `isMonitorEnabled`, `isLocalRequest` (loopback gate — raw socket peer, exact match, no forwarding headers; also reused by `schema-api/schemaApiRouter`), `stopMonitor` (test cleanup), `MonitorContext`.
 - **Depends on**: `@lib/data/database/prismaManager` (status/provider/reconnect), `@lib/data/database/repositoryManager`, `@lib/data/di/dependencyInjector`, `perf_hooks`, `@ext/winston`. Core (`setupMonitor`) injects the host/port/readiness/routeCount context.
 
 ## Gate / Safety

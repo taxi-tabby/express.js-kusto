@@ -11,6 +11,28 @@ export function getElapsedTimeInString(endTime: [number, number]): string {
 }
 
 /**
+ * `promise` 를 `timeoutMs` 까지만 기다리고, 넘기면 `createError()` 로 거부한다.
+ * 어느 쪽으로 끝나든 타이머를 지운다 — 남은 타이머는 할 일을 마친 프로세스를 붙잡아 둔다.
+ */
+export async function withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    createError: () => Error,
+): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        return await Promise.race([
+            promise,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(createError()), timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
  * 단어를 복수형으로 변환합니다 (간단한 영어 규칙)
  */
 export function pluralize(word: string): string {

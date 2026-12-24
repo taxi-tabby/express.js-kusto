@@ -7,7 +7,7 @@
  * CrudResponseFormatter 가 담당). 미사용 메서드는 제거되었다.
  */
 
-import { ERROR_CODES } from '@lib/http/errors/errorCodes';
+import { ERROR_CODES, PRISMA_CANONICAL_ERROR_MAP } from '@lib/http/errors/errorCodes';
 
 export class ErrorFormatter {
     /**
@@ -36,6 +36,15 @@ export class ErrorFormatter {
                 case 'P2003':
                 case 'P2004':
                     return { code: ERROR_CODES.VALIDATION_ERROR, status: 400 };
+                // 필수 관계를 비우거나 이어지지 않은 행을 뗌 · 컬럼이 담을 수 없는 수: 요청 탓이다.
+                case 'P2014':
+                case 'P2017':
+                case 'P2020':
+                case 'P2033': {
+                    const known = PRISMA_CANONICAL_ERROR_MAP[prismaCode];
+                    if (known) return { code: known.errorCode, status: known.httpStatus };
+                    return { code: ERROR_CODES.DATABASE_ERROR, status: 500 };
+                }
                 default:
                     return { code: ERROR_CODES.DATABASE_ERROR, status: 500 };
             }

@@ -33,7 +33,8 @@ async function applyWithIdPreserved(
     sz: ResponseSerializer<any>,
     req: Request,
     primaryKey: string,
-    schemaKeys: readonly string[] = [],
+    /** 행마다 지켜야 하는 필드. 없으면(스키마를 모르면) 모양으로 정한다. */
+    keysOf?: (row: Record<string, unknown>) => readonly string[],
 ): Promise<unknown> {
     const filtered = await applyResponseSerializer(node, sz, req);
     const restore = (orig: any, filt: any) => {
@@ -46,8 +47,8 @@ async function applyWithIdPreserved(
         )) {
             return filt;
         }
-        const idKey = schemaKeys.length > 0 ? undefined : identityKeyFor(orig, primaryKey);
-        const missing = (idKey ? [idKey] : schemaKeys).filter((k) => k in orig && !(k in filt));
+        const keys = keysOf ? keysOf(orig) : [identityKeyFor(orig, primaryKey) ?? primaryKey];
+        const missing = keys.filter((k) => k in orig && !(k in filt));
         if (missing.length === 0) return filt;
         const target = Object.isFrozen(filt) ? { ...filt } : filt;
         for (const key of missing) target[key] = orig[key];
@@ -148,6 +149,7 @@ export async function applyCrudSerializers<D>(
  * protects that position, so a model hidden behind one `serializeIncludes` path stays hidden when
  * the client reaches it through another path (`comments.author`, or back to the root model).
  *
+ * @param includeMerge  whether relations are merged into attributes (then they carry no JSON:API id)
  * @param path  `''` for the root resource, otherwise the relation path of `data` from the root
  */
 export async function applyPolicySerializers<D>(
@@ -155,6 +157,8 @@ export async function applyPolicySerializers<D>(
     policy: CrudFieldPolicy,
     req: Request,
     primaryKey: string,
+    /** 관계를 attributes 에 합치는가. 합쳐진 객체에는 JSON:API id 가 없다. */
+    includeMerge: boolean = false,
     path: string = '',
 ): Promise<D> {
     if (data === null || typeof data !== 'object') return data;
@@ -173,23 +177,37 @@ export async function applyPolicySerializers<D>(
             if (value === null || typeof value !== 'object') continue;
             if (!modelName || !graph.relation(modelName, name)) continue;
             const childPath = path ? `${path}.${name}` : name;
-            copy[name] = await applyPolicySerializers(value, policy, req, primaryKey, childPath);
+            copy[name] = await applyPolicySerializers(
+                value,
+                policy,
+                req,
+                primaryKey,
+                includeMerge,
+                childPath,
+            );
         }
         rows.push(copy);
     }
 
-    const keys = modelName ? graph.primaryKeys(modelName) : [];
-    const identity = path === '' && !keys.includes(primaryKey) ? [...keys, primaryKey] : keys;
+    // `primaryKey` 가 id 인 모델이면 스키마의 키는 감출 수 있는 필드다. 그 값이 빈 행만 스키마의 키로 대신한다.
+    const isKeyedRoot = modelName !== undefined && policy.isKeyedRoot(modelName);
+    const schemaKeys = modelName ? graph.primaryKeys(modelName) : [];
+    const identityOf = (row: Record<string, unknown>): readonly string[] => {
+        if (!isKeyedRoot) return schemaKeys;
+        if (includeMerge && path !== '' && !schemaKeys.includes(primaryKey)) return [];
+        return row[primaryKey] === null ? [primaryKey, ...schemaKeys] : [primaryKey];
+    };
+    const keysOf = schemaKeys.length > 0 || isKeyedRoot ? identityOf : undefined;
     for (const { serializer, takesList } of policy.serializersFor(path)) {
         if (takesList) {
-            const list = await applyWithIdPreserved(rows, serializer, req, primaryKey, identity);
+            const list = await applyWithIdPreserved(rows, serializer, req, primaryKey, keysOf);
             // 배열이 아닌 것을 돌려주면 행으로 나눌 수 없다. 거르지 않은 행을 내보내지 않는다.
             rows = Array.isArray(list) ? list : [];
             continue;
         }
         const next: any[] = [];
         for (const row of rows) {
-            next.push(await applyWithIdPreserved(row, serializer, req, primaryKey, identity));
+            next.push(await applyWithIdPreserved(row, serializer, req, primaryKey, keysOf));
         }
         rows = next;
     }

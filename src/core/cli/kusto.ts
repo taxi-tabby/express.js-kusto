@@ -11,6 +11,7 @@ import { runUpdate } from '@core/updater/update';
 import { generateAndCompress } from '@core/updater/generate';
 import { PACKAGE_JSON_PATH } from '@core/updater/paths';
 import { runMonitor } from '@core/cli/monitor/monitorTui';
+import { loadEnvFiles } from '@lib/config/envFiles';
 
 /**
  * 통합 프로젝트 CLI — `kusto`.
@@ -79,9 +80,13 @@ kusto
     )
     .option('--url <url>', 'Full metrics URL (overrides host/port)')
     .option('--host <host>', 'Server host (default localhost)')
-    .option('--port <port>', 'Server port (default $PORT or 3000)', (v) => parseInt(v, 10))
+    .option('--port <port>', 'Server port (default $PORT, also read from .env, or 3000)', (v) =>
+        parseInt(v, 10),
+    )
     .option('--interval <ms>', 'Refresh interval in ms (default 1000)', (v) => parseInt(v, 10))
     .action((opts) => {
+        // 서버가 PORT 를 읽는 곳과 같아야 같은 서버를 본다.
+        loadEnvFiles();
         runMonitor({ url: opts.url, host: opts.host, port: opts.port, interval: opts.interval });
     });
 

@@ -25,12 +25,13 @@ crud/
 ## Rules this tier must keep
 
 - **One rule, every entrance.** Relation reads are `show`; relationship writes are `update`; `/atomic` runs each operation as its own action. All go through `CrudRuntime` and `crudWrites`, so never call the model directly from a new route.
-- **Relations are not a side door.** Soft-deleted rows disappear from list relations and `scope` applies wherever a path returns to the root model (`relationGuard` in Prisma `where`, `hideOutOfScope` for to-one).
-- **Writes end inside the scope.** With `scope`, create/update run in a transaction and the stored row is re-checked (`assertStoredInScope`: 403 and rollback), hook-produced values included. Same-model links to rows outside the scope are refused (422), also through a foreign key attribute, and re-checked inside the write transaction, (`assertTargetsInScope`). A missing target must get the same answer as a hidden one, in kind and in order: `/atomic` therefore checks targets only at write time (`inBatch`), and a foreign key violation is mapped by `explainReference`; list replacement leaves unseen links alone, decided inside the write transaction (`replaceVisible`, `softReplace`).
+- **Relations are not a side door.** Soft-deleted rows disappear from list relations and `scope` applies wherever a path returns to the root model (`guarded` puts `relationGuard` in Prisma `where` after the before hook, since a hook may replace `include`; `hideOutOfScope` for to-one).
+- **Writes end inside the scope.** With `scope`, create/update run in a transaction and the stored row is re-checked (`assertStoredInScope`: 403 and rollback), hook-produced values included. Same-model links to rows outside the scope are refused (422), also through a foreign key attribute, and re-checked inside the write transaction, (`assertTargetsInScope`). A missing target must get the same answer as a hidden one, in kind and in order: `/atomic` therefore checks targets only at write time (`inBatch`), and a foreign key violation is mapped by `explainReference`; list replacement leaves unseen links alone, decided inside the write transaction (`replaceVisible`, `softReplace`). A one-to-one link silently detaches the row that holds it: a hidden holder makes the link 422 (`currentHolder`), and clearing leaves it alone (`keepHiddenLink`).
 - **Function serializers see full rows.** `select` is applied after them (`projection`).
 - **Hooks run only for reachable rows** (`assertReachable`).
 - **Hidden means unusable.** A field removed by a serializer must not be usable in filter or sort, and is rejected with the same sentence as a missing field.
 - **Client values are values.** Objects from the client never reach Prisma as nested writes or operators. Hook-produced data is trusted.
+- **One row, one id.** A root-model row is identified by the router's `primaryKey` on every path: responses (`ResourceSchema.rootKey`), selected identity fields (`addIdentity`), serializer-protected keys (`identityFields`) and relationship targets (`linkKey`). The schema key is then an ordinary field that a serializer can hide; it stands in only for rows whose `primaryKey` is null.
 - **Schema, not shape.** Types, relations and ids come from `CrudModelGraph`. Shape-based guessing remains only for the case where `schema.prisma` cannot be read (`policy.hasSchema === false`).
 - **Throw, do not send.** Handlers throw; `sendCrudError` answers. Register with `router.<verb>(path, ...)`, never `router.route()`: `WITH()` wraps the verb methods.
 
@@ -44,12 +45,13 @@ crud/
 - Also registers OpenAPI docs per route and the CRUD schema (`schemaRegistry.registerSchema`, which gates itself).
 
 ### crudRuntime.ts
-- `class CrudRuntime` — `parseId`, `idFrom`, `parseQuery` (parse + policy + default includes), `relationGuard`, `readShape`, `projection`, `includedPaths`, `scope` (cached per request), `hideOutOfScope`, `assertReachable`, `whereId`, `aliveCondition`, `includesDeleted`, `explainMiss` (P2025 -> 404/410), `findForShow` (soft delete -> `beforeShow` -> `scope`).
+- `class CrudRuntime` — `parseId`, `idFrom`, `parseQuery` (parse + policy + default includes), `relationGuard`, `readShape`, `projection`, `includedPaths`, `scope` (cached per request), `hideOutOfScope`, `assertReachable`, `whereId`, `aliveCondition`, `includesDeleted`, `explainMiss` (P2025 -> 404/410), `findForShow` (soft delete -> `beforeShow` -> `scope`), `linkKey(model)` (the field a relationship target is addressed by; undefined for composite keys).
+- `guarded(find, guard)` is combined (`AND`) with a relation `where` set by a hook and never mutates the hook's object, which may be shared between requests. A hook's `_count` is limited the same way. Call it after `beforeIndex`/`beforeShow`.
 - `interface CrudOptions` (untyped mirror of the public options), `type Where`.
 - `scope()` returning a non-object or a condition containing `undefined` throws (500): Prisma drops `undefined` and would widen the scope.
 
 ### crudFieldPolicy.ts
-- `class CrudFieldPolicy` — `enforce(params)`, `serializersFor(path)`, `isRelationExposed(path)`, `modelAt(path)`, `selectedRelations(select)`, `hasSchema`.
+- `class CrudFieldPolicy` — `enforce(params)`, `serializersFor(path)`, `isRelationExposed(path)`, `modelAt(path)`, `selectedRelations(select)`, `hasSchema`, `isKeyedRoot(model)`, `identityFields(model)`.
 - Every `serializeIncludes` entry for the same model applies, plus the root serializer when the path returns to the root model, then the exact entry. An exact `pick` stands alone.
 - Without a schema, a router that uses serializers opens only relation paths that have their own entry.
 - Function serializers are opaque: filter/sort then requires `allowedFilters`/`allowedSorts`.
@@ -57,6 +59,7 @@ crud/
 ### crudWrites.ts
 - `prepareCreate/Update/Destroy/Recover/RelationChange(rt, req, ...)` return a `PreparedWrite` (`execute(tx)`, `explain(error)`, `after(result)`, `needsTransaction`); `runWrite` executes one.
 - `assertResource(data, urlId?)`, `validateRequest(rt, action, req)`, `type RelationChange`.
+- `unifyForeignKeys`: Prisma refuses a scalar foreign key next to a to-one `connect`, so when the client or a before hook sets any foreign key, the engine's own to-one writes become foreign keys too, inside the write transaction: the target row is read, so composite keys, references to non-key fields, missing targets (404) and one-to-one takeover behave as `connect` does. A foreign key set entirely by a hook wins; one set partly and disagreeing with the target is 422, never mixed column by column. Clearing keeps columns that are required or shared with another relation (`clearedKeys`); nested writes authored by the hook are left alone. An attribute and a relationship that disagree on the same key are 422 (`assertSameTarget`).
 - Replacing a list relation under soft delete marks removed children and restores returned ones, only when the child model has the field and owns the foreign key.
 
 ### crudAtomic.ts
@@ -66,10 +69,11 @@ crud/
 - `resourceDocument`, `resourceObject`, `collectionDocument`, `relatedDocument`, `linkageDocument`, `baseUrlOf`.
 
 ### crudResponseSerializer.ts
-- `applyPolicySerializers(data, policy, req, primaryKey, path?)` — schema-aware, walks loaded relations, always keeps key fields.
+- `applyPolicySerializers(data, policy, req, primaryKey, includeMerge?, path?)` — schema-aware, walks loaded relations, always keeps the identity field (not in objects merged by `includeMerge`, which carry no id; relation routes pass `false`).
 - `applyCrudSerializers(data, root, includes, req, opts)` — path-keyed fallback used without a schema.
 
 ### crudErrorResponse.ts
+- `rejectFormBody(req)` — 415 for form and `text/*` bodies, which another site can send with cookies and without a preflight. Used by create/update routes and `/atomic`; a body-less recover cannot be covered.
 - `sendCrudError(res, error, req, source?)`, `formatCrudError(...)`, `class CrudValidationError` (422, one error per field).
 - Status comes from `HttpRejection`, then a valid `statusCode`, then the Prisma mapping. Only `CrudClientError` and `HttpRejection` keep their 4xx sentence outside development; every 5xx sentence is masked.
 
@@ -79,13 +83,13 @@ crud/
 - `like`/`ilike` are literal substring matches (unescaped `%` is 400). `present`/`blank`/`exists` test NULL only; on required fields they are resolved without Prisma. `regex` and `size` other than 0 are 400. Array operators need a scalar list or Json field.
 
 ### crudModelGraph.ts
-- `class CrudModelGraph` — `fields`, `field`, `relation`, `relationTarget`, `primaryKeys`, `identityOf` (composite keys joined with `:`), `childForeignKey`, `sameModel`. Source: `prismaManager.getFieldTypeMap`.
+- `class CrudModelGraph` — `fields`, `field`, `relation`, `relationTarget`, `primaryKeys`, `identityOf` (composite keys joined with `:`), `childForeignKey`, `sameModel`, `opposite` (the other side of a relation), `crossesNullable` (a sort through an optional relation cannot use `page[cursor]`: Prisma's cursor condition drops rows). Source: `prismaManager.getFieldTypeMap`.
 
 ### crudClientError.ts
 - `class CrudClientError(message, statusCode = 400, code?, source?)`, `isCrudClientError`, `interface CrudErrorSource`. Not exported from `@core`; application code throws `HttpRejection`.
 
 ### primaryKeyParsers.ts
-- `parseUuid`, `parseString`, `parseInt_` and `parseBigInt` (whole integers only), `parseIdSmart` (guess), `isUuid`, `UUID_REGEX`, `getSmartPrimaryKeyParser(primaryKey, field?)` (by schema type; guesses only without one).
+- `parseUuid`, `parseString`, `parseInt_` and `parseBigInt` (whole integers only; `parseBigInt` also rejects values outside 64 bits), `parseIdSmart` (guess), `isUuid`, `UUID_REGEX`, `getSmartPrimaryKeyParser(primaryKey, field?)` (by schema type; guesses only without one).
 
 ### crudConstants.ts, jsonApiConstants.ts
 - Leaf constants: default primary key, soft-delete field, page sizes, atomic limit, action list; media types and JSON:API version.

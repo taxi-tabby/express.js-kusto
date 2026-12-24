@@ -8,7 +8,8 @@ The leaf tier that provides the logging subsystem — a wrapper around a third-p
 external/
 ├── winston.ts   # logging subsystem: custom levels/colors/emojis, env-aware console level, safe serialization + sensitive-data masking, log singleton
 ├── moduleAliases.ts  # registerModuleAliases(projectRoot): module-alias registration with an explicit base (workspace/monorepo safe)
-└── util.ts      # general-purpose helpers: slash normalization, elapsed-time formatting, pluralize/singularize, pagination cursor
+├── nodeRequire.ts    # Node's real require, invisible to webpack and TypeScript
+└── util.ts      # general-purpose helpers: slash normalization, elapsed-time formatting, timeout race, pluralize/singularize, pagination cursor
 ```
 
 ## winston.ts — logging subsystem (leaf, zero intra-core dependencies)
@@ -29,14 +30,19 @@ Key internal behavior: `LOG_SETTINGS` is the single source of truth for levels/c
 
 ## util.ts — general-purpose helpers (leaf, zero dependencies)
 
-A collection of pure functions with no external or internal imports at all. Shared across the core for string paths/pagination/word transformations.
+A collection of small helpers with no external or internal imports at all. Shared across the core for string paths/timeouts/pagination/word transformations.
 
 Main exports:
 - `normalizeSlash(input)` — collapses consecutive slashes (`//+`) into a single `/` (URL/path normalization).
 - `getElapsedTimeInString(endTime)` — formats a `process.hrtime` `[seconds, nanoseconds]` tuple into a string in the form `"1.2s (1234ms)"`.
+- `withTimeout(promise, timeoutMs, createError)` — waits for `promise` at most `timeoutMs`, then rejects with `createError()`. The timer is always cleared, so it never keeps a finished process alive.
 - `pluralize(word)` — simple English-rule pluralization (`s`/`x`/`ch`/`sh`→`+es`, `y`→`ies`, otherwise `+s`).
 - `singularize(word)` — singularization by the inverse of `pluralize`'s rules (`ies`→`y`, `ses`/`xes`/`ches`/`shes`→`-es`, strips a trailing `s` except for `ss`).
 - `createPaginationCursor(total)` — generates a base64 pagination cursor in a TypeORM-compatible format.
+
+## nodeRequire.ts — Node's real `require` (leaf)
+
+- `nodeRequire` is `createRequire(__filename)`: it resolves from this file, or from `server.js` inside a bundle. Use it for packages a project may not have installed (the optional Prisma adapters) and for files copied next to the bundle (generated Prisma clients). A literal `import()` of an uninstalled package breaks typecheck and webpack, and a non-literal one becomes an empty webpack context that never finds the package.
 
 ## moduleAliases.ts — explicit-root module-alias registration (leaf)
 
@@ -46,4 +52,4 @@ Main exports:
 ## Import rules / layering
 
 - The canonical import path is not the single `@lib` root but the alias `@ext`: `@ext/winston`, `@ext/util` (= `src/core/external/*`). `@ext` is a dedicated alias pointing at `src/core/external` (distinct from `@lib` = `src/core/lib`).
-- **Layering direction**: external is the lowest layer of core (leaf). Both files import nothing from inside core (outbound dependencies = winston-family/Node built-ins only), and higher tiers (lib and core in general, app) import toward it one-directionally. Because it is a safe bottom layer with no circular risk, it can be freely pulled in from anywhere.
+- **Layering direction**: external is the lowest layer of core (leaf). Its files import nothing from inside core (outbound dependencies = winston-family/Node built-ins only), and higher tiers (lib and core in general, app) import toward it one-directionally. Because it is a safe bottom layer with no circular risk, it can be freely pulled in from anywhere.

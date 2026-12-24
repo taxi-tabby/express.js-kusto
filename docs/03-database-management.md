@@ -207,6 +207,10 @@ datasource db {
 | `datasource.url` | 생략 | ❌ 적지 않음 | Prisma 7 은 스키마의 `url` 을 거부한다. 폴더명 컨벤션이 적용된다 |
 
 > **⚠️ 중요**: `generator` 설정은 프레임워크 동작을 위해 반드시 유지해야 합니다. `datasource.provider`는 자동 감지되어 적절한 드라이버 어댑터가 로드됩니다. PostgreSQL 어댑터는 기본 포함이고, MySQL(`@prisma/adapter-mariadb`)과 SQLite(`@prisma/adapter-better-sqlite3`)는 직접 설치해야 합니다.
+>
+> 두 어댑터는 그 DB 를 쓰는 프로젝트에만 필요합니다. 설치하지 않아도 타입 검사와 빌드는 통과하고, 해당 provider 의 DB 가 있으면 부팅할 때 설치 명령을 로그로 알려 줍니다. 번들에 포함되지 않고 실행할 때 `node_modules` 에서 읽으므로 `dependencies` 에 설치하세요.
+
+> **DB 를 쓰지 않는 서비스**: `src/app/db/` 를 비우거나 지워도 `npm run build` 와 부팅이 됩니다. 0.2.12 이전에 만든 프로젝트는 `webpack.config.js` 가 `kusto update` 로 바뀌지 않으므로, `src/app/db/**` 를 복사하는 두 패턴에 `noErrorOnMissing: true` 를 직접 추가해야 합니다.
 
 ### 📌 환경변수 결정 규칙
 

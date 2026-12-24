@@ -3,7 +3,7 @@ import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { serialize } from '@lib/http/serialization/serializer';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_MAX_ATOMIC_OPERATIONS } from '@lib/crud/crudConstants';
-import { sendCrudError } from '@lib/crud/crudErrorResponse';
+import { rejectFormBody, sendCrudError } from '@lib/crud/crudErrorResponse';
 import { resourceObject } from '@lib/crud/crudResponses';
 import type { CrudRuntime } from '@lib/crud/crudRuntime';
 import {
@@ -17,7 +17,6 @@ import {
 import {
     JSON_API_ATOMIC_CONTENT_TYPE,
     JSON_API_ATOMIC_EXT,
-    JSON_API_CONTENT_TYPE,
     JSON_API_VERSION,
 } from '@lib/crud/jsonApiConstants';
 import type { MiddlewareHandlerFunction, RouterContext } from '@lib/http/routing/expressRouter';
@@ -193,18 +192,7 @@ export function atomicHandler(
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         let current: number | undefined;
         try {
-            // 폼은 다른 사이트가 사전 확인(preflight) 없이 쿠키와 함께 보낼 수 있다.
-            if (
-                /^(application\/x-www-form-urlencoded|multipart\/|text\/)/i.test(
-                    req.get('Content-Type') ?? '',
-                )
-            ) {
-                throw new CrudClientError(
-                    `Content-Type must be ${JSON_API_CONTENT_TYPE}`,
-                    415,
-                    'INVALID_CONTENT_TYPE',
-                );
-            }
+            rejectFormBody(req);
             const raw = req.body?.['atomic:operations'];
             if (!Array.isArray(raw)) {
                 throw invalid('Request must contain an atomic:operations array');

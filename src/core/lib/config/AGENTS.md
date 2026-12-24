@@ -14,7 +14,7 @@ config/
 
 ## envFiles.ts
 
-SSOT for reading `.env` files, used by the server entry, `PrismaManager` and the `kusto db` CLI.
+SSOT for reading `.env` files, used by the server entry, `PrismaManager` and the `kusto` CLI (`db`, `monitor`).
 
 - **Precedence**: real environment variable > `.env.dev`/`.env.prod` > `.env`. A file never overrides a value set by the shell or by code. `.env.dev` is read when `NODE_ENV` is unset or `development`, `.env.prod` for `production`/`prod`, no extra file otherwise.
 - **Main exports**: `loadEnvFiles({ cwd?, env?, bundledNodeEnv? }): EnvFilesResult` (`{ loaded, missing }` paths; safe to call repeatedly).

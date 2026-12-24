@@ -9,20 +9,24 @@ const {
 } = require('./fnCamelConvert');
 
 /**
- * Extract exported interface names from a TypeScript file
+ * Extract the names of the named `export interface` declarations of a TypeScript file.
+ * Uses the TypeScript parser, because the same words also occur in comments and strings.
  */
 function extractExportedInterfaces(filePath) {
+    const ts = require('typescript');
     try {
         const content = fs.readFileSync(filePath, 'utf8');
-        const interfaceRegex = /export\s+interface\s+(\w+)/g;
-        const interfaces = [];
-        let match;
-
-        while ((match = interfaceRegex.exec(content)) !== null) {
-            interfaces.push(match[1]);
-        }
-
-        return interfaces;
+        const source = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest);
+        return source.statements
+            .filter((statement) => {
+                if (!ts.isInterfaceDeclaration(statement)) return false;
+                const modifiers = (statement.modifiers ?? []).map((modifier) => modifier.kind);
+                return (
+                    modifiers.includes(ts.SyntaxKind.ExportKeyword) &&
+                    !modifiers.includes(ts.SyntaxKind.DefaultKeyword)
+                );
+            })
+            .map((statement) => statement.name.text);
     } catch (error) {
         console.warn(`Could not read file ${filePath}:`, error.message);
         return [];

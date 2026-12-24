@@ -184,6 +184,7 @@ export class PrismaSchemaAnalyzer {
             isOptional: !field.isRequired,
             fields: field.relation?.fields,
             references: field.relation?.references,
+            targetPrimaryKey: target?.primaryKey,
             onDelete: field.relation?.onDelete as PrismaRelationInfo['onDelete'],
             onUpdate: field.relation?.onUpdate as PrismaRelationInfo['onUpdate'],
         };

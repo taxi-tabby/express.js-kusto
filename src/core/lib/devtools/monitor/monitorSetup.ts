@@ -88,6 +88,28 @@ function safe<T>(fn: () => T, fallback: T): T {
     }
 }
 
+/** event-loop 지연을 재는 타이머의 주기(ms) */
+const LAG_RESOLUTION_MS = 20;
+/** Windows 의 타이머는 이 간격(ms)의 눈금에서만 깨어난다. */
+const WINDOWS_TIMER_TICK_MS = 15.625;
+
+/**
+ * 히스토그램(ns)에서 지연의 평균 · 최대(ms)를 구한다. 히스토그램은 지연이 아니라 표본 사이의 간격 전체를
+ * 담으므로, 막히지 않았을 때의 간격을 뺀다.
+ */
+export function eventLoopLag(
+    histogram: Pick<IntervalHistogram, 'mean' | 'max'>,
+    platform: NodeJS.Platform = process.platform,
+): { meanMs: number; maxMs: number } {
+    const idleMs =
+        platform === 'win32'
+            ? Math.ceil(LAG_RESOLUTION_MS / WINDOWS_TIMER_TICK_MS) * WINDOWS_TIMER_TICK_MS
+            : LAG_RESOLUTION_MS;
+    // 표본이 없으면 mean 은 NaN 이다.
+    const lagMs = (ns: number): number => round1(Math.max(0, (ns || 0) / 1e6 - idleMs));
+    return { meanMs: lagMs(histogram.mean), maxMs: lagMs(histogram.max) };
+}
+
 /** 전체 스냅샷 조립(producer). */
 export function buildSnapshot(ctx: MonitorContext): MonitorSnapshot {
     const mem = process.memoryUsage();
@@ -105,14 +127,9 @@ export function buildSnapshot(ctx: MonitorContext): MonitorSnapshot {
     lastCpu = process.cpuUsage();
     lastCpuAt = nowMs;
 
-    // event-loop lag: 활성화된 히스토그램에서 평균/최대(ns→ms) 후 리셋(인터벌 값).
-    let meanMs = 0;
-    let maxMs = 0;
-    if (elMonitor) {
-        meanMs = Number.isFinite(elMonitor.mean) ? elMonitor.mean / 1e6 : 0;
-        maxMs = Number.isFinite(elMonitor.max) ? elMonitor.max / 1e6 : 0;
-        elMonitor.reset();
-    }
+    // event-loop lag: 읽고 나면 리셋해 폴링 사이의 값만 남긴다.
+    const lag = elMonitor ? eventLoopLag(elMonitor) : { meanMs: 0, maxMs: 0 };
+    elMonitor?.reset();
 
     const readiness = safe(() => ctx.getReadiness(), { ready: false } as {
         ready: boolean;
@@ -151,7 +168,7 @@ export function buildSnapshot(ctx: MonitorContext): MonitorSnapshot {
                 external: mem.external,
             },
             cpuPercent,
-            eventLoopLag: { meanMs: round1(meanMs), maxMs: round1(maxMs) },
+            eventLoopLag: lag,
         },
         requests: MetricsCollector.instance().snapshot(),
         databases: buildDatabases(),
@@ -172,7 +189,7 @@ export function registerMonitor(app: Express, ctx: MonitorContext): void {
 
     // event-loop 지연 히스토그램 시작(1회).
     if (!elMonitor) {
-        elMonitor = monitorEventLoopDelay({ resolution: 20 });
+        elMonitor = monitorEventLoopDelay({ resolution: LAG_RESOLUTION_MS });
         elMonitor.enable();
     }
     // CPU 기준 표본 초기화.

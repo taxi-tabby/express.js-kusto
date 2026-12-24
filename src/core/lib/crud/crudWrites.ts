@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'util';
 import type { Request } from 'express';
 import { Validator } from '@lib/http/validation/validator';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
@@ -46,6 +47,8 @@ export async function runWrite(rt: CrudRuntime, write: PreparedWrite): Promise<a
 
 const isObject = (value: unknown): value is Record<string, any> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isSet = (value: unknown): boolean => value !== undefined && value !== null;
 
 const badRequest = (message: string, code: string, pointer: string): CrudClientError =>
     new CrudClientError(message, 400, code, { pointer });
@@ -218,6 +221,13 @@ interface RelationWrite {
     replacedWith?: unknown[];
 }
 
+/** 이을 행의 참조되는 열이 비어 있다. Prisma 는 말없이 null 을 저장한다. */
+const notLinkable = (name: string): CrudClientError =>
+    invalidRelationship(
+        `Relationship "${name}" cannot be linked because a referenced value is empty`,
+        name,
+    );
+
 const invalidRelationship = (message: string, name: string): CrudClientError =>
     new CrudClientError(message, 422, ERROR_CODES.INVALID_RELATIONSHIP, {
         pointer: `/data/relationships/${name}`,
@@ -287,9 +297,17 @@ function relationWrite(
     return { value: { connect: isList ? refs : refs[0] }, targets: ids };
 }
 
-/** 이 행이 가진 외래 키 필드들. 관계가 외래 키를 갖지 않으면 빈 배열. */
-const ownedKeys = (rt: CrudRuntime, name: string): string[] =>
-    rt.graph.relation(rt.modelName, name)?.relation?.fields ?? [];
+/** 이 모델의 행이 가진 외래 키 필드들. 관계가 외래 키를 갖지 않으면 빈 배열. */
+const ownedKeys = (rt: CrudRuntime, name: string, modelName: string = rt.modelName): string[] =>
+    rt.graph.relation(modelName, name)?.relation?.fields ?? [];
+
+/** 이 관계의 외래 키 중 같은 모델의 다른 관계도 함께 쓰는 것 */
+function sharedKeys(rt: CrudRuntime, name: string, modelName: string = rt.modelName): string[] {
+    const others = [...(rt.graph.fields(modelName)?.keys() ?? [])]
+        .filter((other) => other !== name)
+        .flatMap((other) => ownedKeys(rt, other, modelName));
+    return ownedKeys(rt, name, modelName).filter((key) => others.includes(key));
+}
 
 /** 같은 외래 키를 속성과 관계로 다르게 보냈으면 어느 쪽이 뜻인지 알 수 없다. */
 function assertSameTarget(
@@ -310,20 +328,23 @@ function assertSameTarget(
  * 관계를 비울 때 null 이 되는 외래 키. 복합 키는 한 열만 비어도 끊기므로, 필수 열과 다른 관계가 함께
  * 쓰는 열은 둔다 (남는 열이 없으면 함께 쓰는 열이라도 비운다).
  */
-function clearedKeys(rt: CrudRuntime, name: string): Record<string, null> {
-    const optional = ownedKeys(rt, name).filter(
-        (key) => rt.graph.field(rt.modelName, key)?.isNullable === true,
+function clearedKeys(
+    rt: CrudRuntime,
+    name: string,
+    modelName: string = rt.modelName,
+): Record<string, null> {
+    const optional = ownedKeys(rt, name, modelName).filter(
+        (key) => rt.graph.field(modelName, key)?.isNullable === true,
     );
-    const others = [...(rt.graph.fields(rt.modelName)?.keys() ?? [])]
-        .filter((other) => other !== name)
-        .flatMap((other) => ownedKeys(rt, other));
-    const own = optional.filter((key) => !others.includes(key));
+    const shared = sharedKeys(rt, name, modelName);
+    const own = optional.filter((key) => !shared.includes(key));
     return Object.fromEntries((own.length > 0 ? own : optional).map((key) => [key, null] as const));
 }
 
 /**
  * 엔진이 만든 관계 쓰기를 외래 키로 바꿔야 하는가. Prisma 는 한 번의 쓰기에 외래 키 필드와, 외래 키를
- * 이 행이 갖는 관계의 쓰기를 섞어 받지 않는다. 또 `disconnect` 는 나눠 쓰는 열까지 모두 비운다.
+ * 이 행이 갖는 관계의 쓰기를 섞어 받지 않는다. 또 `disconnect` 는 나눠 쓰는 열까지 모두 비우고,
+ * `connect` 는 다른 관계와 나눠 쓰는 열이나 대상의 빈 값을 확인하지 않는다.
  */
 function needsForeignKeys(
     rt: CrudRuntime,
@@ -335,13 +356,30 @@ function needsForeignKeys(
     );
     if (owning.length === 0) return false;
     const names = [...(rt.graph.fields(rt.modelName)?.keys() ?? [])];
-    return (
-        names.some((name) => ownedKeys(rt, name).some((key) => data[key] !== undefined)) ||
-        owning.some(([name, { value }]) => {
-            const cleared = Object.keys(clearedKeys(rt, name)).length;
-            return value.disconnect && cleared < ownedKeys(rt, name).length;
-        })
+    if (names.some((name) => ownedKeys(rt, name).some((key) => data[key] !== undefined))) {
+        return true;
+    }
+    const clearsPart = owning.some(([name, { value }]) => {
+        const cleared = Object.keys(clearedKeys(rt, name)).length;
+        return value.disconnect && cleared < ownedKeys(rt, name).length;
+    });
+    if (clearsPart) return true;
+    // 훅이 직접 적은 중첩 쓰기는 외래 키 필드와 섞을 수 없으므로 모두 Prisma 에 맡긴다.
+    const nestedByHook = names.some(
+        (name) =>
+            isObject(data[name]) &&
+            data[name] !== writes.get(name)?.value &&
+            ownedKeys(rt, name).length > 0,
     );
+    if (nestedByHook) return false;
+    return owning.some(([name]) => {
+        const relation = rt.graph.relation(rt.modelName, name);
+        const references = relation?.relation?.references ?? [];
+        return (
+            sharedKeys(rt, name).length > 0 ||
+            references.some((key) => rt.graph.field(relation?.type ?? '', key)?.isNullable)
+        );
+    });
 }
 
 /**
@@ -399,7 +437,11 @@ async function unifyForeignKeys(
             (key) => data[key] !== undefined && data[key] !== attributes[key],
         );
         if (byHook.length === columns.length) continue;
-        if (byHook.some((key) => String(data[key]) !== String(foreignKey[key]))) {
+        if (Object.values(foreignKey).some((part) => part === null) && value.connect) {
+            throw notLinkable(name);
+        }
+        if (!value.connect) byHook.forEach((key) => delete foreignKey[key]);
+        else if (byHook.some((key) => String(data[key]) !== String(foreignKey[key]))) {
             throw invalidRelationship(`Relationship "${name}" refers to an unknown resource`, name);
         }
         if (value.connect && rt.graph.opposite(rt.modelName, name)?.isList === false) {
@@ -475,24 +517,82 @@ function currentHolders(
     return [{ [opposite.name]: { is: rt.whereId(id) } }];
 }
 
-/** 반대편이 외래 키를 가진 1:1 관계를 비울 때, 보이지 않는 행과의 연결은 목록처럼 그대로 둔다. */
-function keepHiddenLink(
-    rt: CrudRuntime,
-    name: string,
-    write: RelationWrite,
-    scope: Where | undefined,
-): RelationWrite {
-    const relation = rt.graph.relation(rt.modelName, name);
-    if (!scope || !relation || write.value.disconnect !== true) return write;
-    if (ownedKeys(rt, name).length > 0) return write;
-    if (!rt.graph.sameModel(relation.type, rt.modelName)) return write;
-    return { ...write, value: { disconnect: scope } };
+/** 목록에 없는 행. SQL 의 NOT IN 은 NULL 인 행을 고르지 않는데 `primaryKey` 옵션의 필드는 비어 있을 수 있다. */
+const notListed = (rt: CrudRuntime, modelName: string, key: string, ids: unknown[]): Where =>
+    rt.graph.field(modelName, key)?.isNullable
+        ? { OR: [{ [key]: null }, { [key]: { notIn: ids } }] }
+        : { [key]: { notIn: ids } };
+
+/** 관계 하나를 Prisma 의 `set`·`disconnect` 대신 엔진이 떼어낸다. `value` 는 이어서 저장할 조각이다. */
+interface Detach {
+    task: Task;
+    value: Record<string, any> | undefined;
 }
 
 /**
- * `scope` 가 있을 때 같은 모델의 목록을 바꾸는 Prisma 조각. `set` 은 요청에 없는 행을 모두 떼어내는데,
- * 요청자가 볼 수 없는(`scope` 밖의) 행은 뺀 것이 아니라 모르는 것이므로 이어진 채로 둔다.
- * 저장과 같은 트랜잭션에서 볼 수 있는 행만 읽고, 떼어낼 때도 `scope` 를 다시 건다.
+ * 외래 키를 가진 자식을 떼어내는 쓰기. Prisma 에 맡기면 나눠 쓰는 열까지 비우거나(복합 키),
+ * 모르는 id 와 보이지 않는 행도 말없이 떼어내거나(같은 모델), 이어진 것이 없어도 실패한다(1:1).
+ * 이 세 경우가 아니면 undefined.
+ *
+ * `scope` 밖의 행은 요청자가 뺀 것이 아니라 모르는 것이므로 이어진 채로 둔다.
+ */
+function detachChildren(
+    rt: CrudRuntime,
+    id: unknown,
+    name: string,
+    { value, targets = [], replacedWith }: RelationWrite,
+    scope: Where | undefined,
+): Detach | undefined {
+    const relation = rt.graph.relation(rt.modelName, name);
+    const opposite = rt.graph.opposite(rt.modelName, name);
+    const key = relation && rt.linkKey(relation.type);
+    if (!relation || !opposite || !key) return undefined;
+    const { type } = relation;
+    const owned = ownedKeys(rt, opposite.name, type);
+    if (owned.length === 0) return undefined;
+
+    const within = rt.graph.sameModel(type, rt.modelName) ? scope : undefined;
+    const cleared = clearedKeys(rt, opposite.name, type);
+    const clearsPart = owned.length > 1 && Object.keys(cleared).length < owned.length;
+    const clearsOne = !relation.isList && value.disconnect;
+    const replacesSelf = replacedWith && hasUnseenRows(rt, type, scope);
+    if (!clearsPart && !clearsOne && !replacesSelf) return undefined;
+    if (value.connect && relation.isList) return undefined;
+
+    const chosen: Where[] =
+        value.disconnect === true
+            ? []
+            : [value.disconnect ? { [key]: { in: targets } } : notListed(rt, type, key, targets)];
+    const where = {
+        [opposite.name]: { is: rt.whereId(id) },
+        AND: [...chosen, ...(within ? [within] : [])],
+    };
+    return {
+        async task(tx) {
+            if (Object.keys(cleared).length > 0) {
+                await tx[type].updateMany({ where, data: cleared });
+            } else if ((await tx[type].count({ where })) > 0) {
+                throw new CrudClientError(
+                    `Relationship "${name}" cannot be removed because the related resource requires it`,
+                    422,
+                    ERROR_CODES.RELATIONSHIP_VIOLATION,
+                    { pointer: `/data/relationships/${name}` },
+                );
+            }
+        },
+        value: replacedWith ? { connect: value.set } : value.connect ? value : undefined,
+    };
+}
+
+/** 같은 모델의 목록에 요청자가 모르는 행이 있을 수 있는가: `scope` 밖이거나, `primaryKey` 가 비어 있거나 */
+const hasUnseenRows = (rt: CrudRuntime, modelName: string, scope: Where | undefined): boolean =>
+    rt.graph.sameModel(modelName, rt.modelName) &&
+    (scope !== undefined || rt.graph.field(rt.modelName, rt.primaryKey)?.isNullable === true);
+
+/**
+ * 같은 모델의 다대다 목록을 바꾸는 Prisma 조각. `set` 은 요청에 없는 행을 모두 떼어내므로, 저장과 같은
+ * 트랜잭션에서 볼 수 있는 행만 읽어 떼어내고, 떼어낼 때도 `scope` 를 다시 건다. 뺄 행은 DB 가 고른다 —
+ * 파서가 만든 값과 드라이버가 준 값은 같은 키라도 타입이나 표기가 다를 수 있다.
  */
 async function replaceVisible(
     rt: CrudRuntime,
@@ -500,32 +600,21 @@ async function replaceVisible(
     id: unknown,
     name: string,
     ids: unknown[],
-    scope: Where,
+    scope: Where = {},
 ): Promise<Record<string, any>> {
-    const { primaryKey } = rt;
+    const { primaryKey, modelName } = rt;
     // `primaryKey` 옵션의 필드는 비어 있을 수 있으므로, 떼어낼 행은 되도록 스키마의 키로 가리킨다.
-    const schemaKeys = rt.graph.primaryKeys(rt.modelName);
+    const schemaKeys = rt.graph.primaryKeys(modelName);
     const key = schemaKeys.length === 1 ? (schemaKeys[0] ?? primaryKey) : primaryKey;
-    const row = await tx[rt.modelName].findFirst({
+    const removed = { AND: [notListed(rt, modelName, primaryKey, ids), scope] };
+    const row = await tx[modelName].findFirst({
         where: rt.whereId(id),
-        select: { [name]: { where: scope, select: { [key]: true, [primaryKey]: true } } },
+        select: { [name]: { where: removed, select: { [key]: true } } },
     });
-    const kept = new Set(ids);
-    const removed = (row?.[name] ?? []).filter((item: any) => !kept.has(item[primaryKey]));
     return {
         connect: ids.map((item) => ({ [primaryKey]: item })),
-        disconnect: removed.map((item: any) => ({ [key]: item[key], AND: [scope] })),
+        disconnect: (row?.[name] ?? []).map((item: any) => ({ [key]: item[key], AND: [scope] })),
     };
-}
-
-/** 클라이언트가 속성으로 보낸, 같은 모델을 가리키는 외래 키 */
-function sentSelfReferences(rt: CrudRuntime, clientFields: ReadonlySet<string>) {
-    return [...(rt.graph.fields(rt.modelName) ?? [])].flatMap(([name, field]) => {
-        const { fields: keys = [], references = [] } = field.relation ?? {};
-        const sent = keys.find((key) => clientFields.has(key));
-        if (sent === undefined || !rt.graph.sameModel(field.type, rt.modelName)) return [];
-        return [{ name, keys, references, sent }];
-    });
 }
 
 const unknownReference = (attribute: string): CrudClientError =>
@@ -536,53 +625,140 @@ const unknownReference = (attribute: string): CrudClientError =>
         { pointer: `/data/attributes/${attribute}` },
     );
 
-/**
- * 외래 키 위반(P2003)이 같은 모델의 없는 행 때문이면, 범위 밖의 행을 보냈을 때와 같은 오류로 바꾼다.
- * 다른 외래 키 때문이면 원래 오류를 둔다. 복합 키의 일부만 보냈으면 나머지는 저장 직전 행
- * (`before`)의 값이고, 그래도 다 알 수 없으면 원래 오류를 드러내지 않는 쪽을 택한다.
- */
-async function explainReference(
+/** 클라이언트가 정한 필드와, 그 값이 없는 행을 가리킬 때의 오류 */
+type SentFields = ReadonlyMap<string, () => CrudClientError>;
+
+/** 속성으로 보냈거나, 훅이 바꾸지 않은 관계가 정하는 필드 */
+function sentFields(
     rt: CrudRuntime,
-    error: any,
+    attributes: Record<string, any>,
+    writes: ReadonlyMap<string, RelationWrite>,
     data: Record<string, any>,
-    scope: Where | undefined,
-    clientFields: ReadonlySet<string>,
-    before?: Record<string, any> | null,
-): Promise<unknown> {
-    if (error?.code !== 'P2003' || !scope) return error;
-    for (const { keys, references, sent } of sentSelfReferences(rt, clientFields)) {
-        const valueOf = (key: string) => (data[key] === undefined ? before?.[key] : data[key]);
-        const row = Object.fromEntries(keys.map((key) => [key, valueOf(key)] as const));
-        if (keys.some((key) => row[key] === null)) continue;
-        if (keys.some((key) => row[key] === undefined)) return unknownReference(sent);
-        const target = Object.fromEntries(
-            keys.map((key, index) => [references[index], row[key]] as const),
-        );
-        if (!(await rt.model.findFirst({ where: { AND: [target, scope] } }))) {
-            return unknownReference(sent);
+): SentFields {
+    const sent = new Map<string, () => CrudClientError>();
+    for (const [name, { value }] of writes) {
+        if (data[name] !== value) continue;
+        for (const key of ownedKeys(rt, name)) {
+            if (data[key] !== undefined && data[key] !== attributes[key]) continue;
+            sent.set(key, () =>
+                invalidRelationship(`Relationship "${name}" refers to an unknown resource`, name),
+            );
         }
     }
-    return error;
+    for (const name of Object.keys(attributes)) {
+        if (!writes.has(name)) sent.set(name, () => unknownReference(name));
+    }
+    return sent;
+}
+
+/** 저장할 외래 키 중 클라이언트가 정한, 같은 모델을 가리키는 것 */
+interface SelfReference {
+    name: string;
+    /** 가리킬 행. 훅의 중첩 쓰기가 정해 값을 알 수 없으면 undefined. */
+    target: Record<string, any> | undefined;
+    unknown: () => CrudClientError;
+}
+
+/**
+ * 비어 있거나 바뀌지 않는 참조는 뺀다. 복합 키의 일부만 보냈으면 나머지는 지금 행(`before`)의 값이다.
+ */
+function sentSelfReferences(
+    rt: CrudRuntime,
+    data: Record<string, any>,
+    sent: SentFields,
+    before?: Record<string, any> | null,
+): SelfReference[] {
+    const fields = [...(rt.graph.fields(rt.modelName) ?? [])];
+    const isNested = (key: string) =>
+        fields.some(([name]) => isObject(data[name]) && ownedKeys(rt, name).includes(key));
+    return fields.flatMap(([name, field]): SelfReference[] => {
+        const { fields: keys = [], references = [] } = field.relation ?? {};
+        const unknown = keys.map((key) => sent.get(key)).find((error) => error !== undefined);
+        if (!unknown || !rt.graph.sameModel(field.type, rt.modelName)) return [];
+
+        const values = keys.map((key) => {
+            if (data[key] !== undefined) return data[key];
+            return isNested(key) ? undefined : before?.[key];
+        });
+        if (values.includes(null)) return [];
+        if (values.includes(undefined)) return [{ name, target: undefined, unknown }];
+        const isUnchanged = keys.every(
+            (key, index) => isSet(before?.[key]) && String(before?.[key]) === String(values[index]),
+        );
+        if (isUnchanged) return [];
+        const target = Object.fromEntries(
+            references.map((reference, index) => [reference, values[index]] as const),
+        );
+        return [{ name, target, unknown }];
+    });
+}
+
+/**
+ * 같은 모델을 가리키는 외래 키의 대상이 `scope` 안에 있는지 저장하기 전에 확인한다. 저장이 먼저 실패하면
+ * 그 오류(중복, 없는 관계 대상)가 범위 밖의 행이 있는지 드러낸다. 저장할 행 자신을 가리키는 것은 둔다.
+ */
+async function assertReferencesInScope(
+    rt: CrudRuntime,
+    tx: any,
+    data: Record<string, any>,
+    references: SelfReference[],
+    scope: Where,
+    before?: Record<string, any> | null,
+): Promise<void> {
+    for (const { target, unknown } of references) {
+        if (!target) continue;
+        const isItself = Object.entries(target).every(([key, value]) => {
+            const own = data[key] === undefined ? before?.[key] : data[key];
+            return own !== undefined && String(own) === String(value);
+        });
+        if (isItself) continue;
+        if (!(await tx[rt.modelName].findFirst({ where: { AND: [target, scope] } }))) {
+            throw unknown();
+        }
+    }
+}
+
+/**
+ * 외래 키 위반(P2003)이 저장 전에 확인하지 못한 같은 모델의 행 때문일 수 있으면, 범위 밖의 행을
+ * 보냈을 때와 같은 오류로 바꾼다. 값을 아는 참조는 이미 확인했으므로 그것 때문이 아니다.
+ */
+function explainReference(error: any, references: SelfReference[]): unknown {
+    if (error?.code !== 'P2003') return error;
+    return references.find(({ target }) => !target)?.unknown() ?? error;
+}
+
+/** 저장한 행을 가리키는 조건. `primaryKey` 옵션의 필드는 비어 있을 수 있어 스키마의 키를 먼저 쓴다. */
+function storedRow(rt: CrudRuntime, row: any): Where {
+    const isKnown = (key: string) => isSet(row?.[key]);
+    for (const keys of [rt.graph.primaryKeys(rt.modelName), [rt.primaryKey]]) {
+        if (keys.length > 0 && keys.every(isKnown)) {
+            return Object.fromEntries(keys.map((key) => [key, row[key]] as const));
+        }
+    }
+    throw new Error(`Cannot identify the stored ${rt.modelName} to check its scope`);
 }
 
 /**
  * 저장한 행이 여전히 `scope` 안인지 같은 트랜잭션에서 확인하고, 아니면 던져서 되돌린다.
  * 저장 전에는 알 수 없다: 범위를 정하는 값은 속성 · 관계 · 훅 어느 쪽으로도 들어오고, `scope` 는
- * 임의의 where 다. 같은 모델을 가리키는 외래 키를 속성으로 보냈다면 그 대상도 범위 안이어야 한다.
+ * 임의의 where 다. 클라이언트가 정한, 같은 모델을 가리키는 외래 키의 대상도 범위 안이어야 한다.
  */
 async function assertStoredInScope(
     rt: CrudRuntime,
     tx: any,
     row: any,
     scope: Where,
-    clientFields: ReadonlySet<string>,
+    references: SelfReference[],
 ): Promise<void> {
+    const stored = storedRow(rt, row);
     const within = (condition: Where): Promise<any> =>
-        tx[rt.modelName].findFirst({ where: rt.whereId(row[rt.primaryKey], condition) });
+        tx[rt.modelName].findFirst({ where: { AND: [stored, condition] } });
     // 외래 키가 먼저다: 없는 대상은 저장할 때 이미 거부되므로, 403 이 앞서면 둘이 구별된다.
-    for (const { name, keys, sent } of sentSelfReferences(rt, clientFields)) {
+    for (const { name, target, unknown } of references) {
+        if (target) continue; // 저장하기 전에 확인했다.
+        const keys = ownedKeys(rt, name);
         if (keys.some((key) => row[key] === null)) continue;
-        if (!(await within({ [name]: { is: scope } }))) throw unknownReference(sent);
+        if (!(await within({ [name]: { is: scope } }))) throw unknown();
     }
     if (!(await within(scope))) {
         throw new CrudClientError(
@@ -591,6 +767,26 @@ async function assertStoredInScope(
             ERROR_CODES.OPERATION_NOT_ALLOWED,
             { pointer: '/data' },
         );
+    }
+}
+
+/** 이 행의 열을 가리키는 자식을 이었는데 그 열이 비어 있으면 자식의 외래 키가 지워진다. */
+const linksByNullable = (rt: CrudRuntime, name: string): string[] => {
+    const relation = rt.graph.relation(rt.modelName, name);
+    const opposite = rt.graph.opposite(rt.modelName, name);
+    const { references = [] } =
+        rt.graph.relation(relation?.type ?? '', opposite?.name ?? '')?.relation ?? {};
+    return references.filter((key) => rt.graph.field(rt.modelName, key)?.isNullable);
+};
+
+function assertLinkable(
+    rt: CrudRuntime,
+    row: any,
+    writes: ReadonlyMap<string, RelationWrite>,
+): void {
+    for (const [name, { value, targets = [] }] of writes) {
+        if (value.disconnect || targets.length === 0) continue;
+        if (linksByNullable(rt, name).some((key) => row?.[key] === null)) throw notLinkable(name);
     }
 }
 
@@ -614,10 +810,7 @@ function softReplace(
     if (!field || !relation || !foreignKey || !graph.field(relation.type, field)) return undefined;
     const childKey = rt.linkKey(relation.type);
     if (childKey === undefined) return undefined;
-    // SQL 의 NOT IN 은 NULL 인 행을 고르지 않는다. `primaryKey` 옵션의 필드는 비어 있을 수 있다.
-    const dropped: Where = graph.field(relation.type, childKey)?.isNullable
-        ? { OR: [{ [childKey]: null }, { [childKey]: { notIn: ids } }] }
-        : { [childKey]: { notIn: ids } };
+    const dropped = notListed(rt, relation.type, childKey, ids);
 
     return async (tx) => {
         let parent = id;
@@ -652,6 +845,42 @@ const hook = async (rt: CrudRuntime, name: string, value: any, req: Request): Pr
     return result && typeof result === 'object' ? result : value;
 };
 
+/** 훅에 줄 관계 쓰기의 사본. id 는 그대로 둔다 (파서가 만든 객체일 수 있다). */
+const copyWrite = (value: Record<string, any>): Record<string, any> =>
+    Object.fromEntries(
+        Object.entries(value).map(([action, refs]) => {
+            if (Array.isArray(refs)) return [action, refs.map((item) => ({ ...item }))] as const;
+            return [action, isObject(refs) ? { ...refs } : refs] as const;
+        }),
+    );
+
+/**
+ * 저장 전 훅. 관계 쓰기는 사본을 주고, 돌아온 내용이 같으면 엔진이 만든 것으로 되돌린다 — 훅이 깊은
+ * 복사를 돌려줘도 보호가 남고, 제자리에서 고쳐도 훅이 바꾼 것으로 안다.
+ */
+async function beforeWrite(
+    rt: CrudRuntime,
+    name: string,
+    data: Record<string, any>,
+    writes: ReadonlyMap<string, RelationWrite>,
+    req: Request,
+): Promise<Record<string, any>> {
+    const given = { ...data };
+    for (const [relation, { value }] of writes) given[relation] = copyWrite(value);
+    const result = { ...(await hook(rt, name, given, req)) };
+    for (const [relation, { value }] of writes) {
+        if (isDeepStrictEqual(result[relation], value)) result[relation] = value;
+    }
+    return result;
+}
+
+/** 훅이 바꾸거나 빼지 않은 관계 쓰기 */
+const untouched = (
+    writes: ReadonlyMap<string, RelationWrite>,
+    data: Record<string, any>,
+): ReadonlyMap<string, RelationWrite> =>
+    new Map([...writes].filter(([name, { value }]) => data[name] === value));
+
 const linkagesOf = (relationships: Record<string, any> | null | undefined) =>
     Object.entries(relationships ?? {}).flatMap(([name, relationship]) => {
         if (!isObject(relationship)) {
@@ -672,72 +901,113 @@ async function prepareUpdateData(
     inBatch: boolean,
 ): Promise<PreparedWrite> {
     const scope = await rt.scope(req);
-    await rt.assertReachable(id, scope, 'alive');
-    const clientFields = new Set(Object.keys(attributes));
+    const isReachable = await rt.assertReachable(id, scope, 'alive', inBatch);
     let data = { ...attributes };
     const writes = new Map<string, RelationWrite>();
     for (const [name, linkage] of linkages) {
         assertAllowed(rt, name, `/data/relationships/${name}`);
-        const parsed = relationWrite(rt, name, linkage, change);
-        if (!parsed) continue;
-        const write = keepHiddenLink(rt, name, parsed, scope);
-        if (!inBatch) await assertTargetsInScope(rt, rt.client, name, write, scope, id);
+        const write = relationWrite(rt, name, linkage, change);
+        if (!write) continue;
+        if (!inBatch) {
+            await assertTargetsInScope(rt, rt.client, name, write, scope, id);
+            await assertSameKey(rt, rt.client, name, write, id);
+        }
         writes.set(name, write);
         data[name] = write.value;
     }
-    data = await hook(rt, 'beforeUpdate', data, req);
+    if (isReachable) data = await beforeWrite(rt, 'beforeUpdate', data, writes, req);
+    const sent = sentFields(rt, attributes, writes, data);
+    const engineWrites = untouched(writes, data);
 
     const tasks: Task[] = [];
     writes.forEach((write, name) => {
         // 훅이 이 관계를 바꿨거나 뺐다면 훅의 뜻을 따른다.
+        if (data[name] !== write.value) return;
         const { replacedWith: ids } = write;
-        if (!ids || data[name] !== write.value) return;
-        const target = rt.graph.relation(rt.modelName, name)?.type;
-        const within = target && rt.graph.sameModel(target, rt.modelName) ? scope : undefined;
-        const task = softReplace(rt, id, name, ids, within);
-        if (task) {
-            tasks.push(task);
+        const target = rt.graph.relation(rt.modelName, name)?.type ?? '';
+        const within = rt.graph.sameModel(target, rt.modelName) ? scope : undefined;
+        const softTask = ids && softReplace(rt, id, name, ids, within);
+        if (softTask) {
+            tasks.push(softTask);
             data = { ...data, [name]: { connect: write.value.set } };
-        } else if (within) {
+            return;
+        }
+        const detach = detachChildren(rt, id, name, write, scope);
+        if (detach) {
+            tasks.push(detach.task);
+            data = { ...data, [name]: detach.value };
+        } else if (ids && hasUnseenRows(rt, target, scope)) {
             tasks.push(async (tx) => {
                 data = { ...data, [name]: await replaceVisible(rt, tx, id, name, ids, within) };
             });
         }
     });
 
-    let before: Record<string, any> | null | undefined;
+    let references: SelfReference[] = [];
     return {
         needsTransaction:
-            tasks.length > 0 || scope !== undefined || needsForeignKeys(rt, data, writes),
+            tasks.length > 0 ||
+            scope !== undefined ||
+            needsForeignKeys(rt, data, writes) ||
+            [...engineWrites.keys()].some((name) => linksByNullable(rt, name).length > 0),
         async execute(tx) {
+            if (!isReachable) throw rt.notFound();
+            // 범위 밖의 행도 없는 행도 저장할 때 같은 곳에서 멈춘다 (앞선 작업이 만든 행일 수 있다).
+            const before =
+                scope && (await tx[rt.modelName].findFirst({ where: rt.whereId(id, scope) }));
+            if (scope && !before) throw rt.notFound();
             for (const [name, write] of writes) {
                 await assertTargetsInScope(rt, tx, name, write, scope, id);
             }
+            for (const [name, write] of engineWrites) await assertSameKey(rt, tx, name, write, id);
             for (const task of tasks) await task(tx);
             data = await unifyForeignKeys(rt, tx, data, writes, attributes, id);
-            // 실패를 설명할 때는 트랜잭션이 (`/atomic` 의 앞선 작업까지) 되돌려져 있어 지금 읽어 둔다.
-            const partial = sentSelfReferences(rt, clientFields).some(({ keys }) =>
-                keys.some((key) => data[key] === undefined),
-            );
-            if (scope && partial) {
-                before = await tx[rt.modelName].findFirst({ where: rt.whereId(id, scope) });
+            if (scope) {
+                references = sentSelfReferences(rt, data, sent, before);
+                await assertReferencesInScope(rt, tx, data, references, scope, before);
             }
+            // 목록을 먼저 떼어내면 그 관계에 건 scope 에서 이 행이 잠시 빠질 수 있다. 범위는 이 트랜잭션의
+            // 처음에 확인했고 저장한 뒤에 다시 확인한다.
             const row = await tx[rt.modelName].update({
-                where: rt.whereId(id, scope, rt.aliveCondition),
+                where: rt.whereId(id, tasks.length > 0 ? undefined : scope, rt.aliveCondition),
                 data,
                 ...(include && { include }),
             });
-            if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
+            assertLinkable(rt, row, engineWrites);
+            if (scope) await assertStoredInScope(rt, tx, row, scope, references);
             return row;
         },
-        explain: async (error) =>
-            rt.explainMiss(
-                await explainReference(rt, error, data, scope, clientFields, before),
-                id,
-                scope,
-            ),
+        explain: (error) => rt.explainMiss(explainReference(error, references), id, scope),
         after: (result) => hook(rt, 'afterUpdate', result, req),
     };
+}
+
+/**
+ * 외래 키에 이 리소스의 id 가 들어 있는 관계. 속성으로 id 를 바꿀 수 없듯이 관계로도 바꿀 수 없다.
+ * 같은 id 인지는 DB 가 판단한다 (UUID 의 대소문자 등). 없는 행은 저장할 때 404 가 된다.
+ */
+async function assertSameKey(
+    rt: CrudRuntime,
+    client: any,
+    name: string,
+    { value }: RelationWrite,
+    id: unknown,
+): Promise<void> {
+    const { type = '', relation } = rt.graph.relation(rt.modelName, name) ?? {};
+    const position = relation?.fields.indexOf(rt.primaryKey) ?? -1;
+    if (position < 0) return;
+    const find = (...conditions: Where[]): Promise<any> =>
+        client[rt.modelName].findFirst({ where: rt.whereId(id, ...conditions) });
+    const cleared = Object.keys(clearedKeys(rt, name));
+    let isSame = cleared.length > 0 && !cleared.includes(rt.primaryKey);
+    if (value.connect) {
+        const target = await client[type].findFirst({ where: value.connect });
+        const key = target?.[relation?.references[position] ?? ''];
+        isSame = isSet(key) && Boolean(await find({ [rt.primaryKey]: key }));
+    }
+    if (!isSame && (await find())) {
+        throw invalidRelationship(`Relationship "${name}" cannot be changed`, name);
+    }
 }
 
 export async function prepareCreate(
@@ -775,7 +1045,6 @@ export async function prepareCreate(
                 : resource.id;
     }
     const scope = await rt.scope(req);
-    const clientFields = new Set(Object.keys(data));
     const writes = new Map<string, RelationWrite>();
     for (const [name, linkage] of linkagesOf(resource.relationships)) {
         assertAllowed(rt, name, `/data/relationships/${name}`);
@@ -789,20 +1058,31 @@ export async function prepareCreate(
         data[name] = write.value;
     }
     const attributes = { ...data };
-    data = await hook(rt, 'beforeCreate', data, req);
+    data = await beforeWrite(rt, 'beforeCreate', data, writes, req);
+    const sent = sentFields(rt, attributes, writes, data);
+    const engineWrites = untouched(writes, data);
 
+    let references: SelfReference[] = [];
     return {
-        needsTransaction: scope !== undefined || needsForeignKeys(rt, data, writes),
+        needsTransaction:
+            scope !== undefined ||
+            needsForeignKeys(rt, data, writes) ||
+            [...engineWrites.keys()].some((name) => linksByNullable(rt, name).length > 0),
         async execute(tx) {
             for (const [name, write] of writes) {
                 await assertTargetsInScope(rt, tx, name, write, scope);
             }
             data = await unifyForeignKeys(rt, tx, data, writes, attributes);
+            if (scope) {
+                references = sentSelfReferences(rt, data, sent);
+                await assertReferencesInScope(rt, tx, data, references, scope);
+            }
             const row = await tx[rt.modelName].create({ data, ...(include && { include }) });
-            if (scope) await assertStoredInScope(rt, tx, row, scope, clientFields);
+            assertLinkable(rt, row, engineWrites);
+            if (scope) await assertStoredInScope(rt, tx, row, scope, references);
             return row;
         },
-        explain: (error) => explainReference(rt, error, data, scope, clientFields),
+        explain: async (error) => explainReference(error, references),
         after: (result) => hook(rt, 'afterCreate', result, req),
     };
 }
@@ -857,18 +1137,24 @@ export async function prepareRelationChange(
     return prepareUpdateData(rt, req, id, {}, [[name, linkage]], change, undefined, inBatch);
 }
 
-export async function prepareDestroy(rt: CrudRuntime, req: Request): Promise<PreparedWrite> {
+export async function prepareDestroy(
+    rt: CrudRuntime,
+    req: Request,
+    inBatch = false,
+): Promise<PreparedWrite> {
     const id = rt.idFrom(req);
     const scope = await rt.scope(req);
-    await rt.assertReachable(id, scope, 'alive');
-    await rt.options.hooks?.beforeDestroy?.(id, req);
+    const isReachable = await rt.assertReachable(id, scope, 'alive', inBatch);
+    if (isReachable) await rt.options.hooks?.beforeDestroy?.(id, req);
     const where = rt.whereId(id, scope, rt.aliveCondition);
     return {
         needsTransaction: false,
-        execute: (tx) =>
-            rt.softDeleteField
+        async execute(tx) {
+            if (!isReachable) throw rt.notFound();
+            return rt.softDeleteField
                 ? tx[rt.modelName].update({ where, data: { [rt.softDeleteField]: new Date() } })
-                : tx[rt.modelName].delete({ where }),
+                : tx[rt.modelName].delete({ where });
+        },
         explain: (error) => rt.explainMiss(error, id, scope),
         async after(result) {
             await rt.options.hooks?.afterDestroy?.(id, req);

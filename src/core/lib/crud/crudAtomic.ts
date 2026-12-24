@@ -173,7 +173,7 @@ function prepare(
     }
     if (operation.action === 'create') return prepareCreate(rt, req, undefined, true);
     if (operation.action === 'update') return prepareUpdate(rt, req, undefined, true);
-    return prepareDestroy(rt, req);
+    return prepareDestroy(rt, req, true);
 }
 
 /**

@@ -19,6 +19,7 @@ model User {
   comments  Comment[]
   folders   Folder[]
   papers    Paper[]
+  badge     Badge?
 }
 
 model Post {
@@ -110,4 +111,38 @@ model Paper {
 
   @@unique([tenant, no])
   @@unique([groupId, no])
+}
+
+// 드라이버 값(bigint)과 파서 값(number)이 다른 키 검증용
+model Ledger {
+  id       BigInt   @id
+  owner    String
+  parentId BigInt?
+  parent   Ledger?  @relation("LedgerTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children Ledger[] @relation("LedgerTree")
+}
+
+// 기본 키가 외래 키이고 상대에게 필수인 1:1 관계 검증용
+model Badge {
+  userId String @id
+  label  String
+  user   User   @relation(fields: [userId], references: [id])
+}
+
+// 기본 키가 선택 복합 외래 키의 일부인 관계 검증용
+model Draft {
+  id        String        @id
+  currentNo Int?
+  current   DraftVersion? @relation("CurrentVersion", fields: [id, currentNo], references: [draftId, no], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([id, currentNo])
+}
+
+model DraftVersion {
+  id      String @id
+  draftId String
+  no      Int
+  draft   Draft? @relation("CurrentVersion")
+
+  @@unique([draftId, no])
 }

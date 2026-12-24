@@ -404,23 +404,27 @@ export class CrudRuntime {
     /**
      * before 훅을 부르기 전에, 요청자가 손댈 수 없는 행이면 거부한다 — 훅이 파일 삭제나 외부 호출을
      * 할 수 있다. 저장은 같은 조건을 다시 걸므로 이 검사와 저장 사이의 변화도 안전하다.
-     * 아예 없는 행은 통과시킨다: `/atomic` 의 앞선 작업이 만들 행일 수 있다.
+     *
+     * `/atomic` 은 없는 행도 범위 밖의 행도 여기서 거부하지 않는다. 앞선 작업이 만들 행일 수 있고, 하나만
+     * 거부하면 뒤따르는 오류와의 순서로 존재가 드러난다. 저장할 때 둘 다 404 다.
+     *
+     * @returns before 훅을 불러도 되는가 (`/atomic` 에서 범위 밖의 행이면 false)
      */
     async assertReachable(
         id: unknown,
         scope: Where | undefined,
         wanted: 'alive' | 'deleted',
-    ): Promise<void> {
+        inBatch = false,
+    ): Promise<boolean> {
         const field = this.softDeleteField;
-        if (!scope && !field) return;
-        const row = await this.model.findFirst({ where: this.whereId(id) });
-        if (!row) return;
-        if (scope && !(await this.model.findFirst({ where: this.whereId(id, scope) }))) {
-            throw this.notFound();
-        }
-        if (!field) return;
+        if (!scope && !field) return true;
+        const row = await this.model.findFirst({ where: this.whereId(id, scope) });
+        if (!row && !inBatch) throw this.notFound();
+        if (!row) return !(await this.model.findFirst({ where: this.whereId(id) }));
+        if (!field) return true;
         if (wanted === 'alive' && row[field]) throw this.deleted();
         if (wanted === 'deleted' && !row[field]) throw this.alreadyActive();
+        return true;
     }
 
     /**

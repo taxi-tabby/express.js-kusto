@@ -36,6 +36,21 @@ export function publicDetail(status: number): string {
 const IMPLEMENTATION = getImplementationString();
 
 /**
+ * 던져진 값의 `message` 를 문자열로. 검증 라이브러리 등은 배열이나 객체를 싣기도 하는데, 그대로 두면
+ * 아래의 마스킹(`.replace`)이 던져 에러 처리기 자신이 죽고 Express 의 HTML 페이지가 나간다.
+ */
+function toMessage(value: unknown): string {
+    if (typeof value === 'string') return value;
+    if (value === undefined || value === null) return '';
+    if (Array.isArray(value)) return value.map(toMessage).filter(Boolean).join(', ');
+    try {
+        return JSON.stringify(value) ?? '';
+    } catch {
+        return '';
+    }
+}
+
+/**
  * 정규화된 에러 인터페이스
  */
 export interface NormalizedError {
@@ -116,7 +131,7 @@ export class ErrorHandler {
         // Error 객체인지 확인
         if (this.isErrorLike(error)) {
             return {
-                message: error.message || 'An error occurred',
+                message: toMessage(error.message) || 'An error occurred',
                 name: error.name,
                 code: (error as any).code,
                 stack: error.stack,
@@ -141,7 +156,8 @@ export class ErrorHandler {
         if (typeof error === 'object' && error !== null) {
             const errorObj = error as Record<string, any>;
             return {
-                message: errorObj.message || errorObj.msg || 'An error occurred',
+                message:
+                    toMessage(errorObj.message) || toMessage(errorObj.msg) || 'An error occurred',
                 name: errorObj.name || 'UnknownError',
                 code: errorObj.code,
                 stack: errorObj.stack,

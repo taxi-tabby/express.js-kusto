@@ -4,6 +4,8 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import bodyParser from 'body-parser';
 import { log } from '@ext/winston';
+import { keepRawBodyForProxy } from '@lib/http/routing/proxyMiddleware';
+import { redactUrlSecrets } from '@lib/http/errors/errorSanitizer';
 import { JSON_API_CONTENT_TYPE } from '@lib/crud/jsonApiConstants';
 
 /**
@@ -86,11 +88,12 @@ const DEFAULT_HELMET: Parameters<typeof helmet>[0] = {
  * 로그가 그대로 두 배가 된다.
  *
  * `close` 도 듣는다. 클라이언트가 중간에 끊으면 `finish` 는 오지 않고, 그때 상태 코드만 적으면 보내지
- * 않은 답을 보냈다고 말하는 것이 된다 — 그래서 그 경우는 `aborted:` 로 따로 표시한다.
+ * 않은 답을 보냈다고 말하는 것이 된다 — 그래서 그 경우는 `aborted` (헤더를 보낸 뒤면 `aborted:<상태>`)로
+ * 따로 표시한다.
  */
 function requestLogMiddleware(req: Request, res: Response, next: NextFunction): void {
     const method = req.method ?? '?';
-    const url = req.originalUrl ?? '?';
+    const url = redactUrlSecrets(req.originalUrl ?? '?');
     const startedAt = Date.now();
     let told = false;
     const tell = (outcome: string): void => {
@@ -104,7 +107,8 @@ function requestLogMiddleware(req: Request, res: Response, next: NextFunction): 
         );
     };
     res.on('finish', () => tell(String(res.statusCode)));
-    res.on('close', () => tell(`aborted:${res.statusCode}`));
+    // 헤더를 보내기 전에 끊겼으면 상태 코드가 없다 — Express 의 초기값 200 을 답한 것처럼 적지 않는다.
+    res.on('close', () => tell(res.headersSent ? `aborted:${res.statusCode}` : 'aborted'));
     next();
 }
 
@@ -119,8 +123,12 @@ export function defaultGlobalMiddleware(options: GlobalMiddlewareOptions = {}): 
         helmet(options.helmet ?? DEFAULT_HELMET),
         cors(buildCorsOptions(whitelist)),
         cookieParser(),
-        bodyParser.json({ type: ['application/json', JSON_API_CONTENT_TYPE], limit }),
-        bodyParser.urlencoded({ extended: true, limit }),
+        bodyParser.json({
+            type: ['application/json', JSON_API_CONTENT_TYPE],
+            limit,
+            verify: keepRawBodyForProxy,
+        }),
+        bodyParser.urlencoded({ extended: true, limit, verify: keepRawBodyForProxy }),
     ];
     if (!options.disableRequestLog) {
         stack.push(requestLogMiddleware);

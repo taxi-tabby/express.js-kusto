@@ -44,7 +44,9 @@ export function fieldToSchema(
     enumValuesByName: Map<string, string[]>,
 ): OpenApiSchemaOrRef {
     if (enumValuesByName.has(field.type)) {
-        return { $ref: `#/components/schemas/${field.type}` };
+        const ref = { $ref: `#/components/schemas/${field.type}` };
+        if (field.isList) return { type: 'array', items: ref };
+        return field.isOptional ? { anyOf: [ref, { type: 'null' }] } : ref;
     }
 
     const { type: baseType, format } = prismaTypeToOpenApi(field.type);

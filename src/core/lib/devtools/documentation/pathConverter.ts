@@ -13,12 +13,13 @@ export interface PathConversionResult {
  * - Express 5(path-to-regexp v8) 와일드카드 `*foo` · 선택 와일드카드 `{*foo}` → `{foo}` (`isWildcard`)
  * - 레거시(Express 4) 표기 `:foo*` → `{foo}` (`isWildcard`), `:foo(regex)` → `{foo}` (`pattern`)
  *   — OpenAPI 경로에 `*` · `(` 가 새지 않게 한다.
+ * - Express 5 선택 그룹 `{/:foo}` → `/{foo}` (OpenAPI 에는 선택 세그먼트가 없다)
  * - 추출된 파라미터들의 메타데이터도 함께 반환.
  *
  * 태그·operationId 파생의 식별자 추출은 별도(normalizePathForDerivation 등)에서 다룬다.
  */
 const EXPRESS_PARAM_TOKEN =
-    /\{\*([A-Za-z_][A-Za-z0-9_]*)\}|\*([A-Za-z_][A-Za-z0-9_]*)|:([A-Za-z_][A-Za-z0-9_]*)(?:\(([^)]*)\))?(\*)?/g;
+    /\{\*([A-Za-z_][A-Za-z0-9_]*)\}|\*([A-Za-z_][A-Za-z0-9_]*)|:([A-Za-z_][A-Za-z0-9_]*)(?:\(([^)]*)\))?(\*)?|[{}]/g;
 
 export function toOpenApiPath(expressPath: string): PathConversionResult {
     const parameters: PathConversionResult['parameters'] = [];
@@ -38,7 +39,8 @@ export function toOpenApiPath(expressPath: string): PathConversionResult {
                 parameters.push({ name: wildcardName, isWildcard: true });
                 return `{${wildcardName}}`;
             }
-            const param: PathConversionResult['parameters'][number] = { name: name! };
+            if (name === undefined) return ''; // 선택 그룹의 중괄호
+            const param: PathConversionResult['parameters'][number] = { name };
             if (pattern !== undefined) param.pattern = pattern;
             if (legacyStar) param.isWildcard = true;
             parameters.push(param);

@@ -38,11 +38,8 @@ describe('jsonApiHelpers', () => {
     });
 
     describe('jsonApiErrorResponse', () => {
-        it('errors: $ref to JsonApiError 형식의 schema 를 만든다', () => {
-            const resp = jsonApiErrorResponse(404);
-            expect(resp.type).toBe('object');
-            expect(resp.required).toEqual(['errors']);
-            expect((resp.properties as any).errors).toEqual({
+        it('JsonApiError 를 그대로 가리킨다 — 그 스키마가 이미 { errors: [...] } 이다', () => {
+            expect(jsonApiErrorResponse(404)).toEqual({
                 $ref: '#/components/schemas/JsonApiError',
             });
         });

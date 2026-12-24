@@ -1,659 +1,273 @@
 # CRUD 라우터 가이드
 
-CRUD 자동 생성 시스템을 이용한 REST API 엔드포인트 구현 가이드입니다.
+`router.CRUD(db, model, options)` 한 줄로 JSON:API v1.1 REST 엔드포인트를 만드는 방법입니다. 0.2.10 이하에서 올리는 경우 [0.2.11 마이그레이션](./12-migration-0.2.11.md)을 먼저 보세요.
 
-## 1. CRUD 라우터 기본 사용법
+## 1. 기본 사용법
 
-### 기본 CRUD 생성
 ```typescript
-// routes/users/route.ts
+// src/app/routes/posts/route.ts
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 
 const router = new ExpressRouter();
-
-// 기본 사용법 - ID 기반 CRUD
-router.CRUD('user', 'user');
-
+router.CRUD('default', 'post');
 export default router.build();
 ```
 
-### UUID 기반 CRUD
-```typescript
-// UUID 기반 사용자 CRUD
-router.CRUD('user', 'user', {
-    primaryKey: 'uuid',
-});
-```
+### 만들어지는 엔드포인트
 
-### 자동 생성되는 엔드포인트
-CRUD 메서드는 다음과 같은 REST API 엔드포인트를 자동으로 생성합니다:
-
-| 메서드 | 경로 | 작업 | 설명 |
+| 메서드 | 경로 | 필요한 액션 | 설명 |
 |--------|------|------|------|
-| `GET` | `/` | `index` | 리스트 조회 (필터링/정렬 지원, 페이징 **필수** — 누락 시 400 `PAGINATION_REQUIRED`) |
-| `GET` | `/:identifier` | `show` | 단일 항목 조회 |
-| `POST` | `/` | `create` | 새 항목 생성 |
-| `PUT` | `/:identifier` | `update` | 항목 전체 수정 |
-| `PATCH` | `/:identifier` | `update` | 항목 부분 수정 |
-| `DELETE` | `/:identifier` | `destroy` | 항목 삭제 |
-| `POST` | `/:identifier/recover` | `recover` | 항목 복구 (Soft Delete 시) |
-| `POST` | `/atomic` | `atomic` | JSON:API Atomic Operations 확장 (자동 등록) |
-| `GET` | `/:identifier/:relationName` | `relationship` | 관계 자원 직접 조회 |
+| `GET` | `/` | `index` | 목록. 페이지 지정이 **필수**(없으면 400 `PAGINATION_REQUIRED`) |
+| `GET` | `/:id` | `show` | 한 건 |
+| `POST` | `/` | `create` | 생성 (201) |
+| `PUT` / `PATCH` | `/:id` | `update` | 수정 (둘 다 보낸 속성만 바꾼다) |
+| `DELETE` | `/:id` | `destroy` | 삭제 (204, soft delete 면 200) |
+| `POST` | `/:id/recover` | `recover` + `softDelete` | 복구 |
+| `POST` | `/atomic` | `create`·`update`·`destroy` 중 하나 | 여러 쓰기를 한 트랜잭션으로 |
+| `GET` | `/:id/:relation` | `show` | 관계로 이어진 리소스 |
+| `GET` | `/:id/relationships/:relation` | `show` | 관계 식별자 |
+| `POST` / `PATCH` / `DELETE` | `/:id/relationships/:relation` | `update` | 관계 추가 / 교체 / 제거 (204) |
 
-## 2. CRUD 옵션 설정
+`only: ['index', 'show']` 인 라우터에는 쓰기 경로가 하나도 생기지 않습니다. 관계 라우트와 `/atomic` 은 별도 권한이 아니라 표의 액션을 부르는 다른 입구이며, 그 액션의 미들웨어·검증·훅·`scope` 를 똑같이 거칩니다.
 
-### 특정 작업만 생성
+## 2. 접근 제어
+
+### 액션 고르기
+
 ```typescript
-// 읽기 전용 API (index, show만)
-router.CRUD('user', 'user', {
-    only: ['index', 'show']
-});
-
-// 생성/수정 제외
-router.CRUD('user', 'user', {
-    except: ['create', 'update']
-});
+router.CRUD('default', 'post', { only: ['index', 'show'] });
+router.CRUD('default', 'post', { except: ['destroy'], atomic: false });
 ```
 
-### Primary Key 설정
-```typescript
-// UUID Primary Key
-router.CRUD('user', 'user', {
-    primaryKey: 'uuid',
-    primaryKeyParser: ExpressRouter.parseUuid
-});
+둘 다 적으면 `only` 가 이기고 경고가 남습니다.
 
-// 정수 Primary Key
-router.CRUD('user', 'user', {
-    primaryKey: 'id',
-    primaryKeyParser: ExpressRouter.parseInt
-});
-
-// 문자열 Primary Key
-router.CRUD('user', 'user', {
-    primaryKey: 'slug',
-    primaryKeyParser: ExpressRouter.parseString
-});
-```
-
-> `primaryKeyParser` 를 지정하지 않으면 `getSmartPrimaryKeyParser` 가 `primaryKey` 이름을 보고 UUID/숫자/문자열을 자동 판정한다 (기본 fallback 은 `parseString`). 정확한 타입을 강제하려면 명시적으로 `parseUuid` / `parseInt` / `parseString` 또는 커스텀 파서를 지정.
-
-### JSON:API 리소스 타입 (`resourceType`)
+### 미들웨어
 
 ```typescript
-router.CRUD('user', 'User', {
-    resourceType: 'users',  // JSON:API data.type 값
-});
-```
-
-기본값은 라우트 `baseUrl` 의 마지막 세그먼트 (없으면 `modelName.toLowerCase()`).
-
-### Include 병합 (`includeMerge`)
-
-```typescript
-router.CRUD('user', 'post', {
-    includeMerge: true,  // included 배열 대신 attributes 안에 관계명 키로 병합
-});
-```
-
-기본값 `false` — 표준 JSON:API 처럼 별도의 `included` 배열을 만든다. `true` 시에는 관계 데이터가 본문 attributes 에 합쳐져 클라이언트가 매핑 작업을 줄일 수 있다.
-
-### Soft Delete (`softDelete`)
-
-```typescript
-router.CRUD('user', 'user', {
-    softDelete: { enabled: true, field: 'deletedAt' },
-});
-```
-
-`enabled: true` 시:
-- `DELETE /:id` 는 `deletedAt = now()` 로 처리 (실제 row 삭제 X)
-- `index`/`show` 는 기본적으로 `deletedAt: null` 만 반환. `?include_deleted=true` 로 우회 가능
-- 삭제된 리소스 조회 시 410 Gone (`RESOURCE_DELETED`) 반환
-- `POST /:id/recover` 로 복구 가능 (recover 는 설정된 `softDelete.field` 를 `null` 로 설정. 과거에는 `deletedAt` 으로 하드코딩되어 커스텀 field 설정 시 복구가 깨졌으나 수정됨)
-
-### Include 정책 (DoS / 정보 노출 방지)
-
-`?include=` 파라미터를 무제한 허용하면 클라이언트가 `?include=a.b.c.d.e.f,...` 같이 깊은 join 을 강제할 수 있고, 민감 관계 (예: `user.passwordResetTokens`) 가 노출될 수 있다. 다음 4개 옵션으로 정책을 강제한다 (자세한 동작은 `src/app/routes/AGENTS.md` 의 "CRUD include 정책" 참고).
-
-```typescript
-router.CRUD('user', 'post', {
-    maxIncludeCount: 5,                              // ?include= 항목 개수 상한
-    maxIncludeDepth: 3,                              // 단일 항목 점 깊이 (a.b.c → 3) 상한
-    allowedIncludes: ['author', 'comments.author'],  // 화이트리스트 (정확 일치 또는 prefix)
-    defaultIncludes: ['author'],                     // 서버 강제 eager-load (정책 검증 우회)
-});
-```
-
-| 옵션 | 위반 시 응답 |
-|------|--------------|
-| `maxIncludeCount` | 400 `INCLUDE_LIMIT_EXCEEDED` |
-| `maxIncludeDepth` | 400 `INCLUDE_DEPTH_EXCEEDED` |
-| `allowedIncludes` | 400 `INCLUDE_NOT_ALLOWED` |
-| `defaultIncludes` | — (서버 신뢰, 검증 통과) |
-
-> **note**: 클라이언트가 `?select=` 를 동시에 보내면 Prisma 쿼리는 select 우선 정책으로 include 가 무시되므로 `defaultIncludes` 의 eager-load 효과는 보장되지 않는다.
-
-검증/병합은 **index, show, create, update** 4개 작업 모두에 적용된다. **create / update 응답도 `?include=` 를 받아 `included` 배열을 채운다.**
-
-### 미들웨어 적용
-```typescript
-router.CRUD('user', 'user', {
+router.CRUD('default', 'post', {
     middleware: {
-        index: [authMiddleware, logMiddleware],
-        show: [authMiddleware],
-        create: [authMiddleware, validationMiddleware],
+        create: [authMiddleware],
         update: [authMiddleware, ownershipMiddleware],
-        destroy: [authMiddleware, adminOnlyMiddleware],
-        recover: [authMiddleware, adminOnlyMiddleware]
-    }
+    },
 });
 ```
 
-### 유효성 검증
+`/atomic` 에서는 작업마다 그 액션의 미들웨어가 돕니다. 이때 `req.params`·`req.body`·`req.method` 는 그 작업이 개별 요청이었을 때의 값입니다. 모든 라우트에 하나를 걸려면 `CRUD()` 앞에 `WITH('auth')` 를 둡니다.
+
+### 행 범위 (`scope`)
+
 ```typescript
-router.CRUD('user', 'user', {
+router.CRUD('default', 'post', {
+    scope: (req) => ({ tenantId: req.user.tenantId }),
+    hooks: {
+        beforeCreate: (data, req) => ({ ...data, tenantId: req.user.tenantId }),
+    },
+});
+```
+
+조회·수정·삭제·복구·관계·atomic 모두에 `AND` 로 붙고, 범위 밖의 행은 404 입니다. 조건에 `undefined` 가 있으면 전체를 내주는 대신 500 으로 실패합니다. 관계를 돌아 같은 모델로 오는 행(`?include=author.posts`)도 걸러집니다. `scope` 는 이 모델의 행만 제한합니다. **새 행의 값은 `beforeCreate` 에서 정하고**, 관계로 불러오거나 잇는 **다른 모델**의 행은 `allowedIncludes`·`allowedAttributes` 와 훅으로 제한하세요. `beforeIndex`/`beforeShow` 의 조건은 조회에만 적용되므로 권한 조건은 `scope` 에 적습니다.
+
+### 받을 속성 (`allowedAttributes`)
+
+```typescript
+router.CRUD('default', 'user', { allowedAttributes: ['name', 'email', 'posts'] });
+```
+
+목록에 없는 속성과 관계는 400 입니다. 지정하지 않아도 다음은 언제나 거부됩니다: `attributes` 안의 관계 이름, 스칼라 필드의 객체·배열 값(Prisma 중첩 쓰기), 수정 시 기본 키 변경, soft delete 필드 직접 설정. 훅이 만든 값은 검사하지 않습니다.
+
+### 응답에서 감추기 (`serialize`, `serializeIncludes`)
+
+```typescript
+router.CRUD('default', 'post', {
+    serialize: { omit: ['internalNote'] },
+    serializeIncludes: { author: { pick: ['name'] } },
+});
+```
+
+- `serializeIncludes` 의 키는 `?include=` 경로입니다. 같은 모델에 다른 경로(`comments.author`)로 닿아도 적용되고, 관계를 돌아 루트 모델로 오면 `serialize` 가 적용됩니다. 여러 항목이 겹치면 모두 적용됩니다. 다만 정확한 경로의 항목이 `pick` 이면 그것만 씁니다.
+- 감춘 필드는 필터와 정렬에도 쓸 수 없습니다. 결과 개수나 순서로 값을 알아낼 수 있기 때문입니다. 없는 필드와 같은 문장으로 거부합니다.
+- serializer 가 **함수**면 무엇을 감추는지 알 수 없으므로 `allowedFilters`/`allowedSorts` 를 적어야 필터·정렬을 쓸 수 있습니다.
+- 식별자(기본 키)는 언제나 남습니다.
+
+### 필터·정렬 목록 (`allowedFilters`, `allowedSorts`)
+
+```typescript
+router.CRUD('default', 'post', {
+    allowedFilters: ['title', 'author.name'],
+    allowedSorts: ['createdAt'],
+});
+```
+
+적으면 그 목록만으로 판단합니다(빈 배열 = 금지). 적지 않으면 응답에 보이는 필드와, `?include=` 로 볼 수 있는 관계의 보이는 필드를 허용합니다.
+
+### include 정책
+
+```typescript
+router.CRUD('default', 'post', {
+    maxIncludeCount: 5,
+    maxIncludeDepth: 3,
+    allowedIncludes: ['author', 'comments.author'],  // 정확 일치 또는 그 앞부분
+    defaultIncludes: ['author'],                     // 언제나 함께 로드, 정책 검증을 거치지 않음
+});
+```
+
+위반은 400 `INCLUDE_LIMIT_EXCEEDED` / `INCLUDE_DEPTH_EXCEEDED` / `INCLUDE_NOT_ALLOWED` 입니다. 이 정책은 `select`, 관계 필터·정렬, `GET /:id/:relation` 에도 적용됩니다.
+
+## 3. 동작 옵션
+
+### 기본 키
+
+```typescript
+router.CRUD('default', 'user', { primaryKey: 'uuid' });
+router.CRUD('default', 'order', {
+    primaryKey: 'orderCode',
+    primaryKeyParser: (value) => {
+        if (!/^[A-Z]{3}-\d{6}$/.test(value)) throw new Error('bad code');
+        return value;
+    },
+});
+```
+
+파서를 적지 않으면 `schema.prisma` 의 필드 타입(`String`/`Int`/`BigInt`/`@db.Uuid`)으로 읽습니다. 형식이 틀리면(`12abc` 등) 400 입니다. `ExpressRouter.parseUuid`/`parseInt`/`parseString` 을 직접 지정할 수도 있습니다.
+
+### 그 밖의 옵션
+
+| 옵션 | 기본값 | 설명 |
+|------|--------|------|
+| `resourceType` | 모델 이름의 소문자 | 응답의 `data.type`. 관계 리소스는 대상 모델 이름의 소문자 |
+| `includeMerge` | `false` | `true` 면 `included` 대신 `attributes` 안에 관계를 넣는다 |
+| `maxPageSize` | `1000` | `page[size]`·`page[limit]` 상한. 넘으면 400 |
+| `atomic` | `true` | `POST /atomic` 을 만들지 여부 |
+| `maxAtomicOperations` | `100` | 한 요청의 작업 수 상한 |
+
+### Soft Delete
+
+```typescript
+router.CRUD('default', 'user', {
+    softDelete: {
+        enabled: true,
+        field: 'deletedAt',
+        allowIncludeDeleted: (req) => req.user?.role === 'admin',
+    },
+});
+```
+
+- `DELETE` 는 `field` 에 현재 시각을 적고, `/recover` 는 `null` 로 되돌립니다. `/atomic` 의 remove 도 같습니다.
+- 삭제된 행의 조회·수정·재삭제는 410 `RESOURCE_DELETED`, 삭제되지 않은 행의 복구는 409 입니다.
+- `?include_deleted=true` 는 **기본으로 허용**됩니다. 공개 API 라면 `allowIncludeDeleted` 를 `false` 나 함수로 두세요(허용되지 않으면 403).
+- 목록 관계를 통째로 교체하면(PATCH), 자식 모델에도 같은 필드가 있고 외래 키가 자식 쪽에 있을 때 빠진 자식은 soft delete 되고 다시 들어온 자식은 복구됩니다.
+- 같은 필드를 가진 모델이면 **목록 관계**(`include`, 관계 라우트, 관계 필터)에서도 삭제된 행이 빠집니다. 단일 관계(글의 작성자)는 삭제된 행이어도 보입니다. 가리키는 쪽이 아직 살아 있기 때문입니다.
+
+### 검증 (`validation`)
+
+```typescript
+router.CRUD('default', 'user', {
     validation: {
         create: {
             body: {
                 name: { required: true, type: 'string' },
                 email: { required: true, type: 'email' },
-                age: { type: 'number', min: 18 }
-            }
+            },
         },
-        update: {
-            body: {
-                name: { type: 'string' },
-                email: { type: 'email' },
-                age: { type: 'number', min: 18 }
-            }
-        },
-        recover: {
-            // recover 의 :id 경로 파라미터는 primaryKeyParser 가 파싱·검증하므로
-            // 별도 params 검증을 정의하지 않아도 된다. body 검증이 필요하면 여기에 작성.
-            body: {
-                reason: { type: 'string' }
-            }
-        }
-    }
-});
-```
-
-> **note**: `validation.recover` 의 등록 경로는 `withValidation` 의 `body` 슬롯뿐이다 (`expressRouter.ts` 의 setupRecoverRoute 참고). `params.id` 형태로 정의해도 적용되지 않는다.
-
-### 훅(Hooks) 설정
-```typescript
-router.CRUD('user', 'user', {
-    hooks: {
-        beforeCreate: async (data, req) => {
-            // 생성 전 데이터 가공
-            data.createdBy = req.user.id;
-            return data;
-        },
-        afterCreate: async (result, req) => {
-            // 생성 후 추가 작업
-            console.log(`User created: ${result.id}`);
-            return result;
-        },
-        beforeUpdate: async (data, req) => {
-            // 수정 전 데이터 가공
-            data.updatedBy = req.user.id;
-            return data;
-        },
-        afterUpdate: async (result, req) => {
-            // 수정 후 추가 작업
-            console.log(`User updated: ${result.id}`);
-            return result;
-        },
-        beforeDestroy: async (id, req) => {
-            // 삭제 전 검증
-            console.log(`Deleting user: ${id}`);
-        },
-        afterDestroy: async (id, req) => {
-            // 삭제 후 정리 작업
-            console.log(`User deleted: ${id}`);
-        },
-        beforeRecover: async (id, req) => {
-            // 복구 전 검증
-            console.log(`Recovering user: ${id}`);
-        },
-        afterRecover: async (result, req) => {
-            // 복구 후 추가 작업
-            console.log(`User recovered: ${result.id}`);
-        }
-    }
-});
-```
-
-## 3. 실제 사용 예제
-
-### 블로그 포스트 라우터
-```typescript
-// routes/posts/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// UUID 기반 포스트 CRUD
-router.CRUD('user', 'post', {
-    primaryKey: 'uuid',
-    primaryKeyParser: ExpressRouter.parseUuid,
-    middleware: {
-        index: [logMiddleware],
-        create: [authMiddleware, validationMiddleware],
-        update: [authMiddleware, ownershipMiddleware],
-        destroy: [authMiddleware, ownershipMiddleware]
     },
-    validation: {
-        create: {
-            body: {
-                title: { required: true, type: 'string', maxLength: 200 },
-                content: { required: true, type: 'string' },
-                categoryId: { required: true, type: 'uuid' }
-            }
-        },
-        update: {
-            body: {
-                title: { type: 'string', maxLength: 200 },
-                content: { type: 'string' },
-                categoryId: { type: 'uuid' }
-            }
-        }
-    }
-});
-
-export default router.build();
-```
-
-### 사용자 관리 라우터
-```typescript
-// routes/users/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// UUID 기반 사용자 CRUD
-router.CRUD('user', 'user', {
-    primaryKey: 'uuid',
-    primaryKeyParser: ExpressRouter.parseUuid,
-    middleware: {
-        index: [authMiddleware, adminOnlyMiddleware],
-        show: [authMiddleware],
-        create: [authMiddleware, adminOnlyMiddleware],
-        update: [authMiddleware, selfOrAdminMiddleware],
-        destroy: [authMiddleware, adminOnlyMiddleware]
-    },
-    except: ['destroy'], // 사용자 삭제는 별도 soft delete 로직 사용
-    validation: {
-        create: {
-            body: {
-                email: { required: true, type: 'email' },
-                name: { required: true, type: 'string', minLength: 2 },
-                role: { type: 'string', enum: ['user', 'admin'] }
-            }
-        }
-    },
-    hooks: {
-        beforeCreate: async (data, req) => {
-            data.createdBy = req.user.id;
-            data.createdAt = new Date();
-            return data;
-        },
-        afterCreate: async (result, req) => {
-            // 환영 이메일 발송 등
-            await sendWelcomeEmail(result.email);
-            return result;
-        }
-    }
-});
-
-export default router.build();
-```
-
-### 읽기 전용 API
-```typescript
-// routes/categories/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// 카테고리는 읽기 전용
-router.CRUD('user', 'category', {
-    only: ['index', 'show'],
-    primaryKey: 'id',
-    primaryKeyParser: ExpressRouter.parseInt
-});
-
-export default router.build();
-```
-
-### 정수 ID 기반 CRUD
-```typescript
-// routes/comments/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// 정수 ID 기반 댓글 CRUD
-router.CRUD('user', 'comment', {
-    primaryKey: 'id',
-    primaryKeyParser: ExpressRouter.parseInt,
-    middleware: {
-        create: [authMiddleware, rateLimitMiddleware],
-        update: [authMiddleware, ownershipMiddleware],
-        destroy: [authMiddleware, ownershipOrAdminMiddleware]
-    }
-});
-
-export default router.build();
-```
-
-## 4. Primary Key 파서 종류
-
-CRUD 라우터에서 제공하는 기본 파서들:
-
-### ExpressRouter.parseUuid
-```typescript
-// UUID 형식 검증 (예: 123e4567-e89b-12d3-a456-426614174000)
-router.CRUD('user', 'user', {
-    primaryKey: 'uuid',
-    primaryKeyParser: ExpressRouter.parseUuid
 });
 ```
 
-### ExpressRouter.parseInt
-```typescript
-// 정수 형식 검증 (예: 123, 456)
-router.CRUD('user', 'comment', {
-    primaryKey: 'id',
-    primaryKeyParser: ExpressRouter.parseInt
-});
+`body` 스키마는 `data.attributes` 를 검사합니다. 스키마에 최상위 `data` 키가 있으면 문서 전체를, `recover` 는 본문 전체를 검사합니다. 실패는 필드마다 `source.pointer` 가 붙은 422 이고, 통과한 값은 `req.validatedData` 에 있습니다(저장되는 값은 요청 원본이므로 가공은 `beforeCreate`/`beforeUpdate` 에서 합니다).
+
+### 훅
+
+| 훅 | 받는 값 | 돌려주면 |
+|----|---------|----------|
+| `beforeIndex` / `beforeShow` | Prisma 조회 옵션 | 그 옵션으로 조회 |
+| `beforeCreate` / `beforeUpdate` | 저장할 data | 그 값으로 저장 |
+| `afterCreate` / `afterUpdate` / `afterRecover` | 저장된 행 | 그 값으로 응답 |
+| `beforeDestroy` / `afterDestroy` / `beforeRecover` | id | (무시) |
+
+아무것도 돌려주지 않으면 원래 값(훅이 직접 고쳤다면 고친 값)을 씁니다. 훅에서 `HttpRejection` 을 던지면 그 상태와 코드로 답합니다. `/atomic` 에서는 모든 `before` 훅이 저장 전에, `after` 훅은 커밋된 뒤에 돕니다. 범위 밖이거나 이미 삭제된 행에 대해서는 `before` 훅을 부르지 않습니다.
+
+### Atomic Operations
+
+```json
+{
+  "atomic:operations": [
+    { "op": "add", "data": { "type": "post", "attributes": { "title": "A" } } },
+    { "op": "update", "data": { "type": "post", "id": "p1", "attributes": { "title": "B" } } },
+    { "op": "remove", "ref": { "type": "post", "id": "p2" } },
+    { "op": "update", "ref": { "type": "post", "id": "p1", "relationship": "author" }, "data": { "type": "user", "id": "u1" } }
+  ]
+}
 ```
 
-### ExpressRouter.parseString
-```typescript
-// 문자열 그대로 사용 (기본값)
-router.CRUD('user', 'product', {
-    primaryKey: 'slug',
-    primaryKeyParser: ExpressRouter.parseString
-});
-```
+모두 저장되거나 하나도 저장되지 않습니다. 오류의 `source.pointer` 는 `/atomic:operations/<번호>` 로 시작합니다. 이 라우터의 모델만 다루며 `href` 와 `lid` 는 지원하지 않습니다(400). 폼 본문은 415 입니다.
 
-### 커스텀 파서
-```typescript
-// 커스텀 파서 예시
-const parseCustomId = (value: string): string => {
-    if (!/^[A-Z]{3}-\d{6}$/.test(value)) {
-        throw new Error(`Invalid custom ID format: ${value}`);
-    }
-    return value;
-};
+## 4. 쿼리
 
-router.CRUD('user', 'order', {
-    primaryKey: 'orderCode',
-    primaryKeyParser: parseCustomId
-});
-```
+### 페이지
 
-## 5. 옵션 우선순위
-
-### only vs except
-```typescript
-// only와 except를 동시에 사용하면 경고가 출력되고 only가 우선됩니다
-router.CRUD('user', 'user', {
-    only: ['index', 'show'],    // 이것이 우선됨
-    except: ['destroy']         // 이것은 무시됨 (경고 출력)
-});
-```
-
-### 기본 액션
-지정하지 않으면 모든 액션이 활성화됩니다:
-- `index`, `show`, `create`, `update`, `destroy`, `recover`
-
-## 3. 관계 필터링 (Relationship Filtering)
-
-### 기본 관계 필터링
 ```bash
-# 특정 작성자 이름으로 포스트 검색
-GET /posts?filter[author.name_like]=%김%
-
-# 특정 카테고리의 포스트 검색
-GET /posts?filter[category.name_eq]=기술
-
-# 특정 태그들을 가진 포스트 검색
-GET /posts?filter[tags.name_in]=javascript,typescript
+GET /posts?page[number]=2&page[size]=10
+GET /posts?page[offset]=20&page[limit]=10
+GET /posts?page[cursor]=<nextCursor>&page[size]=10
 ```
 
-### 배열 관계 조건
+`metadata.pagination.nextCursor` 는 다음 요청의 `page[cursor]` 에 그대로 씁니다. 더 없으면 `nextCursor` 와 `links.next` 가 없습니다. `links` 는 현재 필터·정렬을 유지합니다. 정렬을 적지 않으면 기본 키 순서이고, 정렬 값이 같은 행의 순서도 기본 키로 고정됩니다. 세 방식은 섞을 수 없고(400), 목록에서 볼 수 없는 행은 커서가 될 수 없습니다(400).
+
+### include · select · fields
+
 ```bash
-# 일부 태그가 조건을 만족하는 포스트 (Prisma 의 some 으로 자동 매핑)
-GET /posts?filter[tags.name_in]=javascript,react
+GET /posts?include=author,comments.author&page[number]=1&page[size]=10
+GET /posts/p1?select=title,author.name
+GET /posts/p1?include=author&fields[post]=title&fields[user]=name
 ```
 
-> 배열/일대다 관계의 필터는 `crudHelpers.ts` 의 `isArrayRelation` 분기에서 자동으로 Prisma `some` 으로 빌드된다. 모든 항목이 조건을 만족해야 하는 `every` 시맨틱은 별도 쿼리 토큰으로 노출되어 있지 않으므로, 필요하면 `beforeIndex` 훅에서 직접 `where` 를 가공하라.
+`select` 는 DB 에서 읽을 필드를, `fields[type]` 은 응답에 실을 필드를 고릅니다. create/update 응답에도 `include` 와 `fields` 를 쓸 수 있습니다.
 
-### 중첩 관계 필터링
+### 정렬
+
 ```bash
-# 작성자의 프로필 정보로 필터링
-GET /posts?filter[author.profile.bio_contains]=개발자
-
-# 댓글 작성자로 필터링
-GET /posts?filter[comments.author.name_like]=%김%
+GET /posts?sort=-createdAt,author.name&page[number]=1&page[size]=10
 ```
 
-## 2. 관계 정렬 (Relationship Sorting)
+목록 관계를 지나는 정렬과 목록·Json 필드 정렬은 400 입니다.
 
-### 관계 필드로 정렬
+### 필터
+
 ```bash
-# 작성자 이름순 정렬
-GET /posts?sort=author.name
-
-# 작성자 이름 역순 정렬
-GET /posts?sort=-author.name
-
-# 카테고리 이름 + 생성일 정렬
-GET /posts?sort=category.name,createdAt
+filter[title_contains]=React                 # 연산자
+filter[createdAt_between]=2024-01-01,2024-02-01
+filter[author.name_eq]=Kim                   # 단일 관계
+filter[tags.name_in]=js,ts                   # 목록 관계: 하나라도 맞으면(some)
+filter[or][0][title_eq]=A&filter[or][1][title_eq]=B
 ```
 
-## 3. 관계 포함 (Include Relationships)
+여러 조건은 모두 만족해야 하고, 같은 목록 관계에 건 조건들은 한 자식이 모두 만족해야 합니다. 값은 `schema.prisma` 의 필드 타입으로 변환하며 맞지 않으면 400 `INVALID_FILTER` 입니다.
 
-### 기본 관계 포함
-```bash
-# 작성자 정보 포함
-GET /posts?include=author
+| 연산자 | 뜻 |
+|--------|----|
+| `eq`(생략 가능), `ne` | 같음, 다름 |
+| `gt` `gte` `lt` `lte` `between` | 비교, 범위(값 2개) |
+| `in` `not_in` | 쉼표 목록 |
+| `contains` `start` `end` | 부분 일치, 앞, 뒤 |
+| `like` `ilike` | 글자 그대로의 부분 일치(`ilike` 는 대소문자 무시, PostgreSQL). `%` 는 `\%` 로 적는다 |
+| `null` `not_null` `present` `exists` `blank` | null 검사만 한다. 빈 문자열은 null 이 아니다. 값은 `true`/`false` |
+| `all` `elemMatch` `size` | 스칼라 목록·Json 배열. `size` 는 0 만 |
 
-# 여러 관계 포함
-GET /posts?include=author,category,tags
-```
+`regex` 와 0 이 아닌 `size` 는 Prisma 에 대응 기능이 없어 400 입니다. Json 필드의 null 검사도 지원하지 않습니다.
 
-### 중첩 관계 포함
-```bash
-# 작성자와 작성자의 프로필 포함
-GET /posts?include=author.profile
+## 5. 응답
 
-# 댓글과 댓글 작성자 포함
-GET /posts?include=comments.author
-```
+- `relationships` 에는 로드된 관계만 실립니다. 빈 목록은 `data: []`, 없는 단일 관계는 `data: null` 입니다.
+- 복합 키 모델이 `included` 에 실리면 `id` 는 키 값을 `:` 로 이은 문자열입니다. 복합 키 대상은 id 로 연결할 수 없습니다(422).
+- `included` 의 `links.self` 는 이 라우터의 모델에만 붙습니다.
 
-### create / update 응답에서도 사용 가능
-```bash
-# 새 포스트 생성 후 작성자/태그 정보를 응답에 포함
-POST /posts?include=author,tags
+## 6. 스키마를 읽지 못할 때
 
-# 포스트 수정 후 댓글 정보까지 포함
-PATCH /posts/:id?include=comments.author
-```
+필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. serializer 를 쓰는 라우터에서는 `serializeIncludes` 에 적힌 관계 경로만 열립니다.
 
-CREATE / UPDATE / SHOW / INDEX 4개 작업 모두 동일한 정책이 적용된다. `maxIncludeCount` / `maxIncludeDepth` / `allowedIncludes` / `defaultIncludes` 옵션으로 정책을 강제할 수 있다 (위 "Include 정책" 섹션 참고).
+## 7. 에러 처리
 
-## 4. 선택적 필드 로딩 (Select Fields)
-
-### 기본 필드 선택
-```bash
-# 특정 필드만 선택
-GET /posts?select=id,title,createdAt
-
-# 관계 필드의 특정 필드만 선택
-GET /posts?select=id,title,author.name,author.email
-```
-
-### 중첩 관계 필드 선택
-```bash
-# 중첩된 관계에서 특정 필드만 선택
-GET /posts?select=id,title,author.name,author.profile.bio
-```
-
-## 5. 복합 쿼리 예제
-
-### 고급 쿼리 조합
-```bash
-# 복합 조건: 특정 카테고리 + 작성자 이름 + 정렬 + 필드 선택
-GET /posts?filter[category.name_eq]=기술&filter[author.name_like]=%김%&sort=author.name&select=id,title,author.name,category.name
-
-# 페이징과 함께 관계 쿼리
-GET /posts?filter[tags.name_in]=javascript,react&include=author,tags&page[number]=2&page[size]=10&sort=-createdAt
-```
-
-## 6. 지원되는 필터 연산자
-
-연산자 이름은 `?filter[field_OPERATOR]=value` 형태로 필드명 뒤 `_` 다음에 붙는다. 매처는 정확한 토큰 매칭이므로 아래 이름과 정확히 일치해야 한다 (`crudHelpers.ts` 의 `operators` 배열 참고). 잘못된 필터 값(잘못된 UUID, 빈 in/not_in 목록, 값이 2개가 아닌 between 등)은 조용히 무시되지 않고 HTTP 400 (`INVALID_FILTER`)으로 거부된다.
-
-### 텍스트 연산자
-- `eq` — 정확히 일치 (기본값, 연산자 생략 가능)
-- `ne` — 일치하지 않음
-- `like` — 부분 일치 (LIKE %value%)
-- `ilike` — 대소문자 무시 부분 일치
-- `in` — 값 목록 중 하나 (콤마 구분)
-- `not_in` — 값 목록에 없음
-- `contains` — 포함 (문자열)
-- `start` — 시작 문자열 (LIKE value%)
-- `end` — 끝 문자열 (LIKE %value)
-- `regex` — 정규식 매칭
-
-### 숫자/날짜 연산자
-- `gt` / `gte` — 초과 / 이상
-- `lt` / `lte` — 미만 / 이하
-- `between` — 범위 (콤마 구분 두 값)
-
-### Null / 존재 연산자
-- `null` — null 값
-- `not_null` — null 이 아닌 값
-- `present` — null 도 빈 문자열도 아님
-- `blank` — null 또는 빈 문자열
-
-### 컬렉션/문서 연산자 (MongoDB 스타일)
-- `exists` / `size` / `all` / `elemMatch`
-
-> **주의**: 옛 문서에 있던 `notin`, `notnull`, `startswith`, `endswith` 는 코드와 일치하지 않아 동작하지 않는다. `not_in`, `not_null`, `start`, `end` 로 사용해야 한다.
-
-## 7. 실제 사용 예제
-
-### 블로그 시스템 라우터 구성
-```typescript
-// routes/posts/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// UUID 기반 포스트 CRUD
-router.CRUD('user', 'post', {
-    primaryKey: 'uuid',
-    middleware: {
-        index: [logMiddleware],
-        create: [authMiddleware, validationMiddleware],
-        update: [authMiddleware, ownershipMiddleware],
-        destroy: [authMiddleware, ownershipMiddleware]
-    },
-    validation: {
-        create: {
-            body: {
-                title: { required: true, type: 'string', maxLength: 200 },
-                content: { required: true, type: 'string' },
-                categoryId: { required: true, type: 'uuid' }
-            }
-        },
-        update: {
-            body: {
-                title: { type: 'string', maxLength: 200 },
-                content: { type: 'string' },
-                categoryId: { type: 'uuid' }
-            }
-        }
-    }
-});
-
-export default router.build();
-```
-
-### 사용자 관리 라우터
-```typescript
-// routes/users/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// UUID 기반 사용자 CRUD (관리자 전용)
-router.CRUD('user', 'user', {
-    primaryKey: 'uuid',
-    middleware: {
-        index: [authMiddleware, adminOnlyMiddleware],
-        show: [authMiddleware],
-        create: [authMiddleware, adminOnlyMiddleware],
-        update: [authMiddleware, selfOrAdminMiddleware],
-        destroy: [authMiddleware, adminOnlyMiddleware]
-    },
-    except: ['destroy'], // 사용자 삭제는 별도 soft delete 로직 사용
-    validation: {
-        create: {
-            body: {
-                email: { required: true, type: 'email' },
-                name: { required: true, type: 'string', minLength: 2 },
-                role: { type: 'string', enum: ['user', 'admin'] }
-            }
-        }
-    }
-});
-
-export default router.build();
-```
-
-### 읽기 전용 API
-```typescript
-// routes/categories/route.ts
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-// 카테고리는 읽기 전용
-router.CRUD('user', 'category', {
-    only: ['index', 'show'],
-    primaryKey: 'id'
-});
-
-export default router.build();
-```
-
-### 사용 가능한 쿼리들:
-```bash
-# 1. 특정 사용자의 모든 포스트
-GET /posts?filter[authorId_eq]=123e4567-e89b-12d3-a456-426614174000
-
-# 2. 제목에 "React"가 포함된 포스트, 작성자 정보 포함
-GET /posts?filter[title_contains]=React&include=author
-
-# 3. JavaScript 또는 TypeScript 태그가 있는 포스트
-GET /posts?filter[tags.name_in]=JavaScript,TypeScript&include=tags
-
-# 4. 최근 한 달간의 포스트, 작성자명으로 정렬
-GET /posts?filter[createdAt_gte]=2024-01-01&sort=author.name&include=author
-
-# 5. 특정 카테고리의 포스트, 제목과 작성자명만 선택
-GET /posts?filter[category.name_eq]=기술&select=title,author.name
-```
-
-## 8. 에러 처리
-
-CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`errorHandler.formatJsonApiError`). 단일 객체 `error` 필드가 아니라 `errors` 배열에 들어 있으니 클라이언트는 `errors[0].code`/`errors[0].status` 로 접근해야 한다.
+CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`crudErrorResponse.formatCrudError`). 단일 객체 `error` 필드가 아니라 `errors` 배열에 들어 있으니 클라이언트는 `errors[0].code`/`errors[0].status` 로 접근해야 한다.
 
 ### 응답 구조
 
@@ -696,10 +310,16 @@ CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`
 | code | 의미 | HTTP |
 |------|------|------|
 | `VALIDATION_ERROR` | 쿼리/입력 검증 실패 | 400 |
-| `INVALID_FILTER` | 잘못된 필터 값 (UUID/in/between 등) | 400 |
+| `VALIDATION_ERROR` | `validation` 스키마 위반 (필드마다 `source.pointer`) | 422 |
+| `INVALID_FILTER` / `INVALID_SORT` | 잘못된 필터 값, 허용되지 않은 필터·정렬 필드 | 400 |
+| `INVALID_QUERY_PARAMS` | 잘못된 `select`/`include`/`fields` | 400 |
+| `INVALID_PAGE_SIZE` / `INVALID_PAGINATION_PARAMS` | 페이지 값 오류, `maxPageSize` 초과 | 400 |
+| `INVALID_ATTRIBUTES` | 보낼 수 없는 속성 | 400 |
+| `ID_MISMATCH` | 본문 `id` 가 URL 과 다름 | 400 |
+| `OPERATION_NOT_ALLOWED` | `/atomic` 의 꺼진 액션, 허용되지 않은 `include_deleted` | 403 |
+| `CONFLICT` | 삭제되지 않은 행의 recover | 409 |
 | `PAGINATION_REQUIRED` | index 호출 시 페이징 파라미터 누락 | 400 |
 | `INVALID_REQUEST` | 잘못된 JSON:API 요청 형식 | 400 |
-| `INVALID_UUID` | UUID 형식 오류 | 400 |
 | `INCLUDE_LIMIT_EXCEEDED` / `INCLUDE_DEPTH_EXCEEDED` / `INCLUDE_NOT_ALLOWED` | include 정책 위반 | 400 |
 | `NOT_FOUND` / `RESOURCE_NOT_FOUND` | 리소스 없음 | 404 |
 | `RELATIONSHIP_NOT_FOUND` | 관계 자원 없음 | 404 |
@@ -708,20 +328,13 @@ CRUD 라우터의 에러 응답은 JSON:API v1.1 errors[] 형식을 따른다 (`
 | `DUPLICATE_ENTRY` / `UNIQUE_CONSTRAINT_VIOLATION` | 유니크 제약 충돌 | 409 |
 | `DATABASE_ERROR` | 그 외 Prisma 에러 | 500 |
 
-전체 목록은 `src/core/lib/errorCodes.ts` 의 `ERROR_CODES` 상수 참고.
+전체 목록은 `src/core/lib/http/errors/errorCodes.ts` 의 `ERROR_CODES` 상수 참고.
 
-## 9. JSON:API v1.1 스펙 준수
+## 8. JSON:API 와 다른 점
 
-✅ **완전 준수**: 이 CRUD 라우터는 [JSON:API v1.1 스펙](https://jsonapi.org/format/)을 100% 준수합니다.
-
-### 지원 기능
-- Document Structure, Resource Objects, Compound Documents
-- Sparse Fieldsets (`fields[type]`), Sorting, Pagination
-- Filtering (27개 연산자), Relationships, Error Objects
-- Atomic Operations Extension, Content Negotiation
-- `application/vnd.api+json` 미디어 타입, `Vary: Accept` 헤더
-
-🐛 **버그 제보**: JSON:API 스펙 준수 관련 문제 발견 시 이슈를 등록해 주세요.
+- `page[...]` 가 없는 목록 요청을 거부합니다.
+- 생성 요청의 `data.type` 은 라우터의 타입과 달라도 받습니다.
+- `/atomic` 은 `href`, `lid`, 다른 모델의 작업을 지원하지 않습니다.
 
 ---
 

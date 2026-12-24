@@ -87,11 +87,11 @@ src/core/
     ├── data/             # persistence tier
     │   ├── database/     # prismaManager, baseRepository, repositoryManager, transactionCommitManager, dbNaming
     │   └── di/           # dependencyInjector, kustoManager (req.kusto facade)
-    ├── crud/             # JSON:API CRUD engine: crudRouteBuilder, crudHelpers, primaryKeyParsers, jsonApiConstants
+    ├── crud/             # JSON:API CRUD engine: crudRouteBuilder (routes), crudRuntime/crudFieldPolicy (access rules), crudWrites/crudAtomic, crudResponses, crudHelpers
     ├── extensions/       # CoC extension system: extensionTypes, extensionRegistry, loadExtensions (router methods / lifecycle / build hooks)
     ├── devtools/         # DEV-ONLY (AUTO_DOCS / ENABLE_SCHEMA_API / dev monitor)
     │   ├── documentation/# OpenAPI 3.1 generation + Swagger UI + dev static assets
-    │   ├── schema-api/   # /api/schema introspection: crudSchema*, relationshipConfig, prismaSchemaAnalyzer
+    │   ├── schema-api/   # /api/schema introspection: crudSchema*, prismaSchemaAnalyzer
     │   └── monitor/      # `kusto monitor` metrics source: GET /__kusto/metrics (dev+localhost)
     ├── config/           # environmentLoader
     └── types/            # express-extensions + generated-*.ts (do-not-edit codegen)
@@ -106,9 +106,9 @@ src/core/
 2. RepositoryManager (repos from `src/app/repos/`)
 3. DependencyInjector (modules from `src/app/injectable/`)
 4. Extension loading (from `src/app/extensions/**`) — registers extension router methods before routes
-5. Express middleware setup (from `src/app/routes/middleware.ts`) + extension `onInit` hooks
-6. Route auto-discovery (from `src/app/routes/**/route.ts`)
-7. Documentation routes setup (when `AUTO_DOCS=true`, dev only)
+5. Dev-only routes: Schema API (`ENABLE_SCHEMA_API=true`), documentation (`AUTO_DOCS=true`), monitor
+6. Express middleware setup (from `src/app/routes/middleware.ts`) + extension `onInit` hooks
+7. Route auto-discovery (from `src/app/routes/**/route.ts`) — one router per folder, nested; static segments before `[param]` before wildcards
 
 All managers are singletons.
 
@@ -178,7 +178,7 @@ export default router.build();
 ```
 
 Key method categories:
-- HTTP verbs: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `NOTFOUND`. Verb and `*_VALIDATED` methods take an explicit path via the last options arg: `{ path: '/:id/manifest' }` (default `/`; passing `path` to a `*_SLUG*` method throws). `HEAD(handler)` overrides Express's GET-based HEAD answer — register it before the GET for the same path. Routers use `mergeParams: true`, so parent folder params (`[parentId]`) are visible in `req.params`.
+- HTTP verbs: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `NOTFOUND`. Verb, `*_VALIDATED`, `*_FILE`, `STATIC` and `MIDDLE_PROXY_ROUTE` methods take an explicit path via the last options arg: `{ path: '/:id/manifest' }` (default `/`; passing `path` to a `*_SLUG*` method throws). `HEAD(handler)` overrides Express's GET-based HEAD answer — register it before the GET for the same path. Routers use `mergeParams: true`, so parent folder params (`[parentId]`) are visible in `req.params`.
 - Response serializer (optional): pass `{ serialize }` as the last options arg to verb/`*_VALIDATED`/`*_SLUG` methods to refine the response. `serialize` is a function `(data, req) => shaped` or a declarative `{ pick: [...] }` / `{ omit: [...] }` (typed via `Pick`/`Omit`, arrays applied per-element). When omitted, behavior is unchanged. For `*_VALIDATED`, serialize runs before `responseConfig` validation.
 - OpenAPI/Swagger docs (optional): the `/docs` UI is auto-generated and **every route auto-registers and auto-groups** — the resource tag and `operationId` are derived from the path, `_VALIDATED` request/response schemas become parameters/requestBody/responses, and `*_FILE` get framework summaries. To enrich a route, pass doc fields in the same last options arg (alongside `serialize`): `{ summary?, description?, tags?, operationId?, deprecated? }` — e.g. `router.GET(handler, { summary: 'List users', tags: ['Users'] })`. A file-level default tag (and its Swagger group description) is set once via the constructor: `new ExpressRouter({ tag: 'Users', description: 'User management' })`. Precedence for the tag: per-route `tags` > constructor `tag` > path-derived. All fields are optional/back-compatible (docs only render in dev when `AUTO_DOCS=true`).
 - Validated variants: `GET_VALIDATED`, `POST_VALIDATED`, etc. — require all defined status codes to be handled
@@ -191,9 +191,7 @@ Key method categories:
 
 Each subfolder in `src/app/db/` represents an independent database:
 - Prisma clients generated into `src/app/db/{name}/client/`
-- DB URL resolution (2 modes):
-  1. `schema.prisma`에 `url = env("VAR_NAME")` → 해당 환경변수 사용
-  2. `url` 생략 시 → 폴더명 컨벤션 `{FOLDER}__KUSTO_RDB_URL` 자동 적용 (camelCase → UPPER_SNAKE_CASE)
+- DB URL: 폴더명 컨벤션 `{FOLDER}__KUSTO_RDB_URL` (camelCase → UPPER_SNAKE_CASE). `schema.prisma` 에 `url` 을 적지 않는다 (Prisma 7 이 거부)
 - 예: `src/app/db/default/` → `DEFAULT__KUSTO_RDB_URL`, `src/app/db/myData/` → `MY_DATA__KUSTO_RDB_URL`
 
 Required schema structure:
@@ -204,11 +202,10 @@ generator client {
 }
 datasource db {
   provider = "postgresql"       # Auto-detected for driver adapter
-  url      = env("DEFAULT__KUSTO_RDB_URL")  # Or omit url for folder-name convention
 }
 ```
 
-PrismaManager uses lazy auto-reconnection: connection errors during `getWrap()` calls trigger up to 3 reconnect attempts with a 30s cooldown per database. There is no periodic health-check polling — `healthCheck()` is an on-demand call. (See `prismaManager.ts` for `MAX_RECONNECTION_ATTEMPTS` / `RECONNECTION_COOLDOWN_MS`.)
+PrismaManager uses lazy auto-reconnection: connection errors during `getWrap()` calls trigger up to 3 reconnect attempts with a 30s cooldown per database. Only requests that are safe to repeat are re-sent: anything that never reached the server, and reads; a write whose connection dropped after sending fails instead (`databaseErrors.ts`). There is no periodic health-check polling — `healthCheck()` is on demand and `/healthz` uses `getCachedHealth()` (5s cache). (See `prismaManager.ts` for `MAX_RECONNECTION_ATTEMPTS` / `RECONNECTION_COOLDOWN_MS`.)
 
 ### Dependency Injection (`src/app/injectable/`)
 
@@ -243,7 +240,7 @@ Avoid `$runDistributedTransaction()` — unreliable due to Prisma connection poo
 - `GET /` — index with filtering (`?filter[field_op]=value`), sorting (`?sort=-field`), pagination (`?page[number]=1&page[size]=10`), includes (`?include=relation`), field selection (`?select=field1,field2`)
 - `GET /:id`, `POST /`, `PUT|PATCH /:id`, `DELETE /:id`, `POST /:id/recover`
 
-Options: `primaryKey`, `primaryKeyParser`, `only`/`except`, per-operation `middleware` and `validation`, `serialize` (root response filter, reuses `ResponseSerializer`), `serializeIncludes` (relation filters keyed by `?include=` path; deterministic across includeMerge modes).
+Options: `primaryKey`, `primaryKeyParser`, `only`/`except`, per-operation `middleware`/`validation`/`hooks`, `scope` (row filter applied to every read and write), `serialize`/`serializeIncludes`, `allowedFilters`/`allowedSorts`/`allowedAttributes`/`allowedIncludes`, `maxPageSize` (default 1000), `softDelete` (`allowIncludeDeleted`), `atomic`, `maxAtomicOperations`. Relation GETs exist only with `show`, relationship writes only with `update`, and `POST /atomic` runs each operation through that action's own rules. See `docs/06-crud-router.md`.
 
 ### Documentation Routes (Dev Mode)
 
@@ -254,12 +251,12 @@ When `AUTO_DOCS=true` and `NODE_ENV=development`, Core.ts registers:
 
 ### Schema API (Dev Mode)
 
-When `ENABLE_SCHEMA_API=true`, provides CRUD schema introspection at `/api/schema`.
+When `ENABLE_SCHEMA_API=true` and `NODE_ENV=development`, provides CRUD schema introspection at `/api/schema` (loopback only unless `SCHEMA_API_ALLOW_REMOTE=true`).
 Related modules: `CrudSchemaRegistry`, `PrismaSchemaAnalyzer`, `SchemaApiRouter`, `SchemaApiSetup`.
 
 ### Dev Monitor (`kusto monitor`)
 
-When `NODE_ENV !== production`, `Core.setupMonitor()` registers a request-metrics middleware (before routes) and a **localhost-only** `GET /__kusto/metrics` endpoint (`src/core/lib/devtools/monitor/`). `npx kusto monitor` (alias `top`) is a separate-terminal htop-style TUI (`src/core/cli/monitor/`, zero deps) that polls the endpoint and renders process/requests/DB/routing live, adapting to terminal size. Server and CLI share the `MonitorSnapshot` contract. See `docs/09-dev-monitor.md`.
+When `NODE_ENV=development`, `Core.setupMonitor()` registers a request-metrics middleware (before routes) and a **localhost-only** `GET /__kusto/metrics` endpoint (`src/core/lib/devtools/monitor/`). `npx kusto monitor` (alias `top`) is a separate-terminal htop-style TUI (`src/core/cli/monitor/`, zero deps) that polls the endpoint and renders process/requests/DB/routing live, adapting to terminal size. Server and CLI share the `MonitorSnapshot` contract. See `docs/09-dev-monitor.md`.
 
 ## Path Aliases
 
@@ -298,9 +295,9 @@ Configured via `.env` (see `.env.template`), with `.env.dev` / `.env.prod` overr
 - `HOST`, `PORT` — Server binding
 - `CORS_WHITELIST` — JSON array or comma-separated origins
 - `AUTO_DOCS` — Enable auto documentation (dev only, serves at `/docs`)
-- `ENABLE_SCHEMA_API` — Enable `/api/schema` endpoint
+- `ENABLE_SCHEMA_API` — Enable `/api/schema` endpoint (dev only); `SCHEMA_API_ALLOW_REMOTE` lifts its loopback restriction
 - `STRICT_STATUS_CODE_CHECK` — Validate response status codes
-- `{FOLDER}__KUSTO_RDB_URL` — Database connection string per `src/app/db/{folder}/`. Folder name is converted camelCase → UPPER_SNAKE_CASE (e.g. `myData` → `MY_DATA__KUSTO_RDB_URL`). Override by setting `url = env(...)` in the schema directly.
+- `{FOLDER}__KUSTO_RDB_URL` — Database connection string per `src/app/db/{folder}/`. Folder name is converted camelCase → UPPER_SNAKE_CASE (e.g. `myData` → `MY_DATA__KUSTO_RDB_URL`).
 
 ## Error Handling
 

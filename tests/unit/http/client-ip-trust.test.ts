@@ -206,9 +206,13 @@ describe('SchemaApiRouter 루프백 게이트 — 헤더로 우회되지 않는�
         jest.resetModules();
     });
 
-    function gate(trustedHeader: string | undefined, socketIp: string) {
+    function gate(
+        trustedHeader: string | undefined,
+        socketIp: string,
+        headers: Record<string, string> = { 'cf-connecting-ip': '127.0.0.1' },
+    ) {
         process.env.NODE_ENV = 'development';
-        delete process.env.ENABLE_SCHEMA_API;
+        process.env.ENABLE_SCHEMA_API = 'true';
         if (trustedHeader === undefined) delete process.env.TRUSTED_CLIENT_IP_HEADER;
         else process.env.TRUSTED_CLIENT_IP_HEADER = trustedHeader;
 
@@ -219,7 +223,7 @@ describe('SchemaApiRouter 루프백 게이트 — 헤더로 우회되지 않는�
             const { SchemaApiRouter } = require('@lib/devtools/schema-api/schemaApiRouter');
             const req: any = {
                 ip: undefined,
-                headers: { 'cf-connecting-ip': '127.0.0.1' },
+                headers,
                 socket: { remoteAddress: socketIp },
             };
             mw(req, {} as any, () => undefined);
@@ -248,7 +252,7 @@ describe('SchemaApiRouter 루프백 게이트 — 헤더로 우회되지 않는�
         expect(gate('cf-connecting-ip', '203.0.113.9')).toEqual({ status: 403, passed: false });
     });
 
-    it('루프백 소켓은 통과한다 — 이 시험이 공허하지 않다', () => {
-        expect(gate(undefined, '127.0.0.1')).toEqual({ status: 200, passed: true });
+    it('프록시 헤더 없는 루프백 소켓은 통과한다 — 이 시험이 공허하지 않다', () => {
+        expect(gate(undefined, '127.0.0.1', {})).toEqual({ status: 200, passed: true });
     });
 });

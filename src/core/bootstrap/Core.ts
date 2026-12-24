@@ -11,6 +11,7 @@ import { StaticFileMiddleware } from '@lib/devtools/documentation/staticFileMidd
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { DependencyInjector } from '@lib/data/di/dependencyInjector';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
+import { isDevelopmentEnvironment } from '@lib/config/environmentLoader';
 import { SchemaApiSetup } from '@lib/devtools/schema-api/schemaApiSetup';
 import { registerMonitor } from '@lib/devtools/monitor/monitorSetup';
 import { kustoInitMiddleware, globalErrorMiddleware } from '@lib/http/routing/frameworkMiddleware';
@@ -45,6 +46,16 @@ export function resolveServerDefaults(): { port: number; host: string } {
         port: parseInt(process.env.PORT || '3000'),
         host: process.env.HOST || '0.0.0.0',
     };
+}
+
+/** 서버 하나의 진행 중 응답 — `Core.drain()` 이 기다리는 대상. */
+interface ServerTraffic {
+    /** 응답이 아직 `close` 되지 않은 요청 수 */
+    inFlight: number;
+    /** 드레인이 시작됐는가 — 그 뒤에 도착한 요청의 응답은 `Connection: close` 를 단다. */
+    draining: boolean;
+    /** 드레인 중 `inFlight` 가 0 이 되면 부를 콜백 */
+    onZero?: (() => void) | undefined;
 }
 
 export class Core {
@@ -99,9 +110,6 @@ export class Core {
             this._config = { ...this._config, ...customConfig };
         }
 
-        // 재초기화 시 이전 degraded 사유가 남지 않도록 초기화
-        this._degraded = {};
-
         // Initialize PrismaManager before setting up routes
         await this.initializePrismaManager();
 
@@ -117,18 +125,11 @@ export class Core {
         await this.runExtensionInit(); // 확장 onInit(미들웨어/정적/서비스) — 라우트보다 먼저
         this.setupMonitor(); // dev 모니터(메트릭 미들웨어 + /__kusto/metrics) — 라우트보다 먼저
         this.setupHealthCheck(); // /healthz readiness (글로벌 라우트보다 먼저)
-        this.setupDocumentationRoutes(); // 문서화 라우트를 먼저 등록
+        // 개발용 엔드포인트도 라우트보다 먼저 — 앱의 NOTFOUND 라우트가 뒤에 오는 경로를 모두 가로챈다.
+        this.setupDocumentationRoutes();
+        SchemaApiSetup.registerSchemaApi(this._app, '/api/schema');
         await this.loadRoutes(); // await: 전역 에러 핸들러보다 라우트가 먼저 등록되도록 보장
         this.setupViews();
-
-        // 스키마 API 등록 (개발 모드에서만)
-        try {
-            SchemaApiSetup.registerSchemaApi(this._app, '/api/schema');
-        } catch (error) {
-            if (process.env.NODE_ENV === 'development') {
-                log.Warn('Error while registering Schema API:', error);
-            }
-        }
 
         // 전역 에러 핸들러(4-arg)를 가장 마지막에 마운트(모든 라우트/미들웨어 에러 포착).
         this._app.use(globalErrorMiddleware);
@@ -228,17 +229,19 @@ export class Core {
 
     private setupViews(): void {
         this._app.set('view engine', this._config.viewEngine);
-        this._app.set('views', this._config.viewsPath);
+        // webpack 은 `src/app/views` 를 번들 옆 `views/` 로 복사한다. dist 만 배포하면 설정 경로
+        // (`./src/app/views`)는 없으므로 번들 쪽을 먼저 찾는다.
+        const views =
+            process.env.WEBPACK_BUILD === 'true'
+                ? [path.join(__dirname, 'views'), this._config.viewsPath]
+                : this._config.viewsPath;
+        this._app.set('views', views);
 
-        log.Debug('Views configured', {
-            engine: this._config.viewEngine,
-            path: this._config.viewsPath,
-        });
+        log.Debug('Views configured', { engine: this._config.viewEngine, views });
     }
 
     private setupDocumentationRoutes(): void {
-        // 환경 변수 체크: development 모드이고 AUTO_DOCS가 true일 때만 활성화
-        const isDevelopment = process.env.NODE_ENV !== 'production';
+        const isDevelopment = isDevelopmentEnvironment();
         const autoDocsEnabled = process.env.AUTO_DOCS === 'true';
 
         if (!isDevelopment || !autoDocsEnabled) {
@@ -298,6 +301,9 @@ export class Core {
         // (await 없이 진행하면 라우트/healthz 등록 전에 서버가 listen 하는 race 가 생긴다.)
         if (!this._isInitialized) {
             await this.initialize();
+        } else if (!prismaManager.getStatus().initialized) {
+            // stop() 이 DB 연결을 끊었다 — 라우트와 repository 는 남아 있으므로 연결만 다시 만든다.
+            await this.initializePrismaManager();
         }
 
         const serverPort = port || this._config.port;
@@ -395,12 +401,8 @@ export class Core {
     // 이 파일의 `initialize()` · `setupExpress()` 위쪽 줄 번호를 인용하는 주석이 있을 수 있어,
     // 클래스 머리에 줄을 더하면 그 인용이 조용히 틀린다(core/bootstrap/AGENTS.md 「Shutdown drain」).
 
-    /** 응답이 아직 `close` 되지 않은 요청 수. `start()` 가 서버에 건 `request` 리스너가 센다. */
-    private _inFlight = 0;
-    /** `drain()` 이 시작됐는가 — 그 뒤에 도착한 요청의 응답은 `Connection: close` 를 단다. */
-    private _draining = false;
-    /** 드레인 중 `_inFlight` 가 0 이 되면 부를 콜백. */
-    private _onInFlightZero?: (() => void) | undefined;
+    /** 지금 서버의 진행 중 응답. 서버마다 새로 만든다 — 이전 서버의 늦은 `close` 가 섞이지 않게. */
+    private _traffic: ServerTraffic = { inFlight: 0, draining: false };
     private _drainPromise?: Promise<boolean> | undefined;
 
     /**
@@ -410,14 +412,15 @@ export class Core {
      */
     private trackInFlight(server: Server): void {
         // 새 서버는 새 드레인을 받는다(`restart()` 뒤에 `drain()` 을 부르는 경우).
-        this._draining = false;
+        const traffic: ServerTraffic = { inFlight: 0, draining: false };
+        this._traffic = traffic;
         this._drainPromise = undefined;
         server.prependListener('request', (_req, res) => {
-            this._inFlight += 1;
-            if (this._draining && !res.headersSent) res.setHeader('Connection', 'close');
+            traffic.inFlight += 1;
+            if (traffic.draining && !res.headersSent) res.setHeader('Connection', 'close');
             res.once('close', () => {
-                this._inFlight -= 1;
-                if (this._inFlight === 0) this._onInFlightZero?.();
+                traffic.inFlight -= 1;
+                if (traffic.inFlight === 0) traffic.onZero?.();
             });
         });
     }
@@ -454,10 +457,11 @@ export class Core {
         const server = this._server;
         if (!server) return Promise.resolve(true);
 
-        this._draining = true;
+        const traffic = this._traffic;
+        traffic.draining = true;
         const startedAt = Date.now();
         log.Info('Draining HTTP server: no new connections, waiting for in-flight responses', {
-            inFlight: this._inFlight,
+            inFlight: traffic.inFlight,
             graceMs,
         });
 
@@ -469,7 +473,9 @@ export class Core {
                 if (settled) return;
                 settled = true;
                 timers.forEach(clearTimeout);
-                this._onInFlightZero = undefined;
+                traffic.onZero = undefined;
+                // 여기서 비워야 드레인 직후의 start() 가 닫히는 중인 서버를 돌려받지 않는다.
+                if (this._server === server) this._server = undefined;
                 // 남은 것은 응답이 없는 keep-alive 연결뿐이다. 닫아야 `server.close()` 가 끝난다.
                 server.closeIdleConnections();
                 const elapsedMs = Date.now() - startedAt;
@@ -477,7 +483,7 @@ export class Core {
                     log.Warn('Drain grace expired; cut the remaining connections', {
                         graceMs,
                         elapsedMs,
-                        stillInFlight: this._inFlight,
+                        stillInFlight: traffic.inFlight,
                     });
                 } else {
                     log.Info('HTTP server drained', { elapsedMs });
@@ -486,7 +492,7 @@ export class Core {
                 setImmediate(() => resolve(!forced));
             };
 
-            this._onInFlightZero = settle;
+            traffic.onZero = settle;
             timers.push(
                 setTimeout(() => {
                     forced = true;
@@ -499,10 +505,8 @@ export class Core {
             );
 
             // 새 연결을 받지 않는다. 콜백은 마지막 연결이 닫힐 때 온다 — 이 Promise 의 신호가 아니다(위 ③).
-            server.close(() => {
-                if (this._server === server) this._server = undefined;
-            });
-            if (this._inFlight === 0) settle();
+            server.close();
+            if (traffic.inFlight === 0) settle();
         });
         return this._drainPromise;
     }
@@ -554,6 +558,7 @@ export class Core {
      * Initialize PrismaManager to handle multiple database connections
      */
     private async initializePrismaManager(): Promise<void> {
+        this._degraded = {};
         try {
             log.Debug('Initializing Prisma Manager...');
             await prismaManager.initialize();
@@ -624,6 +629,7 @@ export class Core {
      * - 미생성(isGenerated=false) DB 폴더는 readiness 대상에서 제외한다 — 그렇지 않으면
      *   client 를 아직 generate 하지 않은 폴더 때문에 /healthz 가 영구 degraded 가 된다.
      * - 설정된 생성 DB 가 0개면(total=0) healthy 로 본다(DB 를 쓰지 않는 앱).
+     * - 연결 상태는 마지막 확인(부팅, 재연결, `/healthz`) 결과다. 이 메서드는 쿼리를 보내지 않는다.
      * - prismaManager 는 개별 DB 연결 실패를 내부에서 흡수하므로, degraded 사유는
      *   주로 getStatus().databases 의 미연결 목록에서 도출한다(_degraded.prisma 는
      *   prismaManager.initialize() 전체가 throw 한 드문 경우에만 채워진다).
@@ -663,12 +669,14 @@ export class Core {
 
     /**
      * /healthz readiness 엔드포인트 등록 (P0-1).
+     * 요청마다 DB 에 `SELECT 1` 을 보내 확인한다(3초 한도, 결과는 5초 재사용).
      * 완전 정상일 때만 200, degraded 면 503 을 반환하여
      * 오케스트레이터(k8s/LB/서버리스 워머)가 트래픽을 게이팅할 수 있게 한다.
      * 글로벌 라우트 미들웨어(DB 의존)보다 먼저, 직접 app 에 등록한다.
      */
     private setupHealthCheck(): void {
-        this._app.get('/healthz', (_req, res) => {
+        this._app.get('/healthz', async (_req, res) => {
+            await prismaManager.getCachedHealth();
             const readiness = this.getReadiness();
             // 운영에서는 상태 둘만 — `prisma` 칸은 ORM 이름 · DB 폴더 이름 · 부팅 오류 원문(호스트 ·
             // 포트 · 환경변수 이름)을 싣는다. 원인은 `initializePrismaManager` 의 로그와
@@ -710,16 +718,23 @@ export class Core {
         });
     }
 
-    /** Express 라우터 스택에서 등록된 라우트 수(best-effort). */
+    /** 등록된 라우트 수. 로더가 폴더마다 라우터를 중첩해 마운트하므로 하위 스택까지 센다. */
     private countRoutes(): number {
-        // Express 5 는 `app.router`(lazy 생성 getter), Express 4 는 `app._router` 였다.
-        const app = this._app as unknown as {
-            router?: { stack?: Array<{ route?: unknown }> };
-        };
-        const stack = app.router?.stack;
-        if (!Array.isArray(stack)) return 0;
-        return stack.filter((l) => l.route).length;
+        return countRoutesInStack((this._app as unknown as { router?: RouterLike }).router?.stack);
     }
+}
+
+/** router v2 의 필요한 부분만: 라우트 레이어는 `route`, 중첩 라우터 레이어는 `handle.stack` 을 갖는다. */
+interface RouterLike {
+    stack?: Array<{ route?: unknown; handle?: RouterLike }>;
+}
+
+function countRoutesInStack(stack: RouterLike['stack']): number {
+    if (!Array.isArray(stack)) return 0;
+    return stack.reduce(
+        (count, layer) => count + (layer.route ? 1 : countRoutesInStack(layer.handle?.stack)),
+        0,
+    );
 }
 
 // ── 종료 드레인의 유예 ───────────────────────────────────────────
@@ -770,13 +785,14 @@ function parseNonNegativeIntEnv(raw: string | undefined): number | undefined {
  * 0 이상의 정수가 아니면 기본값이다 — `''` 이 `Number('')` = 0 으로, 오타가 `NaN` 으로 서버에
  * 들어가 keep-alive 경합을 되살리거나 타임아웃을 끄지 않도록. 기본값: keepAlive 65000,
  * headers = keepAlive + 5000(headers 는 keepAlive 보다 커야 재사용 소켓에서 헤더 수신 중에 끊기지 않는다).
+ * keepAlive 0 은 "제한 없음" 이라 더할 값이 아니다 — headers 는 기본값 70000 을 쓴다.
  */
 export function resolveServerTimeouts(): { keepAliveTimeout: number; headersTimeout: number } {
     const keepAliveTimeout =
         parseNonNegativeIntEnv(process.env.KEEP_ALIVE_TIMEOUT_MS) ?? DEFAULT_KEEP_ALIVE_TIMEOUT_MS;
     const headersTimeout =
         parseNonNegativeIntEnv(process.env.HEADERS_TIMEOUT_MS) ??
-        keepAliveTimeout + HEADERS_TIMEOUT_MARGIN_MS;
+        (keepAliveTimeout || DEFAULT_KEEP_ALIVE_TIMEOUT_MS) + HEADERS_TIMEOUT_MARGIN_MS;
     return { keepAliveTimeout, headersTimeout };
 }
 

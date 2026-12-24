@@ -5,10 +5,20 @@ import { DependencyInjector } from '@lib/data/di/dependencyInjector';
 import { Injectable } from '@lib/types/generated-injectable-types';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
-import { ResponseSerializer, applyResponseSerializer } from '@lib/http/serialization/serializer';
+import {
+    ResponseSerializer,
+    applyResponseSerializer,
+    serialize,
+    serializeDirectJson,
+} from '@lib/http/serialization/serializer';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
 import { ErrorHandler, GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
+import { ErrorFormatter } from '@lib/http/errors/errorFormatter';
+import { redactUrlSecrets } from '@lib/http/errors/errorSanitizer';
+
+/** 본문이 없는 상태 코드. 핸들러가 값을 돌려주지 않아도 이 상태를 정했으면 응답이 끝난 것이다. */
+const BODILESS_STATUSES = new Set([204, 205, 304]);
 
 export interface RequestConfig {
     body?: Schema;
@@ -73,7 +83,7 @@ export interface ValidatedRequest<TConfig extends RequestConfig = RequestConfig>
 
 // Type to infer validated data structure from schema
 type InferValidatedData<T extends Schema> = {
-    [K in keyof T]: T[K] extends { required: true }
+    [K in keyof T]: T[K] extends { required: true } | { default: unknown }
         ? ExtractFieldType<T[K]>
         : T[K] extends { required: false }
           ? ExtractFieldType<T[K]> | undefined
@@ -93,7 +103,7 @@ export type ExtractFieldType<T extends FieldSchema> = T['type'] extends 'string'
             ? any
             : T['type'] extends 'email'
               ? string
-              : T['type'] extends 'url'
+              : T['type'] extends 'url' | 'uuid'
                 ? string
                 : T['type'] extends 'file'
                   ? any
@@ -165,7 +175,10 @@ export class RequestHandler {
             // 검증 실패 시 에러 응답
             if (errors.length > 0) {
                 // 개발자를 위한 자세한 로깅
-                log.Silly(`Validation errors for ${req.method} ${req.originalUrl}`, { errors });
+                log.Silly(
+                    `Validation errors for ${req.method} ${redactUrlSecrets(req.originalUrl)}`,
+                    { errors },
+                );
                 return this.sendError(res, 422, 'Validation failed', undefined, errors);
             }
 
@@ -176,11 +189,14 @@ export class RequestHandler {
     }
 
     /**
-     * 응답 데이터 검증 및 필터링
-     * 스키마에 정의되지 않은 추가 필드가 있는지도 검사
+     * 응답 데이터 검증 및 필터링. 배열이면 스키마를 원소마다 적용한다.
+     * 최상위에 스키마에 없는 필드가 있으면 던지고, 중첩 객체의 그런 필드는 빼고 경고를 남긴다.
      */
     static validateAndFilterResponse(data: any, schema: Schema): any {
         if (!schema) return data;
+        if (Array.isArray(data)) {
+            return data.map((item) => this.validateAndFilterResponse(item, schema));
+        }
 
         // 정의되지 않은 필드 검사
         const undefinedFields = this.checkUndefinedFields(data, schema);
@@ -190,7 +206,7 @@ export class RequestHandler {
             );
         }
 
-        const result = Validator.validate(data, schema);
+        const result = Validator.validate(data, schema, 'response');
         if (!result.isValid) {
             throw new Error(
                 `Response validation failed: ${result.errors.map((e) => e.message).join(', ')}`,
@@ -222,7 +238,8 @@ export class RequestHandler {
     }
 
     /**
-     * 성공 응답 전송
+     * 핸들러가 돌려준 데이터를 보낸다. BigInt · Date · Decimal · 바이트는 검증 전에 JSON 값으로 바꾼다.
+     * 상태 코드가 400 이상이면 같은 봉투에 `success: false` 로 싣는다.
      */
     static sendSuccess(
         res: Response,
@@ -231,7 +248,7 @@ export class RequestHandler {
         responseSchema?: Schema,
         responseConfig?: ResponseConfig,
     ): void {
-        let filteredData = data;
+        let filteredData: unknown;
 
         // 응답 상태 코드가 ResponseConfig에 정의되어 있는지 확인
         if (responseConfig && !responseConfig[statusCode]) {
@@ -250,27 +267,27 @@ export class RequestHandler {
             );
         }
 
-        // 응답 스키마가 있으면 데이터 필터링
-        if (responseSchema && data) {
-            try {
-                filteredData = this.validateAndFilterResponse(data, responseSchema);
-            } catch (error) {
-                log.Error('Response validation error', {
-                    error: error instanceof Error ? error.message : 'Unknown error',
-                    stack: error instanceof Error ? error.stack : undefined,
-                });
-                return this.sendError(
-                    res,
-                    500,
-                    ErrorHandler.isSanitizing()
-                        ? GENERIC_SERVER_ERROR
-                        : 'Internal server error - response validation failed',
-                );
+        try {
+            filteredData = serialize(data);
+            if (responseSchema && filteredData) {
+                filteredData = this.validateAndFilterResponse(filteredData, responseSchema);
             }
+        } catch (error) {
+            log.Error('Response validation error', {
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+            });
+            return this.sendError(
+                res,
+                500,
+                ErrorHandler.isSanitizing()
+                    ? GENERIC_SERVER_ERROR
+                    : 'Internal server error - response validation failed',
+            );
         }
 
         const response: ApiResponse = {
-            success: true,
+            success: statusCode < 400,
             data: filteredData,
             timestamp: new Date().toISOString(),
         };
@@ -469,7 +486,14 @@ export class RequestHandler {
 
                     // 자동 테스트 위해 첫 번째 미들웨어로 오류를 반환하는 함수 추가
                     middlewares.push((req: Request, res: Response) => {
-                        this.sendError(res, 500, `API Implementation Error: ${errorMessage}`);
+                        // 메시지에 소스 파일 경로가 들어 있다.
+                        this.sendError(
+                            res,
+                            500,
+                            ErrorHandler.isSanitizing()
+                                ? GENERIC_SERVER_ERROR
+                                : `API Implementation Error: ${errorMessage}`,
+                        );
                     });
                     return middlewares;
                 }
@@ -489,11 +513,23 @@ export class RequestHandler {
         // validatedData 가 보장되는 핸들러 컨텍스트에서만 ValidatedRequest 로 좁힌다.
         middlewares.push(async (req: Request, res: Response, _next: NextFunction) => {
             const vreq = req as ValidatedRequest;
+            const direct = config.serialize
+                ? serializeDirectJson(req, res, config.serialize, (error) =>
+                      this.sendHandlerFailure(req, res, error),
+                  )
+                : undefined;
             try {
                 // Dependency injector에서 모든 injectable 모듈 가져오기
                 const injected = DependencyInjector.getInstance().getInjectedModules();
 
                 const result = await handler(vreq, res, injected, repositoryManager, prismaManager);
+
+                // 핸들러가 res.json() 으로 직접 답했고 비동기 serializer 가 아직 도는 중이면 그것을 기다린다.
+                const sending = direct?.pending();
+                if (sending) {
+                    await sending;
+                    return;
+                }
 
                 // 이미 응답이 전송되었으면 리턴
                 if (res.headersSent) {
@@ -508,53 +544,81 @@ export class RequestHandler {
                     const out = config.serialize
                         ? await applyResponseSerializer(result, config.serialize, vreq)
                         : result;
+                    direct?.restore();
                     this.sendSuccess(res, out, statusCode, responseSchema, config.response);
+                } else if (BODILESS_STATUSES.has(res.statusCode)) {
+                    // 그 밖의 상태에서 undefined 는 "아직 답하는 중"(res.sendFile, stream.pipe(res), 콜백)일
+                    // 수 있어 여기서 끝내지 않는다.
+                    res.end();
                 }
             } catch (error) {
-                // 로그는 분기 *안에서* 찍는다 — 분기보다 먼저 무조건 log.Error 를 부르면
-                // `HttpRejection`(400/404/409 같은 의도된 거절)까지 스택 트레이스와 함께
-                // "핸들러 실패"로 기록된다. 비즈니스 거절은 인프라 실패가 아니고, 거절을
-                // `throw` 로 내는 라우트가 늘수록 그 소음이 에러율의 신호를 덮는다.
-                // `sendError` 자신은 로그를 찍지 않으므로 거절이 두 번 기록될 걱정은 없다.
-                if (error instanceof HttpRejection) {
-                    // 이미 상태 코드로 응답에 남고 요청 로그가 잡아준다 — Debug 로 낮춘다.
-                    log.Debug('Handler rejected', {
-                        path: req.originalUrl,
-                        method: req.method,
-                        status: error.status,
-                        code: error.code,
-                        message: error.message,
-                    });
-                } else {
-                    // 일반 예외: 버그·인프라 실패다. 스택과 함께 Error 레벨로 남긴다.
-                    log.Error('Handler error', {
-                        path: req.originalUrl,
-                        method: req.method,
-                        error: error instanceof Error ? error.message : 'Unknown error',
-                        stack: error instanceof Error ? error.stack : undefined,
-                    });
-                }
-
-                if (!res.headersSent) {
-                    // HttpRejection 은 라우트가 사용자에게 보여주려고 지은, 이미 안전한
-                    // 메시지다 — 아래 프로덕션 새니타이즈를 거치지 않고 그대로 내보낸다.
-                    if (error instanceof HttpRejection) {
-                        this.sendRejection(res, error);
-                        return;
-                    }
-
-                    // 일반 예외: development 가 아니면 메시지를 감춘다(내부 문구/스택 유출 방지).
-                    // 실패 시 닫힘 — staging/미설정 NODE_ENV 도 가린다(ErrorHandler.isSanitizing).
-                    const message =
-                        !ErrorHandler.isSanitizing() && error instanceof Error
-                            ? error.message
-                            : 'Internal server error';
-                    this.sendError(res, 500, message);
-                }
+                this.sendHandlerFailure(req, res, error);
             }
         });
 
         return middlewares;
+    }
+
+    /** 핸들러가 던진 오류를 기록하고 응답으로 옮긴다. */
+    private static sendHandlerFailure(req: Request, res: Response, error: unknown): void {
+        const prismaInfo = ErrorFormatter.prismaClientError(error);
+
+        // 로그는 분기 *안에서* 찍는다 — 분기보다 먼저 무조건 log.Error 를 부르면
+        // `HttpRejection`(400/404/409 같은 의도된 거절)까지 스택 트레이스와 함께
+        // "핸들러 실패"로 기록된다. 비즈니스 거절은 인프라 실패가 아니고, 거절을
+        // `throw` 로 내는 라우트가 늘수록 그 소음이 에러율의 신호를 덮는다.
+        // `sendError` 자신은 로그를 찍지 않으므로 거절이 두 번 기록될 걱정은 없다.
+        if (error instanceof HttpRejection) {
+            // 이미 상태 코드로 응답에 남고 요청 로그가 잡아준다 — Debug 로 낮춘다.
+            log.Debug('Handler rejected', {
+                path: redactUrlSecrets(req.originalUrl ?? ''),
+                method: req.method,
+                status: error.status,
+                code: error.code,
+                message: error.message,
+            });
+        } else if (prismaInfo) {
+            log.Warn('Handler failed on a client-side database error', {
+                path: redactUrlSecrets(req.originalUrl ?? ''),
+                method: req.method,
+                status: prismaInfo.status,
+                code: prismaInfo.code,
+            });
+        } else {
+            // 일반 예외: 버그·인프라 실패다. 스택과 함께 Error 레벨로 남긴다.
+            log.Error('Handler error', {
+                path: redactUrlSecrets(req.originalUrl ?? ''),
+                method: req.method,
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+            });
+        }
+
+        if (!res.headersSent) {
+            // HttpRejection 은 라우트가 사용자에게 보여주려고 지은, 이미 안전한
+            // 메시지다 — 아래 프로덕션 새니타이즈를 거치지 않고 그대로 내보낸다.
+            if (error instanceof HttpRejection) {
+                this.sendRejection(res, error);
+                return;
+            }
+
+            // 일반 예외: development 가 아니면 메시지를 감춘다(내부 문구/스택 유출 방지).
+            // 실패 시 닫힘 — staging/미설정 NODE_ENV 도 가린다(ErrorHandler.isSanitizing).
+            const message =
+                !ErrorHandler.isSanitizing() && error instanceof Error
+                    ? error.message
+                    : 'Internal server error';
+            if (prismaInfo) {
+                this.sendError(
+                    res,
+                    prismaInfo.status,
+                    ErrorHandler.isSanitizing() ? prismaInfo.code : message,
+                    prismaInfo.code,
+                );
+                return;
+            }
+            this.sendError(res, 500, message);
+        }
     }
 
     /**

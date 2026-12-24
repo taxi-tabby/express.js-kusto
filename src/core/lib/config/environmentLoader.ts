@@ -1,6 +1,15 @@
-import { config } from 'dotenv';
-import path from 'path';
+import { loadEnvFiles } from '@lib/config/envFiles';
 import { log } from '@ext/winston';
+
+/**
+ * 개발 전용 기능(/docs, /api/schema, 모니터)을 열어도 되는 환경인지.
+ *
+ * 정확히 `development` 일 때만 참이다. `NODE_ENV !== 'production'` 으로 물으면 staging 이나
+ * 오타 난 값에서 내부 구조가 공개된다 — 모르는 값은 운영으로 본다.
+ */
+export function isDevelopmentEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
+    return env.NODE_ENV === 'development';
+}
 
 /**
  * 환경변수 로더 유틸리티
@@ -17,12 +26,9 @@ export class EnvironmentLoader {
             return;
         }
 
-        // .env 파일 로드
-        const envPath = path.resolve(process.cwd(), '.env');
-        const result = config({ path: envPath });
-
-        if (result.error) {
-            log.Warn('.env file not found or could not be loaded:', result.error.message);
+        const { loaded, missing } = loadEnvFiles();
+        if (loaded.length === 0) {
+            log.Debug('No .env file found; using process environment variables only', { missing });
         }
 
         this.isLoaded = true;
@@ -46,10 +52,11 @@ export class EnvironmentLoader {
     }
 
     /**
-     * 현재 환경이 개발환경인지 확인
+     * 현재 환경이 개발환경인지 확인 — NODE_ENV 가 정확히 'development' 일 때만 참
      */
     static isDevelopment(): boolean {
-        return !this.isProduction();
+        this.load(); // 환경변수 로드 보장
+        return isDevelopmentEnvironment();
     }
 
     /**

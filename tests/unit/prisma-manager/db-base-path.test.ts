@@ -18,9 +18,12 @@ describe('getAppDbBasePath — dist-aware DB folder base', () => {
         expect(getAppDbBasePath('/proj')).toBe(path.join('/proj', 'src', 'app', 'db'));
     });
 
-    it('번들: WEBPACK_BUILD=true → dist/src/app/db', () => {
+    it('번들: 작업 디렉터리가 어디든 번들이 있는 폴더에서 찾는다', () => {
         process.env.WEBPACK_BUILD = 'true';
-        expect(getAppDbBasePath('/proj')).toBe(path.join('/proj', 'dist', 'src', 'app', 'db'));
+        const expected = path.join('/srv/app/dist', 'src', 'app', 'db');
+        expect(getAppDbBasePath('/srv/app', '/srv/app/dist')).toBe(expected);
+        expect(getAppDbBasePath('/srv/app/dist', '/srv/app/dist')).toBe(expected);
+        expect(getAppDbBasePath('/', '/srv/app/dist')).toBe(expected);
     });
 
     it('production + dist/server.js 존재 → dist/src/app/db (WEBPACK_BUILD 없어도)', () => {

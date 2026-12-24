@@ -600,7 +600,7 @@ export class TransactionCommitManager {
                 return false; // 형식이 잘못된 경우 사용 가능으로 간주
             }
         } catch (error) {
-            log.Error(`Failed to check PostgreSQL lock for ${lockName}:`, error);
+            log.Error(`Failed to check PostgreSQL lock for ${lockName}`, { error });
             return true; // 에러 시 안전하게 차단된 것으로 간주
         }
     }
@@ -653,7 +653,7 @@ export class TransactionCommitManager {
 
             return false;
         } catch (error) {
-            log.Error(`Failed to check MySQL lock for ${lockName}:`, error);
+            log.Error(`Failed to check MySQL lock for ${lockName}`, { error });
             return true;
         }
     }
@@ -677,6 +677,11 @@ export class TransactionCommitManager {
         }
     }
 
+    /** 커밋 순서: 우선순위가 높은 것부터, 같으면 입력 순서대로. 보상은 이 순서의 역순이다. */
+    private inCommitOrder(participants: TransactionParticipant[]): TransactionParticipant[] {
+        return [...participants].sort((a, b) => (b.priority || 0) - (a.priority || 0));
+    }
+
     /**
      * Phase 2: Sequential Commit - 우선순위 순으로 순차적 커밋 수행
      * 실패 시 이미 커밋된 것들에 대해 보상 트랜잭션 필요
@@ -691,9 +696,7 @@ export class TransactionCommitManager {
 
         try {
             // 우선순위 순으로 정렬 (높은 우선순위부터)
-            const sortedParticipants = [...participants].sort(
-                (a, b) => (b.priority || 0) - (a.priority || 0),
-            );
+            const sortedParticipants = this.inCommitOrder(participants);
 
             // 순차적 커밋 실행 (Saga Pattern)
             for (const participant of sortedParticipants) {
@@ -814,7 +817,7 @@ export class TransactionCommitManager {
                 {
                     isolationLevel: config.isolationLevel as any,
                     maxWait: config.commitTimeout || 15000,
-                    timeout: config.commitTimeout || 15000,
+                    timeout: participant.timeout ?? config.commitTimeout ?? 15000,
                 },
             );
 
@@ -914,7 +917,7 @@ export class TransactionCommitManager {
         globalTxId: string,
     ): Promise<any[]> {
         const compensationResults: any[] = [];
-        const committedParticipants = participants.filter(
+        const committedParticipants = this.inCommitOrder(participants).filter(
             (p) => p.state === TransactionState.COMMITTED,
         );
 
@@ -938,7 +941,7 @@ export class TransactionCommitManager {
                         {
                             isolationLevel: config.isolationLevel as any,
                             maxWait: config.commitTimeout || 15000,
-                            timeout: config.commitTimeout || 15000,
+                            timeout: participant.timeout ?? config.commitTimeout ?? 15000,
                         },
                     );
 

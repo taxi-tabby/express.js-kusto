@@ -6,13 +6,17 @@
 
 ## 🔌 자동 재연결 정책
 
-Express.js-Kusto 의 `PrismaManager` 는 **쿼리 실행 중 연결 에러를 감지하면** 자동으로 재연결을 시도하고 같은 쿼리를 재시도한다. AWS Lambda / Vercel / Cloud Run 같이 인스턴스가 idle 후 깨어나는 환경에서 첫 쿼리가 깨지는 문제를 자동으로 흡수하기 위한 설계.
+Express.js-Kusto 의 `PrismaManager` 는 **쿼리 실행 중 연결 에러를 감지하면** 재연결한 뒤, **다시 보내도 안전한 쿼리만** 재시도한다. AWS Lambda / Vercel / Cloud Run 같이 인스턴스가 idle 후 깨어나는 환경에서 첫 쿼리가 깨지는 문제를 자동으로 흡수하기 위한 설계.
 
 ### 동작 모델
 
 | 항목 | 동작 |
 |------|------|
 | 트리거 | `getWrap()` Proxy 가 감싼 클라이언트의 쿼리 실행 중 connection-class 에러 발생 시 |
+| 재시도 대상 | 연결 전에 실패한 쿼리(연결 거부, 풀 대기 초과 등)는 전부. 보낸 뒤 끊긴 경우(P1017, ECONNRESET 등)는 **읽기만** — 쓰기·raw·트랜잭션은 이미 반영됐을 수 있어 오류로 끝난다 (`databaseErrors.ts`) |
+| 동시 재연결 | DB 마다 한 번에 하나. 먼저 핑을 보내 이미 살아 있으면 그대로 쓴다 |
+| 부팅 | DB 에 닿지 못해도 클라이언트는 등록된 채 남아, DB 가 살아나면 다음 쿼리에서 연결된다 |
+| `/healthz` | `getCachedHealth()` — 실제 쿼리(제한 3초), 5초 캐시 |
 | 백오프 | 지수 백오프 (시도당 약 ×1.5, 상한 8초) |
 | 최대 재시도 | `MAX_RECONNECTION_ATTEMPTS = 3` |
 | 누적 실패 후 쿨다운 | `RECONNECTION_COOLDOWN_MS = 30000` (30초) |
@@ -95,7 +99,12 @@ npm run db -- <명령어> [옵션]
 | `execute` | 원시 SQL 명령 실행 | `-d <db>`, `-c <command>` | `npm run db -- execute -d default -c "SELECT COUNT(*) FROM User;"` |
 | `debug` | 디버깅 정보 표시 | - | `npm run db -- debug` |
 | `version` | Prisma CLI 버전 정보 | - | `npm run db -- version` |
-| `rollback` ⚠️ | 마이그레이션 롤백 (위험) | `-d <db>`, `-t <target>` | `npm run db -- rollback -d default -t 1` |
+| `rollback` ⚠️ | 마이그레이션 롤백 (위험) | `-d <db>`, `-t <target>`, `--list`, `--preview` | `npm run db -- rollback -d default -t 1` |
+| `migrate -t diff` | 스키마 차이를 SQL 로 출력 | `--from-empty`/`--from-schema`/`--from-config-datasource`, `--to-schema`/`--to-config-datasource`, `--script` | `npm run db -- migrate -t diff -d default --from-empty --script` |
+| `migrate -t resolve` | 마이그레이션 상태를 직접 표시 | `--applied <이름>` 또는 `--rolled-back <이름>` | `npm run db -- migrate -t resolve -d default --applied 20240101_init` |
+
+> 실패하거나 보안 코드를 취소하면 종료 코드는 1 이다. 여러 DB 를 한꺼번에 돌리면 끝까지 진행한 뒤 실패한 DB 를 모아 알린다.
+> `rollback` 은 마이그레이션 폴더를 `src/app/db/<db>/migrations-backup/<시각>/` 에 백업하고, 실패하면 되돌린다.
 
 > `-d` 인자는 `src/app/db/` 의 폴더명이며 코드베이스에 실제 존재해야 한다. 기본 저장소에는 `default` 폴더만 들어 있다.
 
@@ -181,25 +190,11 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DEFAULT__KUSTO_RDB_URL")  // 방식 1: 환경변수 직접 지정
+  // url 은 적지 않는다 (Prisma 7 CLI 가 거부). 폴더 이름으로 정해진다.
+  // 예: src/app/db/default/ → DEFAULT__KUSTO_RDB_URL 환경변수 사용
 }
 
 // 여기에 모델 정의...
-```
-
-또는 Prisma 7 스타일로 `url`을 생략하면 폴더명 컨벤션이 자동 적용됩니다:
-
-```prisma
-generator client {
-  provider = "prisma-client-js"
-  output   = "client"
-}
-
-datasource db {
-  provider = "postgresql"
-  // url 생략 → 폴더명 기반 자동 결정 (방식 2)
-  // 예: src/app/db/default/ → DEFAULT__KUSTO_RDB_URL 환경변수 사용
-}
 ```
 
 ### 🔧 스키마 구성 규칙
@@ -209,28 +204,13 @@ datasource db {
 | `generator.provider` | `"prisma-client-js"` | ❌ 필수 | Prisma 클라이언트 생성기 |
 | `generator.output` | `"client"` | ❌ 필수 | 클라이언트 출력 폴더 |
 | `datasource.provider` | `"postgresql"` 등 | Prisma 지원 내에서 자율 | 데이터베이스 타입 (자동 감지됨) |
-| `datasource.url` | `env("변수명")` 또는 생략 | ✅ 선택 | 생략 시 폴더명 컨벤션 자동 적용 |
+| `datasource.url` | 생략 | ❌ 적지 않음 | Prisma 7 은 스키마의 `url` 을 거부한다. 폴더명 컨벤션이 적용된다 |
 
-> **⚠️ 중요**: `generator` 설정은 프레임워크 동작을 위해 반드시 유지해야 합니다. `datasource.provider`는 자동 감지되어 적절한 드라이버 어댑터(pg/mysql/sqlite)가 동적 로드됩니다.
+> **⚠️ 중요**: `generator` 설정은 프레임워크 동작을 위해 반드시 유지해야 합니다. `datasource.provider`는 자동 감지되어 적절한 드라이버 어댑터가 로드됩니다. PostgreSQL 어댑터는 기본 포함이고, MySQL(`@prisma/adapter-mariadb`)과 SQLite(`@prisma/adapter-better-sqlite3`)는 직접 설치해야 합니다.
 
 ### 📌 환경변수 결정 규칙
 
-DB URL 환경변수는 **두 가지 방식**으로 결정됩니다:
-
-#### 방식 1: `schema.prisma`에 직접 지정 (우선)
-
-`datasource.url`에 `env("변수명")`이 있으면 해당 변수명을 그대로 사용합니다.
-
-```prisma
-datasource db {
-  provider = "postgresql"
-  url      = env("MY_CUSTOM_DB_URL")  // → MY_CUSTOM_DB_URL 환경변수 사용
-}
-```
-
-#### 방식 2: 폴더명 기반 컨벤션 (자동)
-
-`schema.prisma`에 `url = env(...)` 구문이 없는 경우 (Prisma 7 스타일 등), 폴더명에서 자동으로 환경변수명을 생성합니다.
+DB URL 환경변수의 이름은 폴더명에서 자동으로 정해집니다.
 
 **규칙**: `{FOLDER_NAME}__KUSTO_RDB_URL` (폴더명을 `UPPER_SNAKE_CASE`로 변환 + `__KUSTO_RDB_URL`)
 

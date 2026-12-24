@@ -2,10 +2,12 @@ import { ResponseConfig } from '@lib/http/validation/requestHandler';
 import { log } from '@ext/winston';
 import {
     buildOpenApiDocument,
+    syncConnectedDatabases,
     OpenApiSchemaOrRef,
     OpenApiDocument,
     RouteDocumentationLike,
 } from '@lib/devtools/documentation';
+import { isDevelopmentEnvironment } from '@lib/config/environmentLoader';
 import { getPackageInfo } from '@lib/config/packageInfo';
 
 /**
@@ -22,10 +24,10 @@ export type ApiDocumentation = OpenApiDocument;
 
 /**
  * 문서 자동화(AUTO_DOCS) 활성화 판정 — 단일 캐논 헬퍼.
- * production 이 아니고 AUTO_DOCS === 'true' 일 때만 활성화.
+ * NODE_ENV 가 정확히 development 이고 AUTO_DOCS === 'true' 일 때만 활성화.
  */
 export function isDocumentationEnabled(): boolean {
-    return process.env.NODE_ENV !== 'production' && process.env.AUTO_DOCS === 'true';
+    return isDevelopmentEnvironment() && process.env.AUTO_DOCS === 'true';
 }
 
 /**
@@ -218,6 +220,7 @@ export class DocumentationGenerator {
         if (!this.isDocumentationEnabled()) {
             throw new Error('Documentation is not enabled');
         }
+        syncConnectedDatabases();
         return buildOpenApiDocument({
             routes: this.routes as Parameters<typeof buildOpenApiDocument>[0]['routes'],
             schemas: this.schemas,

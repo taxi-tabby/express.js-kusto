@@ -3,34 +3,34 @@
 A self-updater that fetches framework core (`src/core`) files from GitHub releases and applies them safely.
 Because it is an operator-facing CLI, it is **exempt** from the runtime log conventions (English-only, no emoji).
 
-> Important: the updater deploys **framework-owned** files only — `src/core/**` (except `src/core/updater/` itself),
-> plus framework root files (`src/index.ts`, `bin/kusto.js`, `docs/`). **Consumer-owned** trees and project files are
-> excluded from the deployment file map and are **never overwritten**: `src/app/` (user code), `tests/` (tests are
-> per-project), `public/` (consumer assets), and project meta/config files (`package.json`, `tsconfig.*`,
-> `jest.config.*`, `webpack.config.js`, `nodemon.*`, `prisma.config.ts`, `artillery-test.yml`, `README.md`,
-> `CHANGELOG.md`, `LICENSE*`, `CLAUDE.md`, `.gitignore`/`.gitattributes`). The scan is inclusive-by-default, so these
-> exclusions are the gate — see the two SSOT predicates in `analy.ts`. Exposed via the unified `kusto` CLI as `kusto update <...>`.
+> Important: the updater touches **framework-owned** files only, an allow-list (`isFrameworkOwnedPath` in `analy.ts`):
+> `src/core/**` (except `src/core/updater/` itself and the three generated `*-types.ts`), `docs/**`, `src/index.ts`,
+> `bin/kusto.js`. The same predicate gates building the map **and** applying it (both the package map and the installed
+> map), so a package that lists `src/app/**`, `.env` or a root config cannot write or delete them. Exposed via the unified
+> `kusto` CLI as `kusto update <...>`. Because the updater is excluded from its own packages, changes in this folder do
+> not reach existing installs through `kusto update`; say so in `docs/07-update-system.md` when they matter.
 
 ## Structure
 
 ```
 updater/
-├── paths.ts       # path SSOT: PROJECT_ROOT/UPDATER_DIR/MAP_DIR/PACKAGES_DIR/PACKAGE_JSON_PATH
+├── paths.ts       # path SSOT: PROJECT_ROOT/UPDATER_DIR/MAP_DIR/PACKAGES_DIR/BACKUPS_DIR/PACKAGE_JSON_PATH
 ├── checksum.ts    # hash SSOT: SHA-256 default + file-map algo-field back-compat (defaults to md5 when absent)
 ├── archive.ts     # zip-slip (path-traversal) safe extraction
 ├── analy.ts       # scan core files → build file map (file map = {path: {checksum, algo}})
+├── dependencies.ts # framework vs project dependency comparison
 ├── generate.ts    # package file map + sources into a zip (release asset)
 ├── compare.ts     # compare current version vs latest release + extract download URL
 └── update.ts      # download → integrity check → plan → backup → apply/rollback
 ```
 
-Generated artifacts (`map/`, `packages/`, `temp-update/`, `.installed-map.json`) are gitignored.
+Generated artifacts (`map/`, `packages/`, `temp-update/`, `.installed-map.json`) are gitignored, and so are backups (`.kusto/update-backups/`).
 
 ## Files
 
 ### `paths.ts`
 - **Responsibility**: because the updater lives in `src/core/updater/`, its `__dirname` depth differs (`path.resolve(__dirname,'..')` is no longer the repo root), so all paths are derived in one place.
-- **Key exports**: `PROJECT_ROOT` (= three levels up, the base for applying updates), `UPDATER_DIR`, `MAP_DIR`, `PACKAGES_DIR`, `PACKAGE_JSON_PATH`.
+- **Key exports**: `PROJECT_ROOT` (= three levels up, the base for applying updates), `UPDATER_DIR`, `MAP_DIR`, `PACKAGES_DIR`, `BACKUPS_DIR` (`.kusto/update-backups`, outside `src`), `PACKAGE_JSON_PATH`.
 
 ### `checksum.ts`
 - **Responsibility**: the hash SSOT shared by the generator and the applier. When an entry has no `algo`, it is interpreted as the legacy format (md5) for back-compat.
@@ -41,11 +41,15 @@ Generated artifacts (`map/`, `packages/`, `temp-update/`, `.installed-map.json`)
 - **Key exports**: `isEntryInsideRoot` (pure guard, unit-tested), `extractZipSafe`.
 
 ### `analy.ts`
-- **Responsibility**: scan PROJECT_ROOT to build the core file map. Two SSOT exclusion predicates gate the inclusive-by-default scan: `shouldSkipDirectory(dirName, relativePath)` (skips build/VCS/editor dirs + consumer-owned trees `src/app`/`tests`/`public` + `src/core/updater`) and `shouldExcludeFromDeployment(fileName, relativePath)` (drops project meta/config files by name/pattern: npm files, `tsconfig.*`, `jest.config.*`, `webpack.config.js`, `nodemon.*`, `prisma.config.ts`, `artillery-test.yml`, `README.md`/`CHANGELOG.md`/`LICENSE*`, `CLAUDE.md`, and the three generated `*-types.ts`). Also honors `.gitignore`. Sets `algo: sha256` explicitly.
-- **Key exports**: `generateFileMap(outputDir?)`, `runAnalysis()`, `shouldSkipDirectory`, `shouldExcludeFromDeployment`.
+- **Responsibility**: the ownership allow-list and the file map built from it. `shouldSkipDirectory(dirName, relativePath)` only prunes directories that cannot hold framework files. Also honors `.gitignore`. Sets `algo: sha256` explicitly.
+- **Key exports**: `isFrameworkOwnedPath(relativePath)` (rejects backslashes and non-normalised paths), `generateFileMap(outputDir?)`, `runAnalysis()`, `shouldSkipDirectory`.
+
+### `dependencies.ts`
+- **Responsibility**: the package carries `framework-dependencies.json`; the applier prints how the project's `package.json` differs from it (the updater never edits `package.json`).
+- **Key exports**: `DEPENDENCIES_FILE`, `readDependencies(file)`, `dependencyDifferences(project, framework)`.
 
 ### `generate.ts`
-- **Responsibility**: package source files into a zip based on the file map (`file-map/` + `files/`). Produces the release asset.
+- **Responsibility**: package source files into a zip based on the file map (`file-map/` + `files/` + `framework-dependencies.json`). Produces the release asset.
 - **Key exports**: `generateAndCompress(outputDir?)`, `compressFilesFromMap(...)`, `compressFromExistingMap(...)`.
 
 ### `compare.ts`
@@ -53,7 +57,7 @@ Generated artifacts (`map/`, `packages/`, `temp-update/`, `.installed-map.json`)
 - **Key exports**: `checkForUpdates()`, `runUpdateCheck()`, `ComparisonResult`.
 
 ### `update.ts`
-- **Responsibility**: download → zip-slip-safe extraction → integrity check (against the authoritative file map) → plan (create/update/delete) → backup → apply, with rollback on failure. Uses `.installed-map.json` for deletion detection.
+- **Responsibility**: download → zip-slip-safe extraction → integrity check (against the authoritative file map) → plan (create/update/delete) → backup → apply, with rollback on failure. Uses `.installed-map.json` for deletion detection. Refuses a map without framework files, lists skipped entries and locally modified files that will be overwritten, and backs up to a new timestamped folder per run (kept with `keepBackup` or when local edits were overwritten; never touched by a later run or `--dry-run`). End of input at the confirmation is a failure (exit 1); answering `n` exits 0.
 - **Key exports**: `performUpdate(options)`, `runUpdate(options?)`, `UpdateOptions` (dryRun/yes/packagePath/keepBackup).
 
 ## Dependency / Trust Model

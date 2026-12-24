@@ -1,88 +1,96 @@
 # crud/ - CRUD engine (JSON:API v1.1)
 
-The tier that, when `router.CRUD(db, model, options)` is called, auto-generates JSON:API v1.1-compliant REST endpoints (index/show/create/update/destroy/recover/atomic/relationship). It handles query parsing, Prisma query building, JSON:API transformation, PK parsing, and media-type constants.
+Generates the JSON:API endpoints behind `router.CRUD(db, model, options)`. User-facing behaviour is documented in `docs/06-crud-router.md`; the option types live on `ExpressRouter.CRUD`.
 
 ## Structure
 
 ```
 crud/
-├── crudRouteBuilder.ts         # Orchestrator that registers CRUD routes in bulk (index/show/create/update/destroy/recover/atomic/relationship)
-├── crudHelpers.ts              # Query parsing + Prisma query builder + JSON:API transformation + JSON:API type definitions
-├── crudResponseSerializer.ts   # User-facing response filtering pre-pass (pick/omit/function serializers on raw Prisma data)
-├── primaryKeyParsers.ts        # :id parameter parsers (uuid/string/int/smart) — pure functions
-├── crudClientError.ts          # CrudClientError — explicit brand for CRUD-authored 4xx (sentence kept in production)
-└── jsonApiConstants.ts         # JSON:API media-type constants (SSOT)
+├── crudRouteBuilder.ts        # Which routes exist, and request -> rules -> response order
+├── crudRuntime.ts             # One CRUD() call resolved: keys, query parsing, scope, soft delete, single-row lookup
+├── crudFieldPolicy.ts         # Which fields/relations a client may name (include/select/filter/sort) and which serializers guard a path
+├── crudWrites.ts              # Shared write pipeline: check -> validate -> before hook -> execute -> after hook
+├── crudAtomic.ts              # POST /atomic on top of the write pipeline
+├── crudResponses.ts           # Documents, links, pagination, related/linkage responses
+├── crudResponseSerializer.ts  # User serializers (pick/omit/function) on raw rows
+├── crudErrorResponse.ts       # The single exit for CRUD errors
+├── crudHelpers.ts             # Query parser, Prisma query builder, JSON:API transformer, JSON:API types
+├── crudModelGraph.ts          # schema.prisma facts: fields, relations, keys, foreign keys
+├── crudClientError.ts         # Brand for CRUD-authored 4xx
+├── crudConstants.ts           # Default names, limits, action list
+├── primaryKeyParsers.ts       # Pure id parsers
+└── jsonApiConstants.ts        # JSON:API media types and version
 ```
+
+## Rules this tier must keep
+
+- **One rule, every entrance.** Relation reads are `show`; relationship writes are `update`; `/atomic` runs each operation as its own action. All go through `CrudRuntime` and `crudWrites`, so never call the model directly from a new route.
+- **Relations are not a side door.** Soft-deleted rows disappear from list relations and `scope` applies wherever a path returns to the root model (`relationGuard` in Prisma `where`, `hideOutOfScope` for to-one).
+- **Function serializers see full rows.** `select` is applied after them (`projection`).
+- **Hooks run only for reachable rows** (`assertReachable`).
+- **Hidden means unusable.** A field removed by a serializer must not be usable in filter or sort, and is rejected with the same sentence as a missing field.
+- **Client values are values.** Objects from the client never reach Prisma as nested writes or operators. Hook-produced data is trusted.
+- **Schema, not shape.** Types, relations and ids come from `CrudModelGraph`. Shape-based guessing remains only for the case where `schema.prisma` cannot be read (`policy.hasSchema === false`).
+- **Throw, do not send.** Handlers throw; `sendCrudError` answers. Register with `router.<verb>(path, ...)`, never `router.route()`: `WITH()` wraps the verb methods.
 
 ## Files
 
-### crudResponseSerializer.ts
-User-facing CRUD response filtering. `applyCrudSerializers(data, rootSerializer, includeSerializers, req, opts)`
-is a pure async pre-pass over RAW Prisma data (before JSON:API transform), so both includeMerge modes
-behave identically. Deterministic: relation nodes are addressed by `?include=` path keys, never by
-data-shape inference or `schemaAnalyzer`. Reuses `@lib/http/serialization/serializer`
-(`applyResponseSerializer`/`ResponseSerializer`); always preserves the identity key — the configured
-primaryKey for root records, and the first-present id/uuid/_id for included relation nodes. Consumed by
-`crudRouteBuilder` (show/create/index/update/recover handlers and the `GET /:id/:relation` relation route).
-
 ### crudRouteBuilder.ts
-**Responsibility**: The delegation target of `ExpressRouter.CRUD()`. When ExpressRouter passes a `CrudBuilderContext` carrying its shared capabilities, this builder picks the active actions (computed from `only`/`except`) and registers the Express routes. Each handler follows the flow: set the JSON:API Content-Type → parse query/PK → apply the include policy → call Prisma → serialize the JSON:API envelope → run the `beforeXxx`/`afterXxx` hooks. Soft delete (410 Gone response), relationship handling (connect/disconnect/set, with soft delete as a replacement), atomic operations (`POST /atomic`, transactional), and dev-mode schema registration are all handled here as well.
-**Main exports**:
-- `type CrudBuilderContext` — alias of the shared `RouterContext` (declared in `@lib/http/routing/expressRouter`, the single source of truth): the capabilities the builder needs from ExpressRouter (`router`, `basePath`, `schemaRegistry`, `schemaAnalyzer`, `wrapHandler`, `wrapMiddleware`, `registerDocumentation`).
-- `class CrudRouteBuilder` — the constructor takes a `CrudBuilderContext` and exposes the `build(databaseName, modelName, options?)` entry point. Everything else is private (`setupIndexRoute`/`setupShowRoute`/`setupCreateRoute`/`setupUpdateRoute`/`setupDestroyRoute`/`setupRecoverRoute`/`setupAtomicOperationsRoute`/`processRelationships`, etc.).
-**CRUD() options** (passed through `options` to `build()`):
-- `primaryKey`, `primaryKeyParser`, `only`/`except`: PK name, custom parser, action allow/deny list.
-- `middleware`, `validation`, `hooks` (`beforeXxx`/`afterXxx`): per-operation middleware, Zod validation, lifecycle hooks.
-- `serialize` / `serializeIncludes`: user response filtering applied via `crudResponseSerializer.applyCrudSerializers`
-  as a pre-pass on raw data; `serialize` shapes the root resource (typed to the model), `serializeIncludes`
-  shapes relations by `?include=` path and also applies on the `GET /:id/:relation` relation route (keyed by the
-  relation name); identity (id/uuid/_id) is always preserved. Deterministic across both includeMerge modes.
-**Dependencies**: same tier — `@lib/crud/crudHelpers` (CrudQueryParser, PrismaQueryBuilder, CrudResponseFormatter, JsonApiTransformer, JSON:API types), `@lib/crud/primaryKeyParsers` (parseString, parseIdSmart, getSmartPrimaryKeyParser), `@lib/crud/jsonApiConstants` (media types), `@lib/crud/crudResponseSerializer` (applyCrudSerializers). External tiers: `@lib/data/database/prismaManager` (`getWrap`/`getClient`, and `getFieldTypeMap` — resolved once per CRUD route and threaded into `buildFindManyOptions` for array-operator type validation), `@lib/http/validation/requestHandler` (validation middleware), `@lib/http/serialization/serializer` (BigInt/Date serialization), `@lib/http/errors/errorFormatter`·`errorHandler`·`errorCodes`·`httpRejection`, `@lib/devtools/schema-api/*` (CrudSchemaRegistry, PrismaSchemaAnalyzer, dev mode only), `@lib/devtools/documentation` (OpenAPI helpers), `@lib/http/routing/expressRouter` (types `HandlerFunction`·`MiddlewareHandlerFunction`), `@ext/winston`. Note: `sendMappedCrudError` first answers an `HttpRejection` (`@lib/http/errors/httpRejection`) thrown from a user hook with its own `status`/`code`/message in the JSON:API `errors[]` envelope (same envelope as CRUD's own 4xx; `details` is not carried; `formatJsonApiError` marks it `authoredDetail`, so a 4xx sentence survives production and a 5xx sentence is still masked). It then honors an explicit `error.statusCode` (when `isHttpErrorStatus` from `errorCodes`)/`error.code` (e.g. the filter-operator `INVALID_FILTER`/400 thrown by the query builder) before falling back to Prisma error mapping. `formatJsonApiError` sets `authoredDetail` only for `CrudClientError` instances (`@lib/crud/crudClientError`) and `HttpRejection` instances with status < 500, so the engine's own sentences (pagination/filter/include/ID-mismatch/not-found/relationship/content-type) survive production sanitization. Anything else — plain `Error`s or duck-typed `{ statusCode }` from user hooks or libraries, Prisma-derived 4xx (P2002 → 409, `PrismaClientValidationError` → 400) — and every 5xx stay masked. All framework 4xx construction sites in the builder and `crudHelpers` (include policy, `invalidFilterError`, `invalidFilterOperatorError`) build `CrudClientError`. The update route's body-id check (`validateJsonApiResource`, `ID_MISMATCH`) compares against `req.params[primaryKey]` first (then `id`/`identifier`): routers use `mergeParams`, so a parent folder `[id]` is also visible as `req.params.id` and must not shadow a custom primary key.
+- `class CrudRouteBuilder` — `build(databaseName, modelName, options?)`; everything else is private.
+- `type CrudBuilderContext` — alias of `RouterContext` (`@lib/http/routing/expressRouter`).
+- `assertPagination(page, maxPageSize)` — 400 when paging is missing or invalid.
+- `GET /:id/:relationName` calls `next('route')` for names that are not exposed relations, so later user routes such as `/:id/stats` still work.
+- Also registers OpenAPI docs per route and the CRUD schema (`schemaRegistry.registerSchema`, which gates itself).
+
+### crudRuntime.ts
+- `class CrudRuntime` — `parseId`, `idFrom`, `parseQuery` (parse + policy + default includes), `relationGuard`, `readShape`, `projection`, `includedPaths`, `scope` (cached per request), `hideOutOfScope`, `assertReachable`, `whereId`, `aliveCondition`, `includesDeleted`, `explainMiss` (P2025 -> 404/410), `findForShow` (soft delete -> `beforeShow` -> `scope`).
+- `interface CrudOptions` (untyped mirror of the public options), `type Where`.
+- `scope()` returning a non-object or a condition containing `undefined` throws (500): Prisma drops `undefined` and would widen the scope.
+
+### crudFieldPolicy.ts
+- `class CrudFieldPolicy` — `enforce(params)`, `serializersFor(path)`, `isRelationExposed(path)`, `modelAt(path)`, `selectedRelations(select)`, `hasSchema`.
+- Every `serializeIncludes` entry for the same model applies, plus the root serializer when the path returns to the root model, then the exact entry. An exact `pick` stands alone.
+- Without a schema, a router that uses serializers opens only relation paths that have their own entry.
+- Function serializers are opaque: filter/sort then requires `allowedFilters`/`allowedSorts`.
+
+### crudWrites.ts
+- `prepareCreate/Update/Destroy/Recover/RelationChange(rt, req, ...)` return a `PreparedWrite` (`execute(tx)`, `explain(error)`, `after(result)`, `needsTransaction`); `runWrite` executes one.
+- `assertResource(data, urlId?)`, `validateRequest(rt, action, req)`, `type RelationChange`.
+- Replacing a list relation under soft delete marks removed children and restores returned ones, only when the child model has the field and owns the foreign key.
+
+### crudAtomic.ts
+- `atomicHandler(rt, ctx, enabledActions)` — parses all operations, checks actions, runs middleware/validation/before hooks per operation with a derived request, executes in one transaction, then runs after hooks.
+
+### crudResponses.ts
+- `resourceDocument`, `resourceObject`, `collectionDocument`, `relatedDocument`, `linkageDocument`, `baseUrlOf`.
+
+### crudResponseSerializer.ts
+- `applyPolicySerializers(data, policy, req, primaryKey, path?)` — schema-aware, walks loaded relations, always keeps key fields.
+- `applyCrudSerializers(data, root, includes, req, opts)` — path-keyed fallback used without a schema.
+
+### crudErrorResponse.ts
+- `sendCrudError(res, error, req, source?)`, `formatCrudError(...)`, `class CrudValidationError` (422, one error per field).
+- Status comes from `HttpRejection`, then a valid `statusCode`, then the Prisma mapping. Only `CrudClientError` and `HttpRejection` keep their 4xx sentence outside development; every 5xx sentence is masked.
 
 ### crudHelpers.ts
-**Responsibility**: The single source of CRUD's pure transformation logic and JSON:API domain types. It parses the query string (`include`/`select`/`fields`/`sort`/`page`/`filter`, including OR conditions), validates the include policy (depth, count, whitelist), and performs schema-based smart type conversion (rejecting with 400 when UUID validation fails). It builds the parsed result into Prisma `findMany`/`include`/`where`/`orderBy` options, and handles pagination meta, error sanitization (redacting sensitive data), and raw row → JSON:API resource transformation.
+- `CrudQueryParser` (`parseQuery`, `validateIncludes`, `mergeDefaultIncludes`, `isIncludePathAllowed`), `PrismaQueryBuilder` (`buildFindManyOptions`, `buildIncludeOptions`, `buildSelectOptions`), `CrudResponseFormatter.createPaginationMeta`, `JsonApiTransformer`, and the JSON:API types.
+- With a `FieldResolver`, filter values convert by schema type only, and an existing field name wins over an operator suffix (`checked_in`). With a graph, list relations become `some` and conditions that collide move into `AND`.
+- `like`/`ilike` are literal substring matches (unescaped `%` is 400). `present`/`blank`/`exists` test NULL only; on required fields they are resolved without Prisma. `regex` and `size` other than 0 are 400. Array operators need a scalar list or Json field.
 
-**Filter operator semantics** (the `?filter[field_op]=value` map, in `PrismaQueryBuilder.buildFieldConditions` + the parse layer `parseFilterValue`):
-- **Comparison/string/membership** (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `between`, `start`→`startsWith`, `end`→`endsWith`, `contains`, `in`, `not_in`→`notIn`, `null`, `not_null`) map directly to real Prisma operators.
-- **`like`/`ilike`** are LITERAL substring matches (Prisma `contains`), NOT SQL `LIKE` (Prisma has no raw-LIKE). An unescaped `%` is rejected with **400 INVALID_FILTER** (use `\%` for a literal percent); `ilike` adds `mode:'insensitive'` (PostgreSQL). The `%`-shorthand auto-detect path (bare `filter[name]=%foo%`) is exempt from the reject rule for back-compat.
-- **`present`/`blank`/`exists`** are NULL-only (no empty-string check): `present:true`==`NOT NULL`, `blank` is the inverse, and `exists` is an alias of `present` (collapsed to one branch).
-- **Array operators `all`/`elemMatch`/`size`** are TYPE-AWARE via an optional field-type map (see below): `all`→`hasEvery` (scalar list) / `array_contains` (Json); `elemMatch`→`has`(single)/`hasSome`(array) (scalar list) / `array_contains` (Json); `size:0`→`isEmpty`. `size:N>0` and `regex` have no Prisma `where` equivalent and are rejected with **400 INVALID_FILTER** at the parse layer. Applying an array operator to a non-array field (or when the type can't be resolved) throws a `statusCode:400`/`code:INVALID_FILTER` error rather than emitting a non-existent Prisma key.
-- `buildFindManyOptions`/`buildWhereOptions`/`buildFieldConditions` accept an optional `fieldTypeMap` (`Map<fieldName,{isList,kind,type}>`) used only for the array-operator type checks; it is threaded in from `crudRouteBuilder` (resolved once per route via `prismaManager.getFieldTypeMap`). When absent/null, array operators 400 (never emit invalid keys). Nested relation fields are not in the root map, so array operators on relation paths 400.
-**Main exports**:
-- Classes: `CrudQueryParser` (`parseQuery`·`validateIncludes`·`mergeDefaultIncludes`), `PrismaQueryBuilder` (`buildFindManyOptions`·`buildIncludeOptions`·`buildSelectOptions`), `CrudResponseFormatter` (`createPaginationMeta`·`formatResponse`·`formatError`·`sanitizePrismaError`·`sanitizeDetails`), `JsonApiTransformer` (`transformToResource`·`transformToCollection`·`createJsonApiErrorResponse`·`createJsonApiResponse`·`createIncludedResources`).
-- Types/interfaces: `CrudQueryParams`, `SortParam`, `PageParam`, `FilterCondition`, `FilterOperator`, `ErrorSecurityOptions`, and the JSON:API family (`JsonApiResource`, `JsonApiResourceIdentifier`, `JsonApiRelationship`, `JsonApiRelationshipData`, `JsonApiResponse`, `JsonApiError`, `JsonApiErrorResponse`, `JsonApiObject`, `JsonApiLinks`, `JsonApiRelationshipLinks`, `JsonApiAtomicOperation`, `JsonApiAtomicOperationsDocument`, `JsonApiAtomicResultsDocument`).
-**Dependencies**: external tiers — `@lib/http/errors/errorHandler` (`ErrorHandler`·`ErrorResponseFormat`), `@lib/http/errors/errorCodes` (`ERROR_CODES`·`PRISMA_CANONICAL_ERROR_MAP`), `@ext/winston`. No same-tier dependencies (this file is the type/logic hub of the crud tier, and `crudRouteBuilder` consumes it).
+### crudModelGraph.ts
+- `class CrudModelGraph` — `fields`, `field`, `relation`, `relationTarget`, `primaryKeys`, `identityOf` (composite keys joined with `:`), `childForeignKey`, `sameModel`. Source: `prismaManager.getFieldTypeMap`.
 
 ### crudClientError.ts
-The explicit brand for client errors (4xx) that the CRUD engine writes itself (builder, `CrudQueryParser`, `PrismaQueryBuilder`).
-
-- **Main exports**: `class CrudClientError extends Error` — constructor `(message, statusCode = 400, code?)`; readonly `statusCode`, `code?` (same duck-typed contract `sendMappedCrudError` already honors, so status mapping is unchanged). `isCrudClientError(error)` — `instanceof` check.
-- **Why**: production sanitization keeps a 4xx sentence only when the framework wrote it. Deciding that by shape (plain `Error`, a numeric `statusCode`) would leak messages from user hooks/libraries that merely look alike, so only instances of this class qualify. Not re-exported from `@core`; application code that wants a 4xx sentence shown in production throws `HttpRejection`.
-- **Depends on**: nothing (leaf).
+- `class CrudClientError(message, statusCode = 400, code?, source?)`, `isCrudClientError`, `interface CrudErrorSource`. Not exported from `@core`; application code throws `HttpRejection`.
 
 ### primaryKeyParsers.ts
-**Responsibility**: A collection of pure functions that convert a CRUD route's `:id` / `:primaryKey` path parameter into the appropriate type. They do not depend on any instance state, and they provide the default parser the builder auto-selects when `options.primaryKeyParser` is not specified.
-**Main exports**: `parseUuid` (string after UUID validation), `parseString` (as-is), `parseInt_` (integer validation), `parseIdSmart` (auto-detects UUID/number/string), `getSmartPrimaryKeyParser(databaseName, modelName, primaryKey)` (selects a parser by PK name — `parseUuid` for `uuid`-family names, `parseIdSmart` otherwise).
-**Dependencies**: none (a leaf module with no external/same-tier imports). Consumed by `crudRouteBuilder`.
+- `parseUuid`, `parseString`, `parseInt_` and `parseBigInt` (whole integers only), `parseIdSmart` (guess), `isUuid`, `UUID_REGEX`, `getSmartPrimaryKeyParser(primaryKey, field?)` (by schema type; guesses only without one).
 
-### jsonApiConstants.ts
-**Responsibility**: The single source of truth (SSOT) for the JSON:API v1.1 media-type strings. It consolidates the `application/vnd.api+json` notation that used to be hardcoded all over the place into one place to prevent omissions.
-**Main exports**: `JSON_API_CONTENT_TYPE` (the standard media type), `JSON_API_ATOMIC_CONTENT_TYPE` (the atomic-extension media type).
-**Dependencies**: none (a leaf constant module). Consumed by `crudRouteBuilder` and the routing/middleware/documentation tiers.
+### crudConstants.ts, jsonApiConstants.ts
+- Leaf constants: default primary key, soft-delete field, page sizes, atomic limit, action list; media types and JSON:API version.
 
-## Import convention
+## Dependency direction
 
-The canonical import path takes the form `@lib/crud/<file>`, descending deep from the single `@lib` root.
-
-```ts
-import { CrudRouteBuilder, CrudBuilderContext } from '@lib/crud/crudRouteBuilder';
-import { CrudQueryParser, PrismaQueryBuilder, JsonApiTransformer } from '@lib/crud/crudHelpers';
-import { applyCrudSerializers } from '@lib/crud/crudResponseSerializer';
-import { parseIdSmart, getSmartPrimaryKeyParser } from '@lib/crud/primaryKeyParsers';
-import { JSON_API_CONTENT_TYPE } from '@lib/crud/jsonApiConstants';
-```
-
-**Layering direction**:
-- **Inbound**: `@lib/http/routing/expressRouter` instantiates `CrudRouteBuilder` and injects itself as the shared `RouterContext` (aliased here as `CrudBuilderContext`). The routing/middleware/documentation tiers reference `jsonApiConstants`.
-- **Outbound (crud → lower tiers)**: `crud` depends on `@lib/data/database` (Prisma), `@lib/http/{validation,serialization,errors}`, and — dev mode only — `@lib/devtools/{schema-api,documentation}` (gated by AUTO_DOCS / ENABLE_SCHEMA_API).
-- **Intra-tier**: `crudRouteBuilder` → (`crudHelpers`, `primaryKeyParsers`, `jsonApiConstants`). The other three files do not depend on one another, being leaf/hub modules, and `crudRouteBuilder` is their single consumer.
+- **Inbound**: `@lib/http/routing/expressRouter` creates `CrudRouteBuilder`; other tiers use `jsonApiConstants`.
+- **Outbound**: `@lib/data/database`, `@lib/http/{validation,serialization,errors}`, `@lib/config`, and `@lib/devtools/{documentation,schema-api}` for development-only registration.
+- **Intra-tier**: `crudRouteBuilder` -> `crudAtomic` -> `crudWrites`/`crudResponses` -> `crudRuntime` -> `crudFieldPolicy` -> `crudHelpers`/`crudModelGraph` -> leaves (`crudClientError`, constants, parsers).

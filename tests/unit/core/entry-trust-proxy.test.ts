@@ -26,6 +26,8 @@ describe('src/index.ts — trustProxy 는 TRUST_PROXY 를 따른다', () => {
         jest.doMock('../../../src/core/external/moduleAliases', () => ({
             registerModuleAliases: jest.fn(),
         }));
+        // 개발자의 .env 가 시험이 정한 TRUST_PROXY 를 바꾸지 않게 한다.
+        jest.doMock('../../../src/core/lib/config/bootEnv', () => ({}));
         jest.doMock('../../../src/core/lib/config/environmentLoader', () => ({
             EnvironmentLoader: {
                 load: jest.fn(),

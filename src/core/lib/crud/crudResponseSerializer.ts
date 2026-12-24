@@ -1,12 +1,14 @@
 import type { Request } from 'express';
 import { applyResponseSerializer, ResponseSerializer } from '@lib/http/serialization/serializer';
+import type { CrudFieldPolicy } from '@lib/crud/crudFieldPolicy';
 
 /**
  * CRUD serialize pre-pass: applies user serializers to RAW Prisma data BEFORE JSON:API
  * transformation.
  *
- * Deterministic by design — relation positions are addressed by `?include=` path keys, never
- * by data-shape inference or schemaAnalyzer (which is null-prone in production). Operating on
+ * Deterministic by design — relation positions are addressed by `?include=` path keys and by the
+ * schema's relation targets (`CrudFieldPolicy.serializersFor`), never by data-shape inference.
+ * Without a schema only the exact path keys apply (`applyCrudSerializers`). Operating on
  * raw data (before attributes/relationships/included split) makes both includeMerge modes
  * behave identically. The identity key the JSON:API transformer uses (the configured primaryKey,
  * else id/uuid/_id) is always preserved so JSON:API resources keep a valid id.
@@ -17,11 +19,7 @@ const IDENTITY_FALLBACK_KEYS = ['id', 'uuid', '_id'];
 
 /** The single identity key the transformer will use for `node`, given the configured primaryKey. */
 function identityKeyFor(node: Record<string, unknown>, primaryKey: string): string | undefined {
-    const candidates =
-        primaryKey && !IDENTITY_FALLBACK_KEYS.includes(primaryKey)
-            ? [primaryKey, ...IDENTITY_FALLBACK_KEYS]
-            : IDENTITY_FALLBACK_KEYS;
-    for (const k of candidates) if (k in node) return k;
+    for (const k of [primaryKey, ...IDENTITY_FALLBACK_KEYS]) if (k in node) return k;
     return undefined;
 }
 
@@ -35,6 +33,7 @@ async function applyWithIdPreserved(
     sz: ResponseSerializer<any>,
     req: Request,
     primaryKey: string,
+    schemaKeys: readonly string[] = [],
 ): Promise<unknown> {
     const filtered = await applyResponseSerializer(node, sz, req);
     const restore = (orig: any, filt: any) => {
@@ -47,13 +46,16 @@ async function applyWithIdPreserved(
         )) {
             return filt;
         }
-        const idKey = identityKeyFor(orig, primaryKey);
-        if (!idKey || idKey in filt) return filt;
+        const idKey = schemaKeys.length > 0 ? undefined : identityKeyFor(orig, primaryKey);
+        const missing = (idKey ? [idKey] : schemaKeys).filter((k) => k in orig && !(k in filt));
+        if (missing.length === 0) return filt;
         const target = Object.isFrozen(filt) ? { ...filt } : filt;
-        target[idKey] = orig[idKey];
+        for (const key of missing) target[key] = orig[key];
         return target;
     };
     if (Array.isArray(node) && Array.isArray(filtered)) {
+        // A function that dropped rows breaks the index correspondence — never guess another row's id.
+        if (filtered.length !== node.length) return filtered;
         return filtered.map((f, i) => restore((node as any[])[i], f));
     }
     return restore(node, filtered);
@@ -139,4 +141,57 @@ export async function applyCrudSerializers<D>(
         out.push(working);
     }
     return (Array.isArray(data) ? out : out[0]) as D;
+}
+
+/**
+ * Schema-aware variant: walks every loaded relation and applies whatever the field policy says
+ * protects that position, so a model hidden behind one `serializeIncludes` path stays hidden when
+ * the client reaches it through another path (`comments.author`, or back to the root model).
+ *
+ * @param path  `''` for the root resource, otherwise the relation path of `data` from the root
+ */
+export async function applyPolicySerializers<D>(
+    data: D,
+    policy: CrudFieldPolicy,
+    req: Request,
+    primaryKey: string,
+    path: string = '',
+): Promise<D> {
+    if (data === null || typeof data !== 'object') return data;
+
+    const { graph } = policy;
+    const modelName = policy.modelAt(path);
+    const isList = Array.isArray(data);
+    let rows: any[] = [];
+    for (const row of isList ? data : [data]) {
+        if (row === null || typeof row !== 'object') {
+            rows.push(row);
+            continue;
+        }
+        const copy: Record<string, unknown> = { ...row };
+        for (const [name, value] of Object.entries(copy)) {
+            if (value === null || typeof value !== 'object') continue;
+            if (!modelName || !graph.relation(modelName, name)) continue;
+            const childPath = path ? `${path}.${name}` : name;
+            copy[name] = await applyPolicySerializers(value, policy, req, primaryKey, childPath);
+        }
+        rows.push(copy);
+    }
+
+    const keys = modelName ? graph.primaryKeys(modelName) : [];
+    const identity = path === '' && !keys.includes(primaryKey) ? [...keys, primaryKey] : keys;
+    for (const { serializer, takesList } of policy.serializersFor(path)) {
+        if (takesList) {
+            const list = await applyWithIdPreserved(rows, serializer, req, primaryKey, identity);
+            // 배열이 아닌 것을 돌려주면 행으로 나눌 수 없다. 거르지 않은 행을 내보내지 않는다.
+            rows = Array.isArray(list) ? list : [];
+            continue;
+        }
+        const next: any[] = [];
+        for (const row of rows) {
+            next.push(await applyWithIdPreserved(row, serializer, req, primaryKey, identity));
+        }
+        rows = next;
+    }
+    return (isList ? rows : rows[0]) as D;
 }

@@ -1,7 +1,8 @@
-﻿import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { log } from '@ext/winston';
+import { isDocumentationEnabled } from '@lib/devtools/documentation/documentationGenerator';
 
 /**
  * Static file serving middleware for development documentation assets
@@ -14,9 +15,7 @@ export class StaticFileMiddleware {
      * Check if static file serving is enabled
      */
     private static isEnabled(): boolean {
-        const isDevelopment = process.env.NODE_ENV !== 'production';
-        const autoDocsEnabled = process.env.AUTO_DOCS === 'true';
-        return isDevelopment && autoDocsEnabled;
+        return isDocumentationEnabled();
     }
 
     /**

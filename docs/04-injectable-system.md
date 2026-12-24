@@ -78,16 +78,16 @@ export interface AuthTryMiddlewareParams {
 
 ### 2. Middleware Implementation (`*.middleware.ts`)
 
+> **요청별 값은 핸들러 안에 두세요.** `export default () => { ... }` 팩토리는 한 번만 실행되고, 그 안의 변수는 **모든 요청이 공유**합니다. 사용자나 토큰을 팩토리 변수에 넣으면 동시에 들어온 다른 요청이 그 값을 읽습니다. 다음 미들웨어로 넘길 값은 `res.locals` 에 넣습니다. 팩토리에는 `new JWTService()` 처럼 상태 없는 객체만 둡니다.
+
 ```typescript
 // auth/jwt/noLoginOnly.middleware.ts
 import { Request, Response, NextFunction } from 'express';
 import JWTService from './export.module';
-import { TokenPayload } from './type';
 
 export default () => {
     const jwt = new JWTService();
-    let user: TokenPayload | undefined = undefined;
-    
+
     const authenticate = (req: Request, res: Response, next: NextFunction) => {
         const token = jwt.extractTokenFromHeader(req.headers.authorization);
 
@@ -98,7 +98,7 @@ export default () => {
 
         try {
             // 토큰이 유효하면 이미 로그인된 상태이므로 접근 거부
-            if (user = jwt.verifyAccessToken(token ?? '')) {
+            if (jwt.verifyAccessToken(token)) {
                 return res.status(403).json({ 
                     error: 'Already logged in. Please logout first.' 
                 });
@@ -121,19 +121,17 @@ export default () => {
 import { Request, Response, NextFunction } from 'express';
 
 export default () => {
-    var token: string | null = null;
-
-    return [        
+    return [
         (req: Request, res: Response, next: NextFunction) => {
             const jwt = req.kusto.injectable.authJwtExport;
-            token = jwt.extractTokenFromHeader(req.headers.authorization);
+            res.locals.token = jwt.extractTokenFromHeader(req.headers.authorization);
             next();
         },
         async (req: Request, res: Response, next: NextFunction) => {
             const jwt = req.kusto.injectable.authJwtExport;
             const param = req.with.authRateLimiterOption;
-            var adminUUID: string | undefined = undefined;
-            
+            const token: string | null = res.locals.token;
+
             // Rate limiting 로직 구현...
             next();
         }

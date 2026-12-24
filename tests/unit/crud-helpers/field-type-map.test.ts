@@ -61,4 +61,26 @@ describe('buildFieldTypeMapFromSchema', () => {
     it('존재하지 않는 모델은 null 을 반환한다', () => {
         expect(buildFieldTypeMapFromSchema(SCHEMA, 'Nope')).toBeNull();
     });
+
+    it('문서대로 소문자로 시작하는 모델 이름(CRUD(db, "post"))도 같은 모델로 찾는다', () => {
+        const map = buildFieldTypeMapFromSchema(SCHEMA, 'post');
+        expect(map?.get('labels')).toEqual({ isList: true, kind: 'scalar', type: 'String' });
+    });
+
+    it('기본값 문자열 안의 중괄호 뒤에 오는 필드도 빠뜨리지 않는다', () => {
+        const map = buildFieldTypeMapFromSchema(
+            'model Doc {\n  id String @id\n  data Json @default("{}")\n  secret String\n}',
+            'Doc',
+        );
+        expect([...map!.keys()]).toEqual(['id', 'data', 'secret']);
+    });
+
+    it('enum 은 관계(object)와 구분된다', () => {
+        const map = buildFieldTypeMapFromSchema(
+            'model A {\n  id String @id\n  role Role\n  roles Role[]\n}\nenum Role {\n  X\n}',
+            'A',
+        );
+        expect(map!.get('role')).toEqual({ isList: false, kind: 'enum', type: 'Role' });
+        expect(map!.get('roles')).toEqual({ isList: true, kind: 'enum', type: 'Role' });
+    });
 });

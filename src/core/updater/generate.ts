@@ -4,7 +4,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import archiver = require('archiver');
 import { generateFileMap } from './analy';
-import { PROJECT_ROOT, PACKAGES_DIR, MAP_DIR } from './paths';
+import { PROJECT_ROOT, PACKAGES_DIR, MAP_DIR, PACKAGE_JSON_PATH } from './paths';
+import { DEPENDENCIES_FILE, readDependencies } from './dependencies';
 
 registerModuleAliases(PROJECT_ROOT);
 
@@ -107,6 +108,11 @@ export function compressFilesFromMap(
                 addedCount++;
                 console.log(`Added file map: ${mapFileName}`);
             }
+
+            // package.json 은 사용자 소유라 담지 않는다. 대신 이 버전이 요구하는 의존성만 알려 준다.
+            archive.append(JSON.stringify(readDependencies(PACKAGE_JSON_PATH), null, 2), {
+                name: DEPENDENCIES_FILE,
+            });
 
             for (const relativePath of fileList) {
                 const fullPath = path.join(baseDir, relativePath);

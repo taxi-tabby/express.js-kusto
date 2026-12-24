@@ -52,4 +52,11 @@ describe('pathConverter', () => {
             expect(regex.parameters).toEqual([{ name: 'version', pattern: '[^/]+' }]);
         });
     });
+
+    it('선택 그룹 {...} 의 중괄호는 경로에 남기지 않는다', () => {
+        expect(toOpenApiPath('/files{/:name}')).toEqual({
+            path: '/files/{name}',
+            parameters: [{ name: 'name' }],
+        });
+    });
 });

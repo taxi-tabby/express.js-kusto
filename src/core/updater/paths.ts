@@ -26,3 +26,9 @@ export const PACKAGES_DIR = path.join(UPDATER_DIR, 'packages');
 
 /** 루트 package.json 경로 */
 export const PACKAGE_JSON_PATH = path.join(PROJECT_ROOT, 'package.json');
+
+/**
+ * 적용 전 백업 위치(실행마다 시각 이름의 하위 폴더). 작업용 임시 폴더와 분리해야 다음 실행이
+ * 지우지 않는다. `src/` 밖이라 타입 검사와 nodemon 이 백업 사본을 보지 않는다. `.kusto/` 는 gitignore 대상.
+ */
+export const BACKUPS_DIR = path.join(PROJECT_ROOT, '.kusto', 'update-backups');

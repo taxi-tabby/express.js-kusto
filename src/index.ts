@@ -5,11 +5,13 @@ import { registerModuleAliases } from './core/external/moduleAliases';
 // dist/server.js(webpack) 와 src/index.ts(ts-node) 모두 루트의 직속 하위 폴더에 있다.
 registerModuleAliases(path.resolve(__dirname, '..'));
 
+// 로거는 import 되는 순간 LOG_* 와 NODE_ENV 를 읽는다 — .env 를 그보다 먼저 읽어야 한다.
+import './core/lib/config/bootEnv';
+
 import { EnvironmentLoader } from './core/lib/config/environmentLoader';
 import { Application, BootFailure, log } from './core';
 import { resolveServerDefaults } from './core/bootstrap/Core';
 
-// 환경변수 로드 (가장 먼저 실행)
 EnvironmentLoader.load();
 
 // 환경 정보 출력

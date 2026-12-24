@@ -439,6 +439,20 @@ if (fileLoggingEnabled) {
 // 로거 생성
 export const log: CustomLevels = createLogger(loggerOptions) as CustomLevels;
 
+// winston 의 handleExceptions/handleRejections 는 예외를 기록하고 프로세스를 살려 둔다. 그래서
+// 실패한 일회성 작업(job, seed)도 종료 코드 0 으로 끝나 CI 와 cron 이 성공으로 본다. 서버는 계속
+// 돌리되, 프로세스가 끝날 때의 코드만 1 로 남긴다. (모듈이 다시 로드돼도 리스너는 한 번만 건다.)
+const EXIT_CODE_GUARD = Symbol.for('kusto.failExitCodeOnUncaught');
+const guardedProcess = process as unknown as Record<symbol, boolean | undefined>;
+if (!guardedProcess[EXIT_CODE_GUARD]) {
+    guardedProcess[EXIT_CODE_GUARD] = true;
+    const markFailed = (): void => {
+        process.exitCode ||= 1;
+    };
+    process.on('uncaughtException', markFailed);
+    process.on('unhandledRejection', markFailed);
+}
+
 // 트랜스포트 쓰기 실패(디스크 풀 등)로 인한 unhandled 'error' 이벤트가
 // 프로세스를 죽이지 않도록 방어한다.
 log.on('error', (err: Error) => {

@@ -1,43 +1,31 @@
-/**
- * schema.prisma 텍스트에서 모델의 필드 타입 맵을 추출하는 순수 함수.
- *
- * CRUD 배열 연산자(all/elemMatch/size)가 scalar list / Json 필드에만 적용되도록
- * 검증하는 데 쓰인다.
- *
- * 왜 런타임 데이터모델이 아니라 schema.prisma 를 파싱하나:
- *   Prisma 7 의 `client._runtimeDataModel` 필드 항목은 `{name, kind, type}` 만 담고
- *   **`isList` 를 담지 않는다**(생성된 클라이언트 어디에도 isList 가 없음). 따라서 런타임
- *   데이터모델만으로는 scalar list(`String[]`)와 일반 scalar(`String`)를 구분할 수 없다.
- *   schema.prisma 는 dev 소스 트리뿐 아니라 dist 빌드에도 복사되며(CopyWebpackPlugin),
- *   PrismaManager.getProviderForDatabase 도 같은 파일을 읽으므로 런타임에 항상 사용 가능하다.
- *   data 티어에 두어 런타임 crud 티어가 devtools 의존 없이 사용한다(one-way 규칙 준수).
- */
+import {
+    findPrismaModel,
+    parsePrismaSchema,
+    PrismaFieldKind,
+} from '@lib/data/database/prismaSchemaParser';
 
+/**
+ * CRUD 배열 연산자(all/elemMatch/size)가 scalar list / Json 필드에만 적용되도록
+ * 검증하는 데 쓰는, 모델 하나의 필드 타입 요약. 해석은 {@link parsePrismaSchema} 가 한다.
+ */
 export interface FieldTypeInfo {
     isList: boolean;
-    kind: string; // 'scalar' | 'object' (model/enum relation)
+    kind: PrismaFieldKind; // 'scalar' | 'enum' | 'object'(관계) | 'unsupported'
     type: string; // 'String' | 'Int' | 'Json' | <model/enum name> | ...
-}
-
-// Prisma 내장 스칼라 타입. 그 외의 base type 은 모델/enum 관계로 간주(kind: 'object').
-const PRISMA_SCALARS = new Set([
-    'String',
-    'Boolean',
-    'Int',
-    'BigInt',
-    'Float',
-    'Decimal',
-    'DateTime',
-    'Json',
-    'Bytes',
-]);
-
-function escapeRegExp(s: string): string {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 아래는 해당할 때만 있다.
+    /** 기본 키에 속하는 필드. 복합 키면 여러 필드가 참이다. */
+    isId?: true;
+    /** `?` 가 붙은 필드 */
+    isNullable?: true;
+    /** `@db.Xxx` 의 `Xxx` */
+    nativeType?: string;
+    /** 관계 필드의 `@relation` 정보. 외래 키를 가진 쪽만 `fields` 가 있다. */
+    relation?: { name?: string; fields: string[]; references: string[] };
 }
 
 /**
  * `schema.prisma` 텍스트에서 `modelName` 모델의 필드 타입 맵을 만든다.
+ * 모델 이름은 스키마 표기(`Post`)와 클라이언트 표기(`post`)를 모두 받는다.
  * @returns fieldName -> { isList, kind, type } 맵. 모델 블록을 못 찾으면 null
  *          (호출부는 null 이면 배열 연산자를 400 으로 거부해 존재하지 않는 Prisma 키를 방출하지 않는다).
  */
@@ -45,33 +33,28 @@ export function buildFieldTypeMapFromSchema(
     schemaContent: string,
     modelName: string,
 ): Map<string, FieldTypeInfo> | null {
-    try {
-        if (!schemaContent || !modelName) return null;
-        // model <Name> { ... } 블록 추출 (필드 정의에는 중괄호가 없으므로 non-greedy 로 첫 '}' 까지).
-        const blockRe = new RegExp(
-            `model\\s+${escapeRegExp(modelName)}\\s*\\{([\\s\\S]*?)\\}`,
-            'm',
-        );
-        const block = schemaContent.match(blockRe);
-        // 캡처 그룹은 매치 시 항상 문자열 — 두 번째 조건은 타입 좁히기용.
-        if (!block || block[1] === undefined) return null;
-
-        const map = new Map<string, FieldTypeInfo>();
-        for (const rawLine of block[1].split('\n')) {
-            // 라인 주석 제거 후 트림
-            const line = rawLine.replace(/\/\/.*$/, '').trim();
-            if (!line || line.startsWith('@@')) continue; // 빈 줄 / 블록 속성 스킵
-            // field 형태: <name> <Type>[]? ?  @attrs...
-            const m = line.match(/^(\w+)\s+(\w+)(\[\])?/);
-            if (!m || m[1] === undefined || m[2] === undefined) continue; // 그룹 1·2 는 필수
-            const name = m[1];
-            const baseType = m[2];
-            const isList = !!m[3];
-            const kind = PRISMA_SCALARS.has(baseType) ? 'scalar' : 'object';
-            map.set(name, { isList, kind, type: baseType });
-        }
-        return map;
-    } catch {
-        return null;
-    }
+    if (!schemaContent || !modelName) return null;
+    const model = findPrismaModel(parsePrismaSchema(schemaContent), modelName);
+    if (!model) return null;
+    return new Map(
+        model.fields.map((field) => {
+            const info: FieldTypeInfo = {
+                isList: field.isList,
+                kind: field.kind,
+                type: field.type,
+            };
+            if (model.primaryKey.includes(field.name)) info.isId = true;
+            if (!field.isRequired) info.isNullable = true;
+            if (field.nativeType !== undefined) info.nativeType = field.nativeType;
+            const relation = field.relation;
+            if (relation && (relation.name !== undefined || relation.fields.length > 0)) {
+                info.relation = {
+                    ...(relation.name !== undefined && { name: relation.name }),
+                    fields: relation.fields,
+                    references: relation.references,
+                };
+            }
+            return [field.name, info];
+        }),
+    );
 }

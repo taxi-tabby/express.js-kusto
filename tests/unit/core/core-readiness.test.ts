@@ -38,6 +38,7 @@ describe('Core readiness / fail-fast boot (P0-1)', () => {
                 initialize: jest.fn(async () => {
                     if (opts.prismaThrows) throw new Error('db down');
                 }),
+                getCachedHealth: jest.fn(async () => undefined),
                 getStatus: jest.fn(() => ({
                     initialized: true,
                     connectedDatabases: databases.filter((d) => d.connected).length,

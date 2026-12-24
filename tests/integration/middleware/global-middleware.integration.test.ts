@@ -134,27 +134,32 @@ describe('전역 미들웨어 스택 (실제 middleware.ts) 통합', () => {
         spy.mockRestore();
     });
 
-    it('클라이언트가 응답 전에 끊으면 aborted: 로 표시한다', async () => {
+    it('클라이언트가 응답 전에 끊으면 보내지 않은 상태 코드 대신 aborted 로 표시한다', async () => {
         const { log } = require('@ext/winston');
-        const spy = jest.spyOn(log, 'Footwalk').mockImplementation(() => log);
-        const app = buildAppWithRealMiddleware();
-        app.get('/slow', () => {
-            /* 응답하지 않는다 */
+        // 시간이 아니라 사건을 기다린다: 요청이 서버에 닿은 뒤 끊고, 로그가 남을 때까지.
+        let logged!: () => void;
+        const logWritten = new Promise<void>((resolve) => (logged = resolve));
+        const spy = jest.spyOn(log, 'Footwalk').mockImplementation(() => {
+            logged();
+            return log;
         });
+        const app = buildAppWithRealMiddleware();
+        let arrived!: () => void;
+        const requestArrived = new Promise<void>((resolve) => (arrived = resolve));
+        app.get('/slow', () => arrived()); // 응답하지 않는다
         const server = app.listen(0);
         try {
             const port = (server.address() as import('net').AddressInfo).port;
-            await new Promise<void>((resolve) => {
-                const req = require('http').get({ port, path: '/slow' });
-                req.on('error', () => resolve());
-                setTimeout(() => req.destroy(), 50);
-            });
-            await new Promise((r) => setTimeout(r, 100));
+            const req = require('http').get({ port, path: '/slow' });
+            req.on('error', () => undefined);
+            await requestArrived;
+            req.destroy();
+            await logWritten;
         } finally {
             server.close();
         }
         const lines = spy.mock.calls.map((c) => String(c[0]));
-        expect(lines.some((l) => /\/slow aborted:200 \d+ms/.test(l))).toBe(true);
+        expect(lines.some((l) => /\/slow aborted \d+ms/.test(l))).toBe(true);
         spy.mockRestore();
     });
 

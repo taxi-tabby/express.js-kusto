@@ -13,11 +13,11 @@ serialization/
 ## Files
 
 ### serializer.ts
-Provides safe serialization functions that recursively convert BigInt → string, Date → ISO string, and Prisma `@db.Date` (an empty object that holds an internal date) → `YYYY-MM-DD`, together with a response serializer that applies declarative/functional refinement to the router response.
+Provides safe serialization functions that recursively convert BigInt → string, Date → ISO string, and Prisma `@db.Date` (an empty object that holds an internal date) → `YYYY-MM-DD`, honours `toJSON()` (Prisma Decimal, classes that hide fields), and encodes byte arrays (`Buffer`/`Uint8Array`) as base64, together with a response serializer that applies declarative/functional refinement to the router response.
 
 - **Main exports**:
   - Serialization functions: `serializeBigInt(obj)`, `serializeDate(obj)`, `serialize(obj)` (unified — handles BigInt/Date/Prisma-Date all together), `serializePrismaDate(obj)`, `jsonReplacer(key, value)` (JSON.stringify replacer), `safeJsonResponse(data)`
-  - Response serializer: type `ResponseSerializer<T>` (a function `(data, req) => shaped`, or `{ pick: [...] }` / `{ omit: [...] }`), `SerializedResult<T, Sz>` (type inference after refinement), `applyResponseSerializer(data, sz, req)` (applies per-element when an array, as-is when a single object; passes through null/primitive values; the functional form allows async)
+  - Response serializer: type `ResponseSerializer<T>` (a function `(data, req) => shaped`, or `{ pick: [...] }` / `{ omit: [...] }`), `SerializedResult<T, Sz>` (type inference after refinement), `applyResponseSerializer(data, sz, req)` (applies per-element when an array, as-is when a single object; passes through null/primitive values; the functional form allows async), `serializeDirectJson(req, res, sz, onError)` (wraps `res.json` so a handler that answers directly is refined too; bodies with status ≥ 400 pass through; returns `restore()`/`pending()`)
 - **Dependencies**: `@ext/winston` (Debug trace when Prisma-Date `valueOf()` fails), `express` (`Request` type). A leaf module that does not depend on other http sub-tiers.
 
 ### serializationMiddleware.ts

@@ -7,6 +7,7 @@ describe('CRUD soft delete 흐름 (통합)', () => {
 
     beforeAll(async () => {
         fixture = await bootDbFixture();
+        applyPrismaManagerMock(fixture);
     });
 
     afterAll(async () => {
@@ -15,10 +16,6 @@ describe('CRUD soft delete 흐름 (통합)', () => {
 
     afterEach(async () => {
         await truncateAll(fixture);
-    });
-
-    beforeEach(() => {
-        applyPrismaManagerMock(fixture);
     });
 
     async function seedUser(id = 'u1', email = 'a@a.com') {

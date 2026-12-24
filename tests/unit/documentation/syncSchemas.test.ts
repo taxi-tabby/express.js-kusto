@@ -2,7 +2,17 @@ import {
     syncSchemasFromAnalyzer,
     registerJsonApiErrorSchema,
 } from '@lib/devtools/documentation/syncSchemas';
-import { DocumentationGenerator } from '@lib/devtools/documentation/documentationGenerator';
+import {
+    DocumentationGenerator,
+    isDocumentationEnabled,
+} from '@lib/devtools/documentation/documentationGenerator';
+import {
+    jsonApiBody,
+    jsonApiCollectionResponse,
+    jsonApiErrorResponse,
+    jsonApiResponse,
+} from '@lib/devtools/documentation/jsonApiHelpers';
+import { prismaManager } from '@lib/data/database/prismaManager';
 import { PrismaModelInfo } from '@lib/devtools/schema-api/crudSchemaTypes';
 import { snapshotEnv } from '@tests/_setup/env-fixture';
 
@@ -77,7 +87,7 @@ describe('syncSchemas', () => {
     });
 
     describe('syncSchemasFromAnalyzer', () => {
-        it('각 model 에 대해 3변형 스키마를 등록한다', () => {
+        it('모델 이름으로 model 마다 3변형 스키마를 등록한다', () => {
             const analyzer = createMockAnalyzer([sampleModel]);
             syncSchemasFromAnalyzer(analyzer, 'default');
 
@@ -143,6 +153,69 @@ describe('syncSchemas', () => {
 
             const spec = DocumentationGenerator.generateOpenAPISpec();
             expect(spec.components?.schemas?.JsonApiError).toBeDefined();
+        });
+    });
+
+    describe('generateOpenAPISpec', () => {
+        afterEach(() => jest.restoreAllMocks());
+
+        // CRUD() 는 모델 이름을 'postTag' 와 'PostTag' 어느 쪽으로도 받는다.
+        it.each(['postTag', 'PostTag', 'legacy_item', 'Legacy_item'])(
+            "Schema API 가 꺼져 있어도 CRUD('%s') 문서의 $ref 가 모두 존재한다",
+            (modelName) => {
+                process.env.ENABLE_SCHEMA_API = 'false';
+                const inlineSchema = `
+enum Color {
+  RED
+  BLUE
+}
+model PostTag {
+  id    String @id
+  color Color
+  items legacy_item[]
+}
+model legacy_item {
+  id    String  @id
+  tagId String
+  tag   PostTag @relation(fields: [tagId], references: [id])
+}
+`;
+                jest.spyOn(prismaManager, 'getAvailableDatabases').mockReturnValue([modelName]);
+                jest.spyOn(prismaManager, 'getClientSync').mockReturnValue({
+                    _engineConfig: { inlineSchema },
+                });
+                DocumentationGenerator.registerRoute({
+                    method: 'GET',
+                    path: '/tags',
+                    contentType: 'jsonapi',
+                    responses: { 200: jsonApiCollectionResponse(modelName) },
+                });
+                DocumentationGenerator.registerRoute({
+                    method: 'PATCH',
+                    path: '/tags/:id',
+                    contentType: 'jsonapi',
+                    parameters: { body: jsonApiBody(modelName, 'update') },
+                    responses: {
+                        200: jsonApiResponse(modelName, 200),
+                        400: jsonApiErrorResponse(400),
+                    },
+                });
+
+                const spec = DocumentationGenerator.generateOpenAPISpec();
+                const refsIn = (value: unknown) =>
+                    Array.from(
+                        JSON.stringify(value).matchAll(/"#\/components\/schemas\/([^"]+)"/g),
+                        (match) => match[1]!,
+                    );
+                expect(refsIn(spec.paths)).toHaveLength(5);
+                const registered = Object.keys(spec.components?.schemas ?? {});
+                expect(refsIn(spec).filter((name) => !registered.includes(name))).toEqual([]);
+            },
+        );
+
+        it.each(['staging', 'test', 'production'])('NODE_ENV=%s 에서는 꺼져 있다', (nodeEnv) => {
+            process.env.NODE_ENV = nodeEnv;
+            expect(isDocumentationEnabled()).toBe(false);
         });
     });
 });

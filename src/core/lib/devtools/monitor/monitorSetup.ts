@@ -3,6 +3,7 @@ import { monitorEventLoopDelay, IntervalHistogram } from 'perf_hooks';
 import { log } from '@ext/winston';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { RepositoryManager } from '@lib/data/database/repositoryManager';
+import { isDevelopmentEnvironment } from '@lib/config/environmentLoader';
 import { DependencyInjector } from '@lib/data/di/dependencyInjector';
 import { MetricsCollector } from './metricsCollector';
 import { monitorMiddleware } from './monitorMiddleware';
@@ -11,7 +12,7 @@ import { MonitorSnapshot, DatabaseStatus, MONITOR_PATH } from './monitorTypes';
 /**
  * `kusto monitor` 서버측 — 메트릭 수집 미들웨어 + 스냅샷 엔드포인트(/__kusto/metrics).
  *
- * dev 전용 + localhost 전용. NODE_ENV=production 이거나 비-로컬 접근이면 비활성/거부한다.
+ * dev 전용 + localhost 전용. NODE_ENV=development 가 아니면 비활성, 비-로컬 접근은 거부한다.
  * Core 가 초기화 시 registerMonitor 를 호출한다.
  */
 
@@ -24,14 +25,26 @@ export interface MonitorContext {
     getRouteCount: () => number;
 }
 
+/** 프록시나 터널이 요청에 붙이는 헤더 */
+const FORWARDING_HEADERS = [
+    'forwarded',
+    'via',
+    'x-forwarded-for',
+    'x-forwarded-host',
+    'x-forwarded-proto',
+    'x-real-ip',
+    'cf-connecting-ip',
+    'true-client-ip',
+];
+
 // CPU% / event-loop lag 계산용 모듈 상태(스냅샷 간 델타).
 let elMonitor: IntervalHistogram | undefined;
 let lastCpu: NodeJS.CpuUsage | undefined;
 let lastCpuAt = 0;
 
-/** dev(비-production)에서만 모니터 활성. */
+/** NODE_ENV 가 정확히 development 일 때만 모니터 활성 (staging · test · 미설정은 꺼짐). */
 export function isMonitorEnabled(): boolean {
-    return process.env.NODE_ENV !== 'production';
+    return isDevelopmentEnvironment();
 }
 
 /**
@@ -43,8 +56,12 @@ export function isMonitorEnabled(): boolean {
  * 클라이언트가 `X-Forwarded-For: 127.0.0.1` 로 우회할 수 있다. `TRUSTED_CLIENT_IP_HEADER` 를
  * 명시한 배포에서도 req.ip 는 그 헤더에서 오므로 같은 이유로 게이트에 쓸 수 없다.
  * 따라서 raw 소켓 주소만 정확히(exact) 비교한다(substring/endsWith 금지).
+ *
+ * 같은 호스트의 리버스 프록시를 거친 원격 요청도 소켓 피어는 루프백이므로, 프록시가 남기는 헤더가
+ * 하나라도 있으면 로컬이 아니다. 로컬에서 직접 부르는 도구는 이 헤더를 보내지 않는다.
  */
-export function isLocalRequest(req: Pick<Request, 'socket'>): boolean {
+export function isLocalRequest(req: Pick<Request, 'socket' | 'headers'>): boolean {
+    if (FORWARDING_HEADERS.some((name) => req.headers?.[name] !== undefined)) return false;
     const ra = req.socket?.remoteAddress || '';
     return ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
 }

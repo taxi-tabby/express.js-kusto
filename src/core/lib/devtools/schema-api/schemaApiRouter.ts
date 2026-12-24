@@ -1,6 +1,5 @@
-﻿import { Router, Request, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { CrudSchemaRegistry } from '@lib/devtools/schema-api/crudSchemaRegistry';
-import { createPaginationCursor } from '@ext/util';
 import { log } from '@ext/winston';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 // 형제 게이트의 루프백 판정을 그대로 쓴다 — 같은 부류의 게이트를 두 모양으로 두지 않는다.
@@ -31,26 +30,20 @@ export class SchemaApiRouter {
                 error: {
                     code: ERROR_CODES.FEATURE_DISABLED,
                     message: '스키마 API는 개발 환경에서만 사용할 수 있습니다.',
-                    hint: 'NODE_ENV=development로 설정하거나 ENABLE_SCHEMA_API=true 환경변수를 설정하세요.',
+                    hint: 'NODE_ENV=development 와 ENABLE_SCHEMA_API=true 를 모두 설정하세요.',
                 },
             });
             return;
         }
 
-        // 로컬호스트 체크 — **소켓 피어만 본다.**
-        // 예전 게이트는 `req.ip` 를 먼저 보고 `includes('127.0.0.1')` 부분 문자열 비교까지 해서
-        // 요청자 헤더(`CF-Connecting-IP: 127.0.0.1` 등)나 `0:0:0:0:0:ffff:127.0.0.1` 같은 값으로
-        // 통과됐다. `req.ip` 는 신뢰 헤더/trust proxy 에서 올 수 있으므로 게이트에 쓸 수 없다.
-        // 모니터 게이트의 `isLocalRequest`(소켓 주소 정확 비교)를 그대로 쓴다.
-        const isLocalhost = isLocalRequest(req);
-
-        if (!isLocalhost && process.env.ENABLE_SCHEMA_API !== 'true') {
+        // 소켓 피어와 프록시 헤더로 판정한다. `req.ip` 는 요청자가 보낸 헤더에서 올 수 있다.
+        if (!isLocalRequest(req) && process.env.SCHEMA_API_ALLOW_REMOTE !== 'true') {
             res.status(403).json({
                 success: false,
                 error: {
                     code: ERROR_CODES.FORBIDDEN,
                     message: '스키마 API는 로컬호스트에서만 접근 가능합니다.',
-                    hint: 'localhost에서 접근하거나 ENABLE_SCHEMA_API=true로 설정하세요.',
+                    hint: 'localhost에서 접근하거나 SCHEMA_API_ALLOW_REMOTE=true로 설정하세요.',
                 },
             });
             return;
@@ -102,9 +95,11 @@ export class SchemaApiRouter {
      */
     private getAllSchemas = async (req: Request, res: Response): Promise<void> => {
         try {
-            // TypeORM 호환 형식으로 응답
-            const result = this.registry.getTypeOrmCompatibleSchema();
-            res.json(result);
+            res.json(
+                req.query.format === 'raw'
+                    ? this.registry.getAllSchemas()
+                    : this.registry.getTypeOrmCompatibleSchema(),
+            );
         } catch (error) {
             this.handleError(res, error);
         }
@@ -184,39 +179,11 @@ export class SchemaApiRouter {
     ): Promise<void> => {
         try {
             const { databaseName } = req.params;
-            const { format } = req.query;
-
-            if (format === 'typeorm') {
-                // TypeORM 호환 형식으로 특정 데이터베이스의 스키마만 반환
-                const allSchemas = this.registry.getTypeOrmCompatibleSchema();
-                const filteredEntities = allSchemas.data.filter((entity: any) => {
-                    // 데이터베이스별 필터링 로직
-                    // 스키마 레지스트리에서 해당 엔티티가 어느 데이터베이스에 속하는지 확인
-                    const _schemaKey = `${databaseName}.${entity.entityName}`;
-                    return this.registry.hasSchema(databaseName, entity.entityName);
-                });
-
-                res.json({
-                    data: filteredEntities,
-                    metadata: {
-                        timestamp: new Date().toISOString(),
-                        affectedCount: filteredEntities.length,
-                        database: databaseName,
-                        pagination: {
-                            type: 'offset',
-                            total: filteredEntities.length,
-                            page: 1,
-                            pages: 1,
-                            offset: filteredEntities.length,
-                            nextCursor: createPaginationCursor(filteredEntities.length),
-                        },
-                    },
-                });
-            } else {
-                // 기본 형식
-                const result = this.registry.getSchemasByDatabase(databaseName);
-                res.json(result);
-            }
+            res.json(
+                req.query.format === 'raw'
+                    ? this.registry.getSchemasByDatabase(databaseName)
+                    : this.registry.getTypeOrmCompatibleSchema(databaseName),
+            );
         } catch (error) {
             this.handleError(res, error);
         }
@@ -435,7 +402,7 @@ export class SchemaApiRouter {
                     endpoints: apiEndpoints,
                     examples,
                     notes: [
-                        '이 API는 개발 환경(NODE_ENV=development)에서만 활성화됩니다.',
+                        '이 API는 NODE_ENV=development 이고 ENABLE_SCHEMA_API=true 일 때만 활성화됩니다.',
                         'TypeORM 호환 형식을 기본으로 제공합니다.',
                         '멀티 데이터베이스를 지원합니다.',
                         '모든 응답은 JSON 형식입니다.',

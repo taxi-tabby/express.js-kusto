@@ -1,14 +1,14 @@
 ﻿import { Request } from 'express';
 
 import { log } from '@ext/winston';
-import { ErrorHandler, ErrorResponseFormat } from '@lib/http/errors/errorHandler';
-import { ERROR_CODES, PRISMA_CANONICAL_ERROR_MAP } from '@lib/http/errors/errorCodes';
+import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { JSON_API_VERSION } from '@lib/crud/jsonApiConstants';
-import { removeSensitiveInformation, sanitizePrismaMessage } from '@lib/http/errors/errorSanitizer';
 import { isUuid } from '@lib/crud/primaryKeyParsers';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_PRIMARY_KEY, DEFAULT_PAGE_SIZE } from '@lib/crud/crudConstants';
 import { getImplementationString } from '@lib/config/packageInfo';
+import type { FieldTypeInfo } from '@lib/data/database/fieldTypeMap';
+import type { CrudModelGraph } from '@lib/crud/crudModelGraph';
 
 /**
  * CRUD 쿼리 파싱 및 필터링을 위한 헬퍼 유틸리티
@@ -45,7 +45,7 @@ export interface JsonApiAtomicOperationsDocument {
 }
 
 export interface JsonApiAtomicResultsDocument {
-    'atomic:results': (JsonApiResource | null)[];
+    'atomic:results': { data?: JsonApiResource }[];
     jsonapi?: JsonApiObject;
     meta?: Record<string, any>;
 }
@@ -220,25 +220,74 @@ export type FilterOperator =
     | 'all'
     | 'elemMatch';
 
+/** 점 경로가 가리키는 필드의 타입. 스키마에 없으면 undefined. */
+export type FieldResolver = (path: string) => FieldTypeInfo | undefined;
+
+/** 관계를 따라 닿는 모델의 행에 언제나 붙일 조건 (소프트 삭제 · scope). 없으면 undefined. */
+export type RelationGuard = (modelName: string, isList: boolean) => Record<string, any> | undefined;
+
+/** 배열을 값으로 받는 필터 연산자. 나머지 연산자에 배열이 오면 거부한다. */
+const LIST_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+    'in',
+    'not_in',
+    'between',
+    'all',
+    'elemMatch',
+]);
+
+const TRUE_WORDS: ReadonlySet<string> = new Set(['true', '1']);
+const FALSE_WORDS: ReadonlySet<string> = new Set(['false', '0']);
+
+function isPlainValue(value: unknown): boolean {
+    return ['string', 'number', 'boolean', 'bigint'].includes(typeof value);
+}
+
 /**
  * 쿼리 파라미터를 파싱하여 CRUD 파라미터로 변환
  */
 export class CrudQueryParser {
     /**
-     * Express 요청 객체에서 CRUD 쿼리 파라미터를 파싱
-     * UUID 필드에 잘못된 값이 입력되면 400(INVALID_FILTER)으로 거부함
+     * Express 요청 객체에서 CRUD 쿼리 파라미터를 파싱.
+     * 값이 필드 타입에 맞지 않거나 모양이 잘못되면 400 으로 거부한다.
+     *
+     * @param resolveField 스키마의 필드 타입. 주어지면 필터 값을 이 타입으로만 변환하고,
+     *                     연산자 접미사와 이름이 겹치는 필드(`checked_in`)도 구별한다.
      */
-    static parseQuery(req: Request, modelName?: string, schemaAnalyzer?: any): CrudQueryParams {
+    static parseQuery(
+        req: Request,
+        modelName?: string,
+        schemaAnalyzer?: any,
+        resolveField?: FieldResolver,
+    ): CrudQueryParams {
         const query = req.query;
 
         return {
-            include: this.parseInclude(query.include as string),
-            select: this.parseSelect(query.select as string),
+            include: this.parseInclude(this.textParam(query, 'include')),
+            select: this.parseSelect(this.textParam(query, 'select')),
             fields: this.parseFields(query),
-            sort: this.parseSort(query.sort as string),
+            sort: this.parseSort(this.textParam(query, 'sort')),
             page: this.parsePage(query),
-            filter: this.parseFilter(query, modelName, schemaAnalyzer),
+            filter: this.parseFilter(query, modelName, schemaAnalyzer, resolveField),
         };
+    }
+
+    /** 쉼표 목록 파라미터. 반복해서 보내면(`?include=a&include=b`) 이어 붙인다. */
+    private static textParam(query: any, name: string): string | undefined {
+        const value = query[name];
+        if (value === undefined || typeof value === 'string') return value;
+        if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+            return value.join(',');
+        }
+        throw this.invalidParamError(name);
+    }
+
+    private static invalidParamError(
+        name: string,
+        code: string = ERROR_CODES.INVALID_QUERY_PARAMS,
+    ) {
+        return new CrudClientError(`Invalid value for query parameter "${name}"`, 400, code, {
+            parameter: name,
+        });
     }
 
     /**
@@ -301,7 +350,7 @@ export class CrudQueryParser {
      * 화이트리스트 매칭: 정확 일치 또는 더 깊은 허용 경로의 prefix 인 경우 허용.
      * 예: allowed = ['comments.author'] 이면 'comments' 도 허용된다 (얕은 부분 경로).
      */
-    private static isIncludePathAllowed(path: string, allowed: string[]): boolean {
+    static isIncludePathAllowed(path: string, allowed: string[]): boolean {
         return allowed.some(
             (allowedPath) => allowedPath === path || allowedPath.startsWith(path + '.'),
         );
@@ -338,27 +387,31 @@ export class CrudQueryParser {
      */
     private static parseFields(query: any): Record<string, string[]> | undefined {
         const fields: Record<string, string[]> = {};
-        let hasFields = false;
-
-        Object.keys(query).forEach((key) => {
-            // fields[type] 패턴 매칭
-            const match = key.match(/^fields\[([^\]]+)\]$/);
-            // 캡처 그룹은 매치 시 항상 문자열 — 두 번째 조건은 타입 좁히기용(이하 동일 패턴).
-            if (match && match[1] !== undefined) {
-                const resourceType = match[1];
-                const fieldValue = query[key];
-
-                if (typeof fieldValue === 'string' && fieldValue.length > 0) {
-                    fields[resourceType] = fieldValue
-                        .split(',')
-                        .map((field) => field.trim())
-                        .filter((field) => field.length > 0);
-                    hasFields = true;
-                }
+        const add = (type: string, value: unknown) => {
+            const items = Array.isArray(value) ? value : [value];
+            if (!items.every((item) => typeof item === 'string')) {
+                throw this.invalidParamError(`fields[${type}]`);
             }
+            // 빈 값(`fields[posts]=`)은 "필드 없음" 이다 (JSON:API Sparse Fieldsets).
+            fields[type] = items
+                .join(',')
+                .split(',')
+                .map((field) => field.trim())
+                .filter((field) => field.length > 0);
+        };
+
+        if (query.fields !== undefined) {
+            if (typeof query.fields !== 'object' || Array.isArray(query.fields)) {
+                throw this.invalidParamError('fields');
+            }
+            Object.entries(query.fields).forEach(([type, value]) => add(type, value));
+        }
+        Object.keys(query).forEach((key) => {
+            const type = key.match(/^fields\[([^\]]+)\]$/)?.[1];
+            if (type !== undefined) add(type, query[key]);
         });
 
-        return hasFields ? fields : undefined;
+        return Object.keys(fields).length > 0 ? fields : undefined;
     }
 
     /**
@@ -388,33 +441,32 @@ export class CrudQueryParser {
      */
     private static parsePage(query: any): PageParam | undefined {
         const page: any = {};
-
-        // 1. 중첩 객체 형태 처리 (Express에서 page[key]=value를 { page: { key: value } }로 파싱하는 경우)
-        if (query.page && typeof query.page === 'object') {
-            Object.entries(query.page).forEach(([key, value]) => {
-                if (key === 'cursor') {
-                    page[key] = value;
-                } else {
-                    const numValue = parseInt(value as string, 10);
-                    if (!isNaN(numValue)) {
-                        page[key] = numValue;
-                    }
-                }
-            });
-        }
-
-        // 2. 플랫 형태 처리 (page[key]=value가 그대로 키로 들어오는 경우)
-        Object.keys(query).forEach((key) => {
-            const match = key.match(/^page\[(.+)\]$/);
-            if (match && match[1] !== undefined) {
-                const pageKey = match[1];
-                const value = parseInt(query[key] as string, 10);
-                if (!isNaN(value)) {
-                    page[pageKey] = value;
-                } else if (pageKey === 'cursor') {
-                    page[pageKey] = query[key];
-                }
+        const assign = (key: string, value: unknown) => {
+            const name = `page[${key}]`;
+            if (typeof value !== 'string' && typeof value !== 'number') {
+                throw this.invalidParamError(name, ERROR_CODES.INVALID_PAGINATION_PARAMS);
             }
+            if (key === 'cursor') {
+                page.cursor = String(value);
+                return;
+            }
+            // parseInt 는 '1abc' 를 1 로 읽는다 — 전체가 정수일 때만 받는다.
+            if (!/^-?\d+$/.test(String(value))) {
+                throw this.invalidParamError(name, ERROR_CODES.INVALID_PAGINATION_PARAMS);
+            }
+            page[key] = Number(value);
+        };
+
+        // `page[key]=v` 는 쿼리 파서에 따라 중첩 객체나 평면 키로 들어온다.
+        if (query.page !== undefined) {
+            if (typeof query.page !== 'object' || Array.isArray(query.page)) {
+                throw this.invalidParamError('page', ERROR_CODES.INVALID_PAGINATION_PARAMS);
+            }
+            Object.entries(query.page).forEach(([key, value]) => assign(key, value));
+        }
+        Object.keys(query).forEach((key) => {
+            const pageKey = key.match(/^page\[([^\]]+)\]$/)?.[1];
+            if (pageKey !== undefined) assign(pageKey, query[key]);
         });
 
         // 페이지네이션 파라미터가 명시적으로 제공되었는지 확인
@@ -425,16 +477,7 @@ export class CrudQueryParser {
             return undefined;
         }
 
-        // number 방식인지 offset 방식인지 확인하여 적절한 기본값만 설정
-        const hasNumberParams = page.number !== undefined || page.size !== undefined;
-        const hasOffsetParams = page.offset !== undefined || page.limit !== undefined;
-
-        // number 방식과 offset 방식이 동시에 사용된 경우 number 방식 우선
-        if (hasNumberParams && hasOffsetParams) {
-            // number 방식만 유지
-            delete page.offset;
-            delete page.limit;
-        }
+        // 방식을 섞은 요청은 여기서 고르지 않고 그대로 넘긴다 (assertPagination 이 400 으로 거부).
 
         // number 방식: number만 있고 size가 없는 경우에만 기본 size 설정
         if (page.number !== undefined && page.size === undefined) {
@@ -460,130 +503,62 @@ export class CrudQueryParser {
         query: any,
         modelName?: string,
         schemaAnalyzer?: any,
+        resolveField?: FieldResolver,
     ): Record<string, any> | undefined {
         const filters: Record<string, any> = {};
-        let orConditions: any[] = [];
+        // 인덱스는 묶음을 구별하는 이름일 뿐이다. 배열 위치로 쓰면 `filter[or][999999999]` 하나로
+        // 길이 10억의 배열을 훑게 된다.
+        const orGroups = new Map<string, Record<string, any>>();
 
-        // 1. 중첩 객체 형태 처리 (Express에서 filter[key]=value를 { filter: { key: value } }로 파싱하는 경우)
-        if (query.filter && typeof query.filter === 'object') {
-            Object.entries(query.filter).forEach(([filterExpression, value]) => {
-                // OR 조건 처리 (대소문자 구분 없음)
-                if (filterExpression.toLowerCase() === 'or' && typeof value === 'object') {
-                    orConditions = this.parseOrConditions(value, modelName, schemaAnalyzer);
-                } else {
-                    // 일반 필터 조건 처리 (parseFilterExpression 은 유효 객체 반환 또는 throw — null 없음)
-                    const parsed = this.parseFilterExpression(
-                        filterExpression,
-                        value,
-                        modelName,
-                        schemaAnalyzer,
-                    );
-                    filters[parsed.field] = {
-                        ...filters[parsed.field],
-                        [parsed.operator]: parsed.value,
-                    };
+        const add = (target: Record<string, any>, expression: string, value: unknown) => {
+            const parsed = this.parseFilterExpression(
+                expression,
+                value,
+                modelName,
+                schemaAnalyzer,
+                resolveField,
+            );
+            target[parsed.field] = { ...target[parsed.field], [parsed.operator]: parsed.value };
+        };
+        const addOr = (index: string, expression: string, value: unknown) => {
+            const group = orGroups.get(index) ?? {};
+            orGroups.set(index, group);
+            add(group, expression, value);
+        };
+
+        // 1. 중첩 객체 형태: { filter: { name_eq: "John", or: { 0: { ... } } } }
+        if (query.filter !== undefined) {
+            if (typeof query.filter !== 'object' || Array.isArray(query.filter)) {
+                throw this.invalidParamError('filter', ERROR_CODES.INVALID_FILTER);
+            }
+            Object.entries(query.filter).forEach(([expression, value]) => {
+                if (expression.toLowerCase() !== 'or' || typeof value !== 'object' || !value) {
+                    add(filters, expression, value);
+                    return;
                 }
+                Object.entries(value).forEach(([index, group]) => {
+                    if (typeof group !== 'object' || group === null || Array.isArray(group)) {
+                        throw this.invalidParamError('filter[or]', ERROR_CODES.INVALID_FILTER);
+                    }
+                    Object.entries(group).forEach(([key, item]) => addOr(index, key, item));
+                });
             });
         }
 
-        // 2. 평면 키 형태 처리 (filter[key]=value)
+        // 2. 평면 키 형태: "filter[name_eq]", "filter[or][0][name_eq]"
         Object.keys(query).forEach((key) => {
-            // OR 조건 패턴 매칭: filter[or][0][field_op]=value (대소문자 구분 없음)
-            const orMatch = key.match(/^filter\[(or|Or|OR)\]\[(\d+)\]\[(.+)\]$/i);
-            if (orMatch && orMatch[2] !== undefined && orMatch[3] !== undefined) {
-                const orIndex = parseInt(orMatch[2], 10);
-                const filterExpression = orMatch[3];
-                const value = query[key];
-
-                // OR 조건 배열 초기화
-                if (!orConditions[orIndex]) {
-                    orConditions[orIndex] = {};
-                }
-
-                const parsed = this.parseFilterExpression(
-                    filterExpression,
-                    value,
-                    modelName,
-                    schemaAnalyzer,
-                );
-                orConditions[orIndex][parsed.field] = {
-                    ...orConditions[orIndex][parsed.field],
-                    [parsed.operator]: parsed.value,
-                };
+            const or = key.match(/^filter\[or\]\[(\d+)\]\[(.+)\]$/i);
+            if (or && or[1] !== undefined && or[2] !== undefined) {
+                addOr(or[1], or[2], query[key]);
                 return;
             }
-
-            // 일반 필터 패턴 매칭: filter[field_op]=value
-            const match = key.match(/^filter\[(.+)\]$/);
-            if (match && match[1] !== undefined) {
-                const filterExpression = match[1];
-                const value = query[key];
-
-                // OR 조건이 아닌 경우에만 처리 (대소문자 구분 없음)
-                if (filterExpression.toLowerCase() !== 'or') {
-                    const parsed = this.parseFilterExpression(
-                        filterExpression,
-                        value,
-                        modelName,
-                        schemaAnalyzer,
-                    );
-                    filters[parsed.field] = {
-                        ...filters[parsed.field],
-                        [parsed.operator]: parsed.value,
-                    };
-                }
-            }
+            const expression = key.match(/^filter\[(.+)\]$/)?.[1];
+            if (expression !== undefined) add(filters, expression, query[key]);
         });
 
-        // OR 조건이 있는 경우 처리
-        if (orConditions.length > 0) {
-            // 빈 조건 제거
-            const validOrConditions = orConditions.filter(
-                (condition) => condition && Object.keys(condition).length > 0,
-            );
-
-            if (validOrConditions.length > 0) {
-                filters._or = validOrConditions;
-            }
-        }
+        if (orGroups.size > 0) filters._or = [...orGroups.values()];
 
         return Object.keys(filters).length > 0 ? filters : undefined;
-    }
-
-    /**
-     * OR 조건 파싱 (중첩 객체 형태)
-     * filter: { or: { "0": { name_eq: "John" }, "1": { name_eq: "Jane" } } }
-     */
-    private static parseOrConditions(
-        orObject: any,
-        modelName?: string,
-        schemaAnalyzer?: any,
-    ): any[] {
-        const orConditions: any[] = [];
-
-        Object.entries(orObject).forEach(([index, condition]) => {
-            if (typeof condition === 'object' && condition !== null) {
-                const orIndex = parseInt(index, 10);
-                if (!isNaN(orIndex)) {
-                    orConditions[orIndex] = {};
-
-                    Object.entries(condition).forEach(([filterExpression, value]) => {
-                        const parsed = this.parseFilterExpression(
-                            filterExpression,
-                            value,
-                            modelName,
-                            schemaAnalyzer,
-                        );
-                        orConditions[orIndex][parsed.field] = {
-                            ...orConditions[orIndex][parsed.field],
-                            [parsed.operator]: parsed.value,
-                        };
-                    });
-                }
-            }
-        });
-
-        return orConditions;
     }
 
     /**
@@ -613,6 +588,7 @@ export class CrudQueryParser {
         value: any,
         modelName?: string,
         schemaAnalyzer?: any,
+        resolveField?: FieldResolver,
     ) {
         const operators = [
             'not_null',
@@ -640,51 +616,36 @@ export class CrudQueryParser {
             'null',
         ];
 
-        for (const op of operators) {
-            if (expression.endsWith('_' + op)) {
-                const field = expression.slice(0, -(op.length + 1));
-                const parsedValue = this.parseFilterValue(
-                    op as FilterOperator,
-                    value,
-                    field,
-                    modelName,
-                    schemaAnalyzer,
-                    true, // 명시적 연산자 (예: _like) — % 규칙을 적용한다
-                );
+        // 스키마를 알면 필드 이름을 먼저 본다: `checked_in` 은 `checked` 의 in 이 아닐 수 있다.
+        const matches = operators.filter((op) => expression.endsWith('_' + op));
+        const fieldOf = (op: string) => expression.slice(0, -(op.length + 1));
+        const explicit = resolveField?.(expression)
+            ? undefined
+            : (matches.find((op) => resolveField?.(fieldOf(op))) ?? matches[0]);
 
-                // 값 검증 실패(빈 배열 / 잘못된 UUID / between 개수 오류 / 미이스케이프 %)는 400 으로 거부
-                if (parsedValue === null) {
-                    throw this.invalidFilterError(field, op);
-                }
+        const field = explicit === undefined ? expression : fieldOf(explicit);
+        const operator = (explicit ?? this.autoDetectOperator(value)) as FilterOperator;
 
-                return {
-                    field,
-                    operator: op as FilterOperator,
-                    value: parsedValue,
-                };
-            }
-        }
+        // 값은 값이어야 한다. 객체를 그대로 넘기면 Prisma 연산자로 해석된다.
+        const wellFormed = Array.isArray(value)
+            ? LIST_VALUE_OPERATORS.has(operator) && value.every(isPlainValue)
+            : isPlainValue(value);
+        if (!wellFormed) throw this.invalidFilterError(field, operator);
 
-        // 연산자가 명시되지 않은 경우 값의 패턴을 보고 자동 감지
-        const autoDetectedOperator = this.autoDetectOperator(value);
         const parsedValue = this.parseFilterValue(
-            autoDetectedOperator,
+            operator,
             value,
-            expression,
+            field,
             modelName,
             schemaAnalyzer,
+            explicit !== undefined, // 명시적 연산자 (예: _like) — % 규칙을 적용한다
+            resolveField,
         );
 
-        // 값 검증 실패는 400 으로 거부
-        if (parsedValue === null) {
-            throw this.invalidFilterError(expression, autoDetectedOperator);
-        }
+        // 값 검증 실패(빈 배열 / 타입 불일치 / between 개수 오류 / 미이스케이프 %)는 400 으로 거부
+        if (parsedValue === null) throw this.invalidFilterError(field, operator);
 
-        return {
-            field: expression,
-            operator: autoDetectedOperator,
-            value: parsedValue,
-        };
+        return { field, operator, value: parsedValue };
     }
 
     /**
@@ -725,50 +686,43 @@ export class CrudQueryParser {
         modelName?: string,
         schemaAnalyzer?: any,
         isExplicit: boolean = false,
+        resolveField?: FieldResolver,
     ): any {
-        if (value === null || value === undefined) return value;
+        const convert = (item: any) => {
+            const field = fieldName === undefined ? undefined : resolveField?.(fieldName);
+            if (resolveField) return field ? this.convertByField(item, field) : item;
+            return this.smartTypeConversion(item, fieldName, modelName, schemaAnalyzer);
+        };
+        // 하나라도 변환할 수 없으면 전체를 거부한다 — 조용히 빼면 다른 질문의 답을 주게 된다.
+        const convertList = (): any[] | null => {
+            const items = Array.isArray(value) ? value : String(value).split(',');
+            const converted = items
+                .map((item) => (typeof item === 'string' ? item.trim() : item))
+                .filter((item) => item !== '')
+                .map(convert);
+            return converted.length > 0 && !converted.includes(null) ? converted : null;
+        };
 
         switch (operator) {
             case 'in':
             case 'not_in':
-                if (typeof value === 'string') {
-                    const converted = value
-                        .split(',')
-                        .map((v) => v.trim())
-                        .filter((v) => v.length > 0) // 빈 문자열 제거
-                        .map((v) =>
-                            this.smartTypeConversion(v, fieldName, modelName, schemaAnalyzer),
-                        ) // 각 값에 대해 타입 변환
-                        .filter((v) => v !== null); // null 값 제거 (UUID 검증 실패한 경우)
+                return convertList();
 
-                    // 빈 배열인 경우 null 반환
-                    return converted.length > 0 ? converted : null;
-                }
-                return Array.isArray(value) ? value.filter((v) => v !== '' && v != null) : value;
-
-            case 'between':
-                if (typeof value === 'string') {
-                    const parts = value
-                        .split(',')
-                        .map((v) => v.trim())
-                        .filter((v) => v.length > 0) // 빈 문자열 제거
-                        .map((v) =>
-                            this.smartTypeConversion(v, fieldName, modelName, schemaAnalyzer),
-                        ) // 각 값에 대해 타입 변환
-                        .filter((v) => v !== null); // null 값 제거 (UUID 검증 실패한 경우)
-
-                    // between은 정확히 2개의 값이 필요
-                    return parts.length === 2 ? parts : null;
-                }
-                return value;
+            case 'between': {
+                const range = convertList();
+                return range?.length === 2 ? range : null;
+            }
 
             case 'null':
             case 'not_null':
             case 'present':
             case 'blank':
-            case 'exists':
-                // exists 는 present 의 별칭 — boolean 으로 파싱한다 (smartTypeConversion 우회).
-                return value === 'true' || value === true;
+            case 'exists': {
+                // exists 는 present 의 별칭. 참/거짓이 아닌 값은 거부한다(과거에는 거짓으로 읽었다).
+                const word = String(value).toLowerCase();
+                if (TRUE_WORDS.has(word)) return true;
+                return FALSE_WORDS.has(word) ? false : null;
+            }
 
             case 'like':
             case 'ilike':
@@ -783,28 +737,9 @@ export class CrudQueryParser {
 
             case 'all':
             case 'elemMatch': {
-                // 배열 연산자: 값을 콤마 분리해 배열로 변환 (in 과 동일한 처리).
-                let arr: any[] | null;
-                if (typeof value === 'string') {
-                    const converted = value
-                        .split(',')
-                        .map((v) => v.trim())
-                        .filter((v) => v.length > 0)
-                        .map((v) =>
-                            this.smartTypeConversion(v, fieldName, modelName, schemaAnalyzer),
-                        )
-                        .filter((v) => v !== null);
-                    arr = converted.length > 0 ? converted : null;
-                } else if (Array.isArray(value)) {
-                    const filtered = value.filter((v) => v !== '' && v != null);
-                    arr = filtered.length > 0 ? filtered : null;
-                } else {
-                    arr = value == null ? null : [value];
-                }
-                if (arr === null) return null; // 빈 값 → 400
+                const items = convertList();
                 // elemMatch: 단일 토큰이면 스칼라(has), 여러 개면 배열(hasSome). all: 항상 배열(hasEvery).
-                if (operator === 'elemMatch' && arr.length === 1) return arr[0];
-                return arr;
+                return operator === 'elemMatch' && items?.length === 1 ? items[0] : items;
             }
 
             case 'size': {
@@ -819,8 +754,48 @@ export class CrudQueryParser {
                 return null;
 
             default:
-                // 스마트 타입 변환: 특정 패턴에 따라 자동 변환
-                return this.smartTypeConversion(value, fieldName, modelName, schemaAnalyzer);
+                return convert(value);
+        }
+    }
+
+    /**
+     * 스키마의 필드 타입으로 값을 변환한다. 맞지 않으면 null (호출부에서 400).
+     * 개발과 운영이 같은 규칙을 쓰도록, 값의 모양으로는 추측하지 않는다.
+     */
+    private static convertByField(value: any, field: FieldTypeInfo): any {
+        const text = String(value);
+        if (field.nativeType === 'Uuid') return isUuid(text) ? text : null;
+        if (field.kind === 'enum') return text;
+        switch (field.type) {
+            case 'Int':
+                return /^-?\d+$/.test(text) && Number.isSafeInteger(Number(text))
+                    ? Number(text)
+                    : null;
+            case 'BigInt':
+                return /^-?\d+$/.test(text) ? BigInt(text) : null;
+            case 'Float':
+                return text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : null;
+            case 'Decimal':
+                // number 로 바꾸면 자릿수를 잃는다. Prisma 는 십진 문자열을 받는다.
+                return /^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) ? text : null;
+            case 'Boolean': {
+                const word = text.toLowerCase();
+                return word === 'true' ? true : word === 'false' ? false : null;
+            }
+            case 'DateTime': {
+                const date: unknown = this.convertToDate(text);
+                return date instanceof Date && !isNaN(date.getTime()) ? date : null;
+            }
+            case 'Json':
+                try {
+                    return JSON.parse(text);
+                } catch {
+                    return text;
+                }
+            case 'Bytes':
+                return null;
+            default:
+                return text;
         }
     }
 
@@ -1080,6 +1055,7 @@ export class PrismaQueryBuilder {
     static buildFindManyOptions(
         params: CrudQueryParams,
         fieldTypeMap?: Map<string, { isList: boolean; kind: string; type: string }> | null,
+        schema?: { graph: CrudModelGraph; modelName: string; guard?: RelationGuard },
     ) {
         const options: any = {};
 
@@ -1104,7 +1080,9 @@ export class PrismaQueryBuilder {
 
         // Filter 처리
         if (params.filter) {
-            options.where = this.buildWhereOptions(params.filter, fieldTypeMap);
+            options.where = schema?.graph.fields(schema.modelName)
+                ? this.buildSchemaWhere(params.filter, schema.graph, schema.modelName, schema.guard)
+                : this.buildWhereOptions(params.filter, fieldTypeMap);
         }
 
         return options;
@@ -1121,10 +1099,14 @@ export class PrismaQueryBuilder {
             let current = includeObj;
 
             parts.forEach((part, index) => {
+                const isLeaf = index === parts.length - 1;
                 if (!current[part]) {
-                    current[part] = index === parts.length - 1 ? true : { include: {} };
+                    current[part] = isLeaf ? true : { include: {} };
+                } else if (!isLeaf && current[part] === true) {
+                    // `comments,comments.author` — 앞에서 통째로 고른 관계를 더 깊게 연다.
+                    current[part] = { include: {} };
                 }
-                if (index < parts.length - 1) {
+                if (!isLeaf) {
                     current = current[part].include;
                 }
             });
@@ -1216,6 +1198,14 @@ export class PrismaQueryBuilder {
     private static buildPaginationOptions(page: PageParam) {
         const options: any = {};
 
+        if (page.cursor !== undefined && page.number === undefined) {
+            // 커서가 가리키는 행은 이미 받은 마지막 행이므로 건너뛴다.
+            options.cursor = { [DEFAULT_PRIMARY_KEY]: page.cursor };
+            options.skip = 1;
+            if (page.size !== undefined) options.take = page.size;
+            return options;
+        }
+
         if (page.number !== undefined && page.size !== undefined) {
             // Page-based pagination
             options.skip = (page.number - 1) * page.size;
@@ -1229,11 +1219,132 @@ export class PrismaQueryBuilder {
             options.take = page.limit;
         }
 
-        if (page.cursor !== undefined) {
-            options.cursor = { id: page.cursor };
-        }
-
         return options;
+    }
+
+    /**
+     * 스키마를 따라 where 를 조립한다.
+     * 목록 관계는 `some`, 단일 관계는 직접 중첩한다. 같은 목록 관계에 건 조건들은 한 자식이
+     * 모두 만족해야 한다. 같은 필드의 겹치는 조건은 `AND` 로 나눠 하나도 잃지 않는다.
+     */
+    private static buildSchemaWhere(
+        filters: Record<string, any>,
+        graph: CrudModelGraph,
+        modelName: string,
+        guard?: RelationGuard,
+    ): any {
+        const fields = graph.fields(modelName) as Map<string, FieldTypeInfo> | undefined;
+        const parts: Record<string, any>[] = [];
+        const nested = new Map<string, Record<string, any>>();
+
+        Object.entries(filters).forEach(([path, conditions]) => {
+            if (path === '_or') {
+                const groups = (conditions as Record<string, any>[]).map((group) =>
+                    this.buildSchemaWhere(group, graph, modelName, guard),
+                );
+                // 빈 묶음은 언제나 참인 조건이다 — 하나라도 참이면 OR 전체가 참이다.
+                if (groups.every((group) => Object.keys(group).length > 0)) {
+                    parts.push({ OR: groups });
+                }
+                return;
+            }
+            const dot = path.indexOf('.');
+            if (dot === -1) {
+                const { constants, rest } = this.splitNullChecks(conditions, fields?.get(path));
+                parts.push(...constants);
+                this.splitConditions(rest, path, fields).forEach((condition) =>
+                    parts.push({ [path]: condition }),
+                );
+                return;
+            }
+            const relation = path.slice(0, dot);
+            nested.set(relation, {
+                ...nested.get(relation),
+                [path.slice(dot + 1)]: conditions,
+            });
+        });
+
+        nested.forEach((children, name) => {
+            const relation = graph.relation(modelName, name);
+            if (!relation) return; // 필드 정책이 앞에서 거부한다.
+            const matched = this.buildSchemaWhere(children, graph, relation.type, guard);
+            const guarded = guard?.(relation.type, relation.isList);
+            const inner = guarded ? { AND: [matched, guarded] } : matched;
+            if (relation.isList) {
+                parts.push({ [name]: { some: inner } });
+            } else if (Object.keys(inner).length > 0) {
+                parts.push({ [name]: inner });
+            } else if (relation.isNullable) {
+                // 필드 조건은 언제나 참이어도, 이어진 행은 있어야 한다.
+                parts.push({ [name]: { isNot: null } });
+            }
+        });
+
+        const where: Record<string, any> = {};
+        const rest: Record<string, any>[] = [];
+        parts.forEach((part) => {
+            const [key] = Object.keys(part);
+            if (key !== undefined && !(key in where)) Object.assign(where, part);
+            else rest.push(part);
+        });
+        if (rest.length > 0) where.AND = rest;
+        return where;
+    }
+
+    /**
+     * 필수 필드의 null 검사는 답이 정해져 있고, Prisma 는 그런 조건을 거부한다.
+     * 참이면 조건을 빼고, 거짓이면 아무 행과도 맞지 않는 빈 `OR` 을 적는다.
+     */
+    private static splitNullChecks(
+        conditions: Record<string, any>,
+        field: FieldTypeInfo | undefined,
+    ): { constants: Record<string, any>[]; rest: Record<string, any> } {
+        if (!field || field.isNullable || field.isList) return { constants: [], rest: conditions };
+        const constants: Record<string, any>[] = [];
+        const rest: Record<string, any> = {};
+        Object.entries(conditions).forEach(([operator, value]) => {
+            const asksNull = operator === 'null' || operator === 'blank';
+            if (!asksNull && !['not_null', 'present', 'exists'].includes(operator)) {
+                rest[operator] = value;
+                return;
+            }
+            if (asksNull === value) constants.push({ OR: [] });
+        });
+        return { constants, rest };
+    }
+
+    /** 한 필드의 조건들을, 서로 덮어쓰지 않는 Prisma 조건 묶음으로 나눈다. */
+    private static splitConditions(
+        conditions: Record<string, any>,
+        fieldName: string,
+        fieldTypeMap?: Map<string, FieldTypeInfo>,
+    ): any[] {
+        const isJson = fieldTypeMap?.get(fieldName)?.type === 'Json';
+        const groups: any[] = [];
+        let open: Record<string, any> | undefined;
+        Object.entries(conditions).forEach(([operator, value]) => {
+            if (operator === 'eq' && isJson) {
+                // Json 값을 그대로 두면 `{"path": …}` 같은 값이 Prisma 연산자로 해석된다.
+                groups.push({ equals: value });
+                return;
+            }
+            const built = this.buildFieldConditions({ [operator]: value }, fieldName, fieldTypeMap);
+            if (built === undefined) return;
+            const mergeable =
+                typeof built === 'object' &&
+                built !== null &&
+                !(built instanceof Date) &&
+                !('mode' in built);
+            if (!mergeable) {
+                groups.push(built);
+            } else if (!open || Object.keys(built).some((key) => open && key in open)) {
+                open = built as Record<string, any>;
+                groups.push(open);
+            } else {
+                Object.assign(open, built);
+            }
+        });
+        return groups;
     }
 
     /**
@@ -1639,6 +1750,7 @@ export class CrudResponseFormatter {
         operation: string = 'index',
         includedRelations?: string[],
         queryParams?: CrudQueryParams, // 추가: 쿼리 파라미터에서 자동으로 include 추출
+        nextCursor?: string, // 다음 요청의 page[cursor] 에 그대로 쓸 수 있는 값
     ) {
         const currentTimestamp = new Date().toISOString();
 
@@ -1684,16 +1796,13 @@ export class CrudResponseFormatter {
                 count: items.length,
                 ...(hasNext && { hasNext: true }),
                 ...(hasPrev && { hasPrev: true }),
-                ...(hasNext && { nextCursor: this.generateNextCursor(page.number) }),
-                ...(hasPrev && { prevCursor: this.generatePrevCursor(page.number) }),
+                ...(hasNext && nextCursor !== undefined && { nextCursor }),
             };
         } else if (page.offset !== undefined && page.limit !== undefined) {
             // Offset-based pagination
             const hasMore = page.offset + page.limit < total;
             const currentPage = Math.floor(page.offset / page.limit) + 1;
             const totalPages = Math.ceil(total / page.limit);
-            const hasNext = currentPage < totalPages;
-            const hasPrev = currentPage > 1;
 
             metadata.pagination = {
                 type: 'offset',
@@ -1704,8 +1813,7 @@ export class CrudResponseFormatter {
                 limit: page.limit,
                 count: items.length,
                 ...(hasMore && { hasMore: true }),
-                ...(hasNext && { nextCursor: this.generateNextCursor(currentPage) }),
-                ...(hasPrev && { prevCursor: this.generatePrevCursor(currentPage) }),
+                ...(hasMore && nextCursor !== undefined && { nextCursor }),
             };
         } else if (page.cursor !== undefined) {
             // Cursor-based pagination
@@ -1714,9 +1822,7 @@ export class CrudResponseFormatter {
                 total,
                 count: items.length,
                 cursor: page.cursor,
-                ...(items.length > 0 && {
-                    nextCursor: this.generateNextCursor(1), // cursor 기반에서는 페이지 개념 없음
-                }),
+                ...(nextCursor !== undefined && { hasMore: true, nextCursor }),
             };
         } else if (page.limit !== undefined) {
             // Limit only
@@ -1733,453 +1839,67 @@ export class CrudResponseFormatter {
 
         return metadata;
     }
+}
 
-    /**
-     * 다음 커서 생성 (페이지 번호를 base64로 인코딩)
-     */
-    private static generateNextCursor(currentPage: number): string {
-        try {
-            const cursorData = { page: currentPage + 1 };
-            return Buffer.from(JSON.stringify(cursorData)).toString('base64');
-        } catch (_error) {
-            return '';
-        }
-    }
-
-    /**
-     * 이전 커서 생성 (페이지 번호를 base64로 인코딩)
-     */
-    private static generatePrevCursor(currentPage: number): string {
-        if (currentPage <= 1) return '';
-
-        try {
-            const cursorData = { page: currentPage - 1 };
-            return Buffer.from(JSON.stringify(cursorData)).toString('base64');
-        } catch (_error) {
-            return '';
-        }
-    }
-
-    /**
-     * 표준 CRUD 응답 포맷
-     */
-    static formatResponse(
-        data: any,
-        metadata?: any,
-        operation: string = 'index',
-        includedRelations?: string[],
-        queryParams?: CrudQueryParams, // 추가: 쿼리 파라미터에서 자동으로 include 추출
-    ) {
-        // includedRelations가 없으면 queryParams에서 추출
-        const finalIncludedRelations = includedRelations || queryParams?.include;
-
-        // 기본 메타데이터가 없는 경우 기본값 생성
-        if (!metadata && Array.isArray(data)) {
-            metadata = this.createPaginationMeta(
-                data,
-                data.length,
-                queryParams?.page,
-                operation,
-                finalIncludedRelations,
-                queryParams,
-            );
-        }
-
-        // operation에 따라 적절한 카운트 필드 결정
-        const isModifyOperation = ['create', 'update', 'delete', 'upsert'].includes(operation);
-
-        return {
-            data,
-            metadata: metadata || {
-                operation,
-                timestamp: new Date().toISOString(),
-                ...(isModifyOperation
-                    ? { affectedCount: Array.isArray(data) ? data.length : 1 } // 생성/수정/삭제 작업
-                    : { count: Array.isArray(data) ? data.length : 1 }), // 조회 작업
-                ...(finalIncludedRelations &&
-                    finalIncludedRelations.length > 0 && {
-                        includedRelations: finalIncludedRelations,
-                    }),
-            },
-            success: true,
-        };
-    }
-
-    /**
-     * 에러 응답 포맷 (통합 ErrorHandler 사용)
-     */
-    static formatError(
-        message: string,
-        code?: string,
-        details?: any,
-        operation: string = 'unknown',
-        securityOptions?: ErrorSecurityOptions,
-    ) {
-        const error = new Error(message);
-        (error as any).code = code;
-        (error as any).meta = details;
-
-        return ErrorHandler.handleError(error, {
-            format: ErrorResponseFormat.CRUD,
-            context: {
-                operation,
-                code: code || ERROR_CODES.UNKNOWN_ERROR,
-            },
-            security: securityOptions,
-        });
-    }
-
-    /**
-     * 에러 메시지 보안 처리 (구조적 접근법)
-     */
-    static sanitizePrismaError(message: string): string {
-        // 1. 라이브러리별 에러 처리기 적용
-        let sanitizedMessage = this.applyLibrarySpecificSanitizers(message);
-
-        // 2. 일반적인 민감한 정보 제거
-        sanitizedMessage = this.removeSensitiveInformation(sanitizedMessage);
-
-        return sanitizedMessage;
-    }
-
-    /**
-     * 라이브러리별 에러 처리기 적용
-     */
-    private static applyLibrarySpecificSanitizers(message: string): string {
-        const sanitizers = [this.sanitizePrismaSpecificErrors];
-
-        let result = message;
-        for (const sanitizer of sanitizers) {
-            result = sanitizer(result);
-        }
-
-        return result;
-    }
-
-    /**
-     * Prisma 특화 에러 처리
-     */
-    private static sanitizePrismaSpecificErrors(message: string): string {
-        // 단일 출처(@lib/http/errors/errorSanitizer)로 위임 — errorHandler 와 동일 규칙 공유.
-        return sanitizePrismaMessage(message);
-    }
-
-    /**
-     * 일반적인 민감한 정보 제거
-     */
-    private static removeSensitiveInformation(message: string): string {
-        // 단일 출처(@lib/http/errors/errorSanitizer)로 위임 — errorHandler 와 동일 규칙 공유.
-        return removeSensitiveInformation(message);
-    }
-
-    /**
-     * 에러 상세 정보 보안 처리 (구조적 접근법)
-     */
-    static sanitizeDetails(details: any): any {
-        if (!details || typeof details !== 'object') {
-            return null;
-        }
-
-        // 라이브러리별 상세 정보 처리기
-        const detailsSanitizers = [
-            this.sanitizePrismaDetails,
-            this.sanitizeSequelizeDetails,
-            this.sanitizeMongooseDetails,
-            this.sanitizeTypeORMDetails,
-        ];
-
-        let sanitizedDetails = { ...details };
-
-        // 각 라이브러리별 처리기 적용
-        for (const sanitizer of detailsSanitizers) {
-            sanitizedDetails = sanitizer(sanitizedDetails);
-        }
-
-        // 일반적인 보안 처리 적용
-        sanitizedDetails = this.applyGenericDetailsSecurity(sanitizedDetails);
-
-        // 빈 객체인 경우 null 반환
-        return Object.keys(sanitizedDetails).length > 0 ? sanitizedDetails : null;
-    }
-
-    /**
-     * Prisma 상세 정보 보안 처리
-     */
-    private static sanitizePrismaDetails(details: any): any {
-        const allowedPrismaFields = [
-            'type',
-            'field',
-            'constraint',
-            'table',
-            'model',
-            'operation',
-            'count',
-            'affected',
-            'target',
-        ];
-
-        const sanitized: any = {};
-
-        // Prisma 관련 필드만 허용
-        for (const field of allowedPrismaFields) {
-            if (details[field] !== undefined) {
-                sanitized[field] = details[field];
-            }
-        }
-
-        // Prisma 에러 코드 매핑
-        if (details.code) {
-            sanitized.errorCode = this.mapPrismaSpecificCodes(details.code);
-        }
-
-        // Prisma 메타 정보 처리
-        if (details.meta && typeof details.meta === 'object') {
-            sanitized.meta = this.sanitizePrismaMetaInfo(details.meta);
-        }
-
-        return sanitized;
-    }
-
-    /**
-     * Prisma 메타 정보 보안 처리
-     */
-    private static sanitizePrismaMetaInfo(meta: any): any {
-        const allowedMetaFields = [
-            'target',
-            'field_name',
-            'constraint_type',
-            'database_error',
-            'table_name',
-            'column_name',
-        ];
-
-        const sanitizedMeta: any = {};
-
-        for (const field of allowedMetaFields) {
-            if (meta[field] !== undefined) {
-                // 민감한 정보 제거 후 추가
-                sanitizedMeta[field] = this.sanitizeMetaValue(meta[field]);
-            }
-        }
-
-        return Object.keys(sanitizedMeta).length > 0 ? sanitizedMeta : undefined;
-    }
-
-    /**
-     * Sequelize 상세 정보 보안 처리
-     */
-    private static sanitizeSequelizeDetails(details: any): any {
-        const allowedSequelizeFields = [
-            'name',
-            'message',
-            'type',
-            'sql',
-            'errno',
-            'sqlState',
-            'index',
-            'parent',
-            'original',
-            'fields',
-        ];
-
-        const sanitized: any = {};
-
-        for (const field of allowedSequelizeFields) {
-            if (details[field] !== undefined) {
-                // SQL 쿼리는 민감한 정보 제거 후 추가
-                if (field === 'sql') {
-                    sanitized[field] = this.sanitizeSqlQuery(details[field]);
-                } else {
-                    sanitized[field] = details[field];
-                }
-            }
-        }
-
-        return sanitized;
-    }
-
-    /**
-     * Mongoose 상세 정보 보안 처리
-     */
-    private static sanitizeMongooseDetails(details: any): any {
-        const allowedMongooseFields = [
-            'name',
-            'message',
-            'kind',
-            'path',
-            'value',
-            'reason',
-            'properties',
-            'errors',
-        ];
-
-        const sanitized: any = {};
-
-        for (const field of allowedMongooseFields) {
-            if (details[field] !== undefined) {
-                sanitized[field] = details[field];
-            }
-        }
-
-        return sanitized;
-    }
-
-    /**
-     * TypeORM 상세 정보 보안 처리
-     */
-    private static sanitizeTypeORMDetails(details: any): any {
-        const allowedTypeORMFields = [
-            'name',
-            'message',
-            'query',
-            'parameters',
-            'driverError',
-            'length',
-            'severity',
-            'code',
-            'detail',
-            'hint',
-            'position',
-            'internalQuery',
-            'where',
-            'table',
-            'constraint',
-        ];
-
-        const sanitized: any = {};
-
-        for (const field of allowedTypeORMFields) {
-            if (details[field] !== undefined) {
-                // 쿼리 관련 필드는 민감한 정보 제거
-                if (['query', 'internalQuery'].includes(field)) {
-                    sanitized[field] = this.sanitizeSqlQuery(details[field]);
-                } else {
-                    sanitized[field] = details[field];
-                }
-            }
-        }
-
-        return sanitized;
-    }
-
-    /**
-     * 일반적인 상세 정보 보안 처리
-     */
-    private static applyGenericDetailsSecurity(details: any): any {
-        const sanitized = { ...details };
-
-        // 민감한 필드 제거
-        const sensitiveFields = [
-            'password',
-            'pwd',
-            'token',
-            'apiKey',
-            'secret',
-            'authorization',
-            'connectionString',
-            'host',
-            'port',
-            'username',
-            'user',
-            'stack',
-            'stackTrace',
-            'trace',
-        ];
-
-        for (const field of sensitiveFields) {
-            delete sanitized[field];
-        }
-
-        // 중첩된 객체 처리
-        Object.keys(sanitized).forEach((key) => {
-            if (typeof sanitized[key] === 'object' && sanitized[key] !== null) {
-                if (Array.isArray(sanitized[key])) {
-                    // 배열인 경우: 각 요소 처리
-                    sanitized[key] = sanitized[key].map((item: any) =>
-                        typeof item === 'object' ? this.applyGenericDetailsSecurity(item) : item,
-                    );
-                } else {
-                    // 객체인 경우: 재귀적 처리
-                    sanitized[key] = this.applyGenericDetailsSecurity(sanitized[key]);
-                }
-            }
-        });
-
-        return sanitized;
-    }
-
-    /**
-     * SQL 쿼리 민감한 정보 제거
-     */
-    private static sanitizeSqlQuery(sql: string): string {
-        if (typeof sql !== 'string') {
-            return sql;
-        }
-
-        // SQL에서 민감한 정보 패턴 제거
-        const sqlPatterns = [
-            /password\s*=\s*['"][^'"]*['"]/gi,
-            /pwd\s*=\s*['"][^'"]*['"]/gi,
-            /token\s*=\s*['"][^'"]*['"]/gi,
-            /secret\s*=\s*['"][^'"]*['"]/gi,
-            /'[^']*password[^']*'/gi,
-            /"[^"]*password[^"]*"/gi,
-        ];
-
-        let sanitizedSql = sql;
-        for (const pattern of sqlPatterns) {
-            sanitizedSql = sanitizedSql.replace(pattern, '[REDACTED_SQL_VALUE]');
-        }
-
-        return sanitizedSql;
-    }
-
-    /**
-     * 메타 값 민감한 정보 제거
-     */
-    private static sanitizeMetaValue(value: any): any {
-        if (typeof value === 'string') {
-            return this.removeSensitiveInformation(value);
-        }
-
-        if (typeof value === 'object' && value !== null) {
-            return this.applyGenericDetailsSecurity(value);
-        }
-
-        return value;
-    }
-
-    /**
-     * Prisma 특화 에러 코드 매핑
-     *
-     * 정규 맵(PRISMA_CANONICAL_ERROR_MAP, errorCodes.ts)을 단일 진실 공급원으로 사용한다.
-     * 단, 정규 맵에서 의도적으로 제외된 P2030/P2031 은 이 소비자만의 고유 결과
-     * (FULLTEXT_INDEX_NOT_FOUND / MONGODB_REPLICA_SET_REQUIRED)를 보존하기 위해
-     * override 로 처리한다.
-     */
-    private static mapPrismaSpecificCodes(code: string): string {
-        // per-consumer override: 정규 맵과 결과가 갈리는 코드 (behavior-preserving)
-        if (code === 'P2030') return 'FULLTEXT_INDEX_NOT_FOUND';
-        if (code === 'P2031') return 'MONGODB_REPLICA_SET_REQUIRED';
-
-        return PRISMA_CANONICAL_ERROR_MAP[code]?.errorCode ?? code;
-    }
-
-    /**
-     * 메시지 길이 제한 (public static으로 변경)
-     */
-    static truncateMessage(message: string, maxLength: number): string {
-        if (message.length <= maxLength) {
-            return message;
-        }
-        return message.substring(0, maxLength - 3) + '...';
-    }
+/** 응답 변환이 타입 · 식별자 · 관계를 스키마대로 정하는 데 쓰는 문맥 */
+export interface ResourceSchema {
+    graph: CrudModelGraph;
+    /** 지금 변환하는 행의 모델 */
+    modelName: string;
+    /** 라우터가 다루는 모델과 그 응답 type (`resourceType` 옵션) */
+    rootModel: string;
+    rootType: string;
 }
 
 /**
  * JSON:API 변환 및 포맷팅을 위한 유틸리티 클래스
  */
 export class JsonApiTransformer {
+    /** 스키마에서 읽은 모델 문맥이 있으면 그 타입 이름, 없으면 undefined */
+    private static typeOf(schema: ResourceSchema | undefined): string | undefined {
+        if (!schema) return undefined;
+        return schema.graph.sameModel(schema.modelName, schema.rootModel)
+            ? schema.rootType
+            : schema.modelName.toLowerCase();
+    }
+
+    /** 관계를 따라간 모델의 문맥. 스키마를 모르거나 관계가 아니면 undefined. */
+    private static childSchema(
+        schema: ResourceSchema | undefined,
+        relationName: string,
+    ): ResourceSchema | undefined {
+        const relation = schema?.graph.relation(schema.modelName, relationName);
+        return schema && relation ? { ...schema, modelName: relation.type } : undefined;
+    }
+
+    /** 행의 JSON:API id. 스키마의 기본 키(복합 키 포함)를 먼저 쓴다. */
+    private static identityOf(
+        item: any,
+        primaryKey: string,
+        schema: ResourceSchema | undefined,
+    ): string | undefined {
+        const fromSchema = schema?.graph.identityOf(schema.modelName, item);
+        // 루트는 `primaryKey` 옵션이, 관계로 따라온 행은 그 모델의 기본 키가 식별자다.
+        const isRoot = !schema || schema.graph.sameModel(schema.modelName, schema.rootModel);
+        const identity =
+            (isRoot ? (item[primaryKey] ?? fromSchema) : (fromSchema ?? item[primaryKey])) ??
+            item.id ??
+            item.uuid ??
+            item._id;
+        return identity === undefined || identity === null ? undefined : String(identity);
+    }
+
+    /** `fields[type]` 에서 이 타입에 해당하는 목록. 이름의 대소문자는 가리지 않는다. */
+    private static fieldsFor(
+        fields: Record<string, string[]> | undefined,
+        ...types: (string | undefined)[]
+    ): string[] | undefined {
+        if (!fields) return undefined;
+        const names = types.map((type) => type?.toLowerCase());
+        const key = Object.keys(fields).find((name) => names.includes(name.toLowerCase()));
+        return key === undefined ? undefined : fields[key];
+    }
+
     /**
      * 원시 데이터를 JSON:API 리소스 객체로 변환
      * @param jsonFields - Json 타입 필드 이름 목록 (관계 데이터로 간주하지 않음)
@@ -2194,6 +1914,7 @@ export class JsonApiTransformer {
             id?: string | undefined;
             includeMerge?: boolean | undefined;
             jsonFields?: Set<string> | undefined;
+            schema?: ResourceSchema | undefined;
         },
     ): JsonApiResource {
         const {
@@ -2204,17 +1925,18 @@ export class JsonApiTransformer {
             id,
             includeMerge = false,
             jsonFields,
+            schema,
         } = options;
-        const resourceId = id || item[primaryKey] || item.id || item.uuid || item._id;
+        const resourceId = id ?? this.identityOf(item, primaryKey, schema);
 
-        if (!resourceId) {
+        if (resourceId === undefined || resourceId === '') {
             throw new Error(`Cannot transform to JSON:API resource: missing ${primaryKey} field`);
         }
 
         // 기본 리소스 객체 생성
         const resource: JsonApiResource = {
-            type: resourceType.toLowerCase(),
-            id: String(resourceId),
+            type: this.typeOf(schema) ?? resourceType.toLowerCase(),
+            id: resourceId,
         };
 
         // attributes와 relationships 분리
@@ -2224,6 +1946,7 @@ export class JsonApiTransformer {
             fields,
             includeMerge,
             jsonFields,
+            schema,
         );
 
         // attributes가 있는 경우에만 추가
@@ -2239,7 +1962,7 @@ export class JsonApiTransformer {
         // 링크 추가
         if (baseUrl) {
             resource.links = {
-                self: `${baseUrl}/${resourceId}`,
+                self: `${baseUrl}/${encodeURIComponent(resourceId)}`,
             };
         }
 
@@ -2258,6 +1981,7 @@ export class JsonApiTransformer {
         baseUrl?: string,
         includeMerge: boolean = false,
         jsonFields?: Set<string>,
+        schema?: ResourceSchema,
     ): JsonApiResource[] {
         return items.map((item) =>
             this.transformToResource(item, {
@@ -2267,37 +1991,9 @@ export class JsonApiTransformer {
                 baseUrl,
                 includeMerge,
                 jsonFields,
+                schema,
             }),
         );
-    }
-
-    /**
-     * JSON:API 에러 응답 생성 (통합 ErrorHandler 사용)
-     */
-    static createJsonApiErrorResponse(
-        error: any,
-        options: {
-            code?: string;
-            status?: number;
-            title?: string;
-            source?: {
-                pointer?: string;
-                parameter?: string;
-                header?: string;
-            };
-            securityOptions?: ErrorSecurityOptions;
-        } = {},
-    ): JsonApiErrorResponse {
-        return ErrorHandler.handleError(error, {
-            format: ErrorResponseFormat.JSON_API,
-            context: {
-                code: options.code || ERROR_CODES.INTERNAL_ERROR,
-                status: options.status || 500,
-                title: options.title,
-                source: options.source,
-            },
-            security: options.securityOptions,
-        });
     }
 
     /**
@@ -2310,6 +2006,7 @@ export class JsonApiTransformer {
         fields?: string[],
         includeMerge: boolean = false,
         jsonFields?: Set<string>,
+        schema?: ResourceSchema,
     ): { attributes: Record<string, any>; relationships: Record<string, JsonApiRelationship> } {
         const attributes: Record<string, any> = {};
         const relationships: Record<string, JsonApiRelationship> = {};
@@ -2318,10 +2015,8 @@ export class JsonApiTransformer {
         const allFields = { ...item };
         delete allFields[primaryKey];
 
-        // primary key가 'id'가 아닌 경우 다른 기본 ID 필드들 제거
-        if (primaryKey !== DEFAULT_PRIMARY_KEY) delete allFields.id;
-        if (primaryKey !== 'uuid') delete allFields.uuid;
-        if (primaryKey !== '_id') delete allFields._id;
+        // JSON:API 는 attributes 에 `id` 를 허용하지 않는다. `uuid`/`_id` 는 평범한 컬럼이므로 남긴다.
+        delete allFields.id;
 
         Object.keys(allFields).forEach((key) => {
             const value = allFields[key];
@@ -2329,6 +2024,14 @@ export class JsonApiTransformer {
             // Sparse Fieldsets 적용 (fields가 지정된 경우)
             if (fields && !fields.includes(key)) {
                 return; // 지정된 필드가 아니면 스킵
+            }
+
+            // 스키마를 알면 모양으로 추측하지 않는다. 빈 관계와 빈 배열도 그대로 나온다.
+            const known = schema?.graph.field(schema.modelName, key);
+            if (known) {
+                if (known.kind !== 'object' || includeMerge) attributes[key] = value;
+                else relationships[key] = this.relationshipOf(value, this.childSchema(schema, key));
+                return;
             }
 
             // Json 타입 필드는 관계 데이터가 아님
@@ -2386,6 +2089,19 @@ export class JsonApiTransformer {
         }
 
         return false;
+    }
+
+    /** 스키마를 아는 관계의 resource linkage */
+    static relationshipOf(
+        value: any,
+        schema: ResourceSchema | undefined,
+    ): { data: JsonApiResourceIdentifier | JsonApiResourceIdentifier[] | null } {
+        const identifier = (item: any): JsonApiResourceIdentifier => ({
+            type: this.typeOf(schema) ?? '',
+            id: this.identityOf(item, DEFAULT_PRIMARY_KEY, schema) ?? '',
+        });
+        if (Array.isArray(value)) return { data: value.map(identifier) };
+        return { data: value ? identifier(value) : null };
     }
 
     /**
@@ -2582,6 +2298,7 @@ export class JsonApiTransformer {
             query?: any; // 요청 쿼리 정보 추가
             includeMerge?: boolean | undefined; // includeMerge 옵션 추가
             jsonFields?: Set<string> | undefined; // Json 타입 필드 목록
+            schema?: ResourceSchema | undefined;
         } = {},
     ): JsonApiResponse {
         const {
@@ -2594,10 +2311,16 @@ export class JsonApiTransformer {
             query,
             includeMerge = false, // 기본값: false (표준 JSON:API 방식)
             jsonFields,
+            schema,
         } = options;
 
-        // 현재 리소스 타입의 필드 제한
-        const resourceFields = fields?.[resourceType.toLowerCase()];
+        // 현재 리소스 타입의 필드 제한 — 응답 type, 모델 이름, 라우트의 마지막 세그먼트로 찾는다.
+        const resourceFields = this.fieldsFor(
+            fields,
+            this.typeOf(schema),
+            resourceType,
+            baseUrl?.split('/').pop(),
+        );
 
         let jsonApiData: JsonApiResource | JsonApiResource[] | null = null;
 
@@ -2612,6 +2335,7 @@ export class JsonApiTransformer {
                 baseUrl,
                 includeMerge,
                 jsonFields,
+                schema,
             );
         } else {
             jsonApiData = this.transformToResource(data, {
@@ -2621,6 +2345,7 @@ export class JsonApiTransformer {
                 baseUrl,
                 includeMerge,
                 jsonFields,
+                schema,
             });
         }
 
@@ -2660,154 +2385,50 @@ export class JsonApiTransformer {
     }
 
     /**
-     * 포함된 리소스(included) 생성
+     * 포함된 리소스(included) 생성.
+     * 이 라우터가 주소를 아는 것은 루트 모델뿐이므로 다른 타입에는 self 링크를 붙이지 않는다.
      */
     static createIncludedResources(
         data: any | any[],
         includeParams: string[],
         fieldsParams?: Record<string, string[]>,
         baseUrl?: string,
+        schema?: ResourceSchema,
     ): JsonApiResource[] {
-        const included: JsonApiResource[] = [];
-        const processedResources = new Set<string>(); // 중복 방지
-
-        const dataArray = Array.isArray(data) ? data : [data];
-
-        dataArray.forEach((item) => {
-            includeParams.forEach((includePath) => {
-                this.extractIncludedResources(
-                    item,
-                    includePath,
-                    included,
-                    processedResources,
-                    fieldsParams,
-                    baseUrl,
-                );
+        const included = new Map<string, JsonApiResource>();
+        const visit = (row: any, path: string[], context: ResourceSchema | undefined): void => {
+            const [name, ...rest] = path;
+            if (name === undefined || !row) return;
+            const value = row[name];
+            const isList = Array.isArray(value);
+            const child = this.childSchema(context, name);
+            (isList ? value : [value]).forEach((item: any) => {
+                if (!item) return;
+                const resourceType =
+                    this.typeOf(child) ?? this.inferResourceTypeFromData(item, name, isList);
+                const isRoot = child && child.graph.sameModel(child.modelName, child.rootModel);
+                const resource = this.transformToResource(item, {
+                    resourceType,
+                    primaryKey: DEFAULT_PRIMARY_KEY,
+                    fields: this.fieldsFor(fieldsParams, resourceType, child?.modelName),
+                    baseUrl: isRoot ? baseUrl : undefined,
+                    schema: child,
+                });
+                const key = `${resource.type}:${resource.id}`;
+                const seen = included.get(key);
+                if (!seen) {
+                    included.set(key, resource);
+                } else if (resource.relationships) {
+                    // 같은 리소스를 다른 경로로 만나면 그 경로에서만 로드된 관계를 보탠다.
+                    seen.relationships = { ...resource.relationships, ...seen.relationships };
+                }
+                visit(item, rest, child);
             });
-        });
+        };
 
-        return included;
-    }
-
-    /**
-     * 중첩된 포함 리소스 추출
-     */
-    private static extractIncludedResources(
-        item: any,
-        includePath: string,
-        included: JsonApiResource[],
-        processedResources: Set<string>,
-        fieldsParams?: Record<string, string[]>,
-        baseUrl?: string,
-    ): void {
-        const pathParts = includePath.split('.');
-
-        // 재귀적으로 중첩된 관계 처리
-        this.processNestedIncludes(
-            item,
-            pathParts,
-            0,
-            included,
-            processedResources,
-            fieldsParams,
-            baseUrl,
+        (Array.isArray(data) ? data : [data]).forEach((row) =>
+            includeParams.forEach((path) => visit(row, path.split('.'), schema)),
         );
-    }
-
-    /**
-     * 중첩된 include 경로를 재귀적으로 처리
-     * JSON:API 스펙에 맞게 실제 모델 타입을 추론하여 사용
-     */
-    private static processNestedIncludes(
-        currentData: any,
-        pathParts: string[],
-        currentIndex: number,
-        included: JsonApiResource[],
-        processedResources: Set<string>,
-        fieldsParams?: Record<string, string[]>,
-        baseUrl?: string,
-    ): void {
-        if (currentIndex >= pathParts.length || !currentData) {
-            return;
-        }
-
-        const relationName = pathParts[currentIndex];
-        if (relationName === undefined) return; // 위 범위 검사로 도달 불가 — 타입 좁히기용
-        const relationData = currentData[relationName];
-
-        if (!relationData) {
-            return;
-        }
-
-        const isArray = Array.isArray(relationData);
-        const isLastPart = currentIndex === pathParts.length - 1;
-
-        if (isArray) {
-            relationData.forEach((relItem) => {
-                if (!relItem) return;
-
-                // 각 아이템에서 실제 모델 타입 추론
-                const resourceType = this.inferResourceTypeFromData(relItem, relationName, true);
-                const resourceFields = fieldsParams?.[resourceType];
-                const resourceKey = `${resourceType}:${relItem.id || relItem.uuid || relItem._id}`;
-
-                // 현재 레벨의 리소스를 included에 추가
-                if (!processedResources.has(resourceKey)) {
-                    processedResources.add(resourceKey);
-                    included.push(
-                        this.transformToResource(relItem, {
-                            resourceType,
-                            primaryKey: 'id',
-                            fields: resourceFields,
-                            baseUrl,
-                        }),
-                    );
-                }
-
-                // 마지막 부분이 아니면 재귀적으로 다음 레벨 처리
-                if (!isLastPart) {
-                    this.processNestedIncludes(
-                        relItem,
-                        pathParts,
-                        currentIndex + 1,
-                        included,
-                        processedResources,
-                        fieldsParams,
-                        baseUrl,
-                    );
-                }
-            });
-        } else {
-            // 단일 객체에서 실제 모델 타입 추론
-            const resourceType = this.inferResourceTypeFromData(relationData, relationName, false);
-            const resourceFields = fieldsParams?.[resourceType];
-            const resourceKey = `${resourceType}:${relationData.id || relationData.uuid || relationData._id}`;
-
-            // 현재 레벨의 리소스를 included에 추가
-            if (!processedResources.has(resourceKey)) {
-                processedResources.add(resourceKey);
-                included.push(
-                    this.transformToResource(relationData, {
-                        resourceType,
-                        primaryKey: 'id',
-                        fields: resourceFields,
-                        baseUrl,
-                    }),
-                );
-            }
-
-            // 마지막 부분이 아니면 재귀적으로 다음 레벨 처리
-            if (!isLastPart) {
-                this.processNestedIncludes(
-                    relationData,
-                    pathParts,
-                    currentIndex + 1,
-                    included,
-                    processedResources,
-                    fieldsParams,
-                    baseUrl,
-                );
-            }
-        }
+        return [...included.values()];
     }
 }

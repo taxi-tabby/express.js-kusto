@@ -9,6 +9,7 @@ describe('JSON:API Atomic Operations (통합)', () => {
 
     beforeAll(async () => {
         fixture = await bootDbFixture();
+        applyPrismaManagerMock(fixture);
     });
 
     afterAll(async () => {
@@ -17,10 +18,6 @@ describe('JSON:API Atomic Operations (통합)', () => {
 
     afterEach(async () => {
         await truncateAll(fixture);
-    });
-
-    beforeEach(() => {
-        applyPrismaManagerMock(fixture);
     });
 
     it('atomic operations 엔드포인트가 잘못된 본문 (atomic:operations 누락) 으로 호출될 때 400 또는 422 를 반환한다', async () => {

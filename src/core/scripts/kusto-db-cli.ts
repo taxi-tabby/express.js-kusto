@@ -9,39 +9,93 @@ registerModuleAliases(path.resolve(__dirname, '../../..'));
 
 import { Command } from 'commander';
 import * as fs from 'fs';
-import { exec, spawn } from 'child_process';
-import * as util from 'util';
-import * as dotenv from 'dotenv';
+import { spawn } from 'child_process';
 import * as readline from 'readline';
 import { folderNameToEnvVarName } from '@lib/data/database/dbNaming';
+import { resolveDatabaseUrl } from '@lib/data/database/databaseUrl';
+import { loadEnvFiles } from '@lib/config/envFiles';
 
-const execPromise = util.promisify(exec);
+/** 임시 prisma 설정이 DB 주소를 읽는 환경변수. 주소를 파일에 적으면 중단됐을 때 비밀번호가 디스크에 남는다. */
+const CLI_DATABASE_URL_ENV = 'KUSTO_CLI_DATABASE_URL';
 
-// 셸을 거치지 않고 npx 를 직접 실행하기 위한 플랫폼별 바이너리 이름.
-const NPX_BIN = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+/** 오류를 알리고 종료 코드를 1 로 정한다 — 배포 스크립트가 실패를 알 수 있어야 한다. */
+function fail(message: string): void {
+    console.error(message);
+    process.exitCode = 1;
+}
+
+const errorMessage = (error: unknown): string =>
+    error instanceof Error ? error.message : String(error);
+
+/** DB 마다 작업을 실행한다. 하나가 실패해도 나머지는 계속하고, 실패가 있으면 종료 코드가 1 이 된다. */
+async function forEachDatabase(
+    dbs: string[],
+    failure: string,
+    work: (db: string) => Promise<void>,
+): Promise<void> {
+    const failed: string[] = [];
+    for (const db of dbs) {
+        try {
+            await work(db);
+        } catch (error) {
+            failed.push(db);
+            fail(`❌ ${failure} for ${db}: ${errorMessage(error)}`);
+        }
+    }
+    if (failed.length > 0 && dbs.length > 1) {
+        fail(`❌ ${failed.length} of ${dbs.length} databases failed: ${failed.join(', ')}`);
+    }
+}
+
+/** 설치된 패키지의 실행 파일(JS) 절대 경로. */
+function resolvePackageBin(packageName: string): string {
+    const manifestPath = require.resolve(`${packageName}/package.json`, {
+        paths: [process.cwd(), __dirname],
+    });
+    const { bin } = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+        bin: string | Record<string, string>;
+    };
+    const entry = typeof bin === 'string' ? bin : bin[packageName];
+    if (!entry) throw new Error(`Package '${packageName}' has no executable`);
+    return path.resolve(path.dirname(manifestPath), entry);
+}
 
 /**
- * `prisma db execute` 호출용 argv/stdin 구성 (셸 비경유 / no shell).
- *
- * 보안: 사용자 제공 SQL(--command)은 셸 문자열에 절대 넣지 않고 stdin 으로 전달한다.
- * 파일/스키마/설정 경로는 모두 개별 argv 요소로 두어 메타문자 해석을 차단한다.
- * (과거 `echo "${command}" | npx ...` 방식은 따옴표/`$()`/`;` 로 임의 OS 명령
- *  주입이 가능했다 — P1-8.)
+ * 패키지의 실행 파일을 셸 없이 실행한다. 인자는 배열 그대로 전달되므로 이름이나 경로에
+ * 공백·따옴표·`&` 가 있어도 나뉘거나 명령으로 해석되지 않는다.
+ * 출력과 입력은 터미널에 바로 연결한다(`stdin` 을 주면 그 내용을 입력으로 보낸다).
  */
-export function buildExecuteArgs(
-    options: { command?: string; file?: string },
-    schemaPath: string,
-    configPath: string,
-): { args: string[]; stdin?: string } {
-    const args = ['prisma', 'db', 'execute', '--schema', schemaPath, '--config', configPath];
-    if (options.command) {
-        args.push('--stdin');
-        return { args, stdin: options.command };
-    }
-    if (options.file) {
-        args.push('--file', options.file);
-        return { args };
-    }
+function runPackageBin(
+    packageName: string,
+    args: string[],
+    options: { stdin?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [resolvePackageBin(packageName), ...args], {
+            stdio: [options.stdin === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'],
+            env: { ...process.env, ...options.env },
+        });
+        child.on('error', reject);
+        child.on('close', (code, signal) => {
+            if (code === 0) resolve();
+            else reject(new Error(`${packageName} ${args[0]} exited with ${code ?? signal}`));
+        });
+        // 자식이 입력을 읽기 전에 끝나면 EPIPE 가 난다. 실패는 종료 코드로 판단한다.
+        child.stdin?.on('error', () => undefined);
+        child.stdin?.end(options.stdin);
+    });
+}
+
+/**
+ * `prisma db execute` 인자. SQL 은 인자가 아니라 표준 입력으로 보낸다(프로세스 목록에 보이지 않는다).
+ * 스키마와 DB 주소는 `--config` 가 가리키는 임시 설정에 있다.
+ */
+export function buildExecuteArgs(options: { command?: string; file?: string }): {
+    args: string[];
+    stdin?: string;
+} {
+    if (options.command) return { args: ['db', 'execute', '--stdin'], stdin: options.command };
+    if (options.file) return { args: ['db', 'execute', '--file', options.file] };
     throw new Error('Either --file or --command must be specified');
 }
 
@@ -85,6 +139,7 @@ export async function promptSecurityCode(
         question = (prompt: string) =>
             new Promise((resolve) => {
                 rl!.question(prompt, resolve);
+                rl!.once('close', () => resolve('')); // 입력이 끝나면 답이 없는 것 → 취소
             });
     }
 
@@ -134,45 +189,15 @@ export async function checkSecurityConfirmation(operation: string): Promise<bool
 }
 
 /**
- * Load environment variables with NODE_ENV support
- * Similar to how the main application loads environment variables
+ * Load the same `.env` files, in the same precedence, as the server
  */
 function loadEnvironmentConfig() {
-    // 기본 .env 파일 경로
-    const defaultEnvPath = path.resolve(process.cwd(), '.env');
-
-    // 1. 기본 .env 파일이 있으면 로드. 없으면 정상 시나리오로 취급한다 —
-    //    Docker/클라우드 배포에서는 설정이 OS 단 환경변수(process.env)로 주입되므로
-    //    .env 파일이 없는 것이 정상이다. 이 경우 이미 채워진 process.env 를 그대로 쓴다.
-    const hasBaseEnv = fs.existsSync(defaultEnvPath);
-    if (hasBaseEnv) {
-        console.log(`🔧 Loading base environment config from: ${defaultEnvPath}`);
-        dotenv.config({ path: defaultEnvPath });
+    const { loaded } = loadEnvFiles();
+    if (loaded.length > 0) {
+        console.log(`🔧 Loaded environment files: ${loaded.join(', ')}`);
     } else {
         console.log('ℹ️ No .env file found — using OS environment variables (process.env).');
     }
-
-    // 2. NODE_ENV 기반 환경별 파일로 덮어쓰기 (.env 유무와 무관하게 적용)
-    const nodeEnv = process.env.NODE_ENV;
-    let envSpecificPath: string | null = null;
-
-    if (nodeEnv === 'development') {
-        envSpecificPath = path.resolve(process.cwd(), '.env.dev');
-    } else if (nodeEnv === 'production') {
-        envSpecificPath = path.resolve(process.cwd(), '.env.prod');
-    }
-
-    // 환경별 파일이 존재하면 덮어쓰기
-    if (envSpecificPath && fs.existsSync(envSpecificPath)) {
-        console.log(`🔧 Overriding with environment-specific config from: ${envSpecificPath}`);
-        dotenv.config({ path: envSpecificPath, override: true });
-    } else if (nodeEnv && hasBaseEnv) {
-        console.log(
-            `⚠️ Environment-specific file (.env.${nodeEnv}) not found, using base .env only`,
-        );
-    }
-
-    // 최종 환경 정보 출력
     console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
 }
 
@@ -312,6 +337,14 @@ export function displayMigrations(dbName: string): void {
 }
 
 /**
+ * 이름이 가리키는 마이그레이션. 정확히 같은 이름(타임스탬프는 없어도 됨)이 부분 일치보다 먼저다.
+ */
+export function matchMigration(migrations: string[], target: string): string[] {
+    const exact = migrations.filter((m) => m === target || parseMigrationName(m).name === target);
+    return exact.length > 0 ? exact : migrations.filter((m) => m.includes(target));
+}
+
+/**
  * Validate migration target for rollback
  */
 export function validateMigrationTarget(dbName: string, target: string): string | null {
@@ -336,10 +369,13 @@ export function validateMigrationTarget(dbName: string, target: string): string 
     }
 
     // Check if target is a migration name
-    const found = migrations.find((m) => m === target || m.includes(target));
-    if (found) {
-        return found;
+    const matches = matchMigration(migrations, target);
+    if (matches.length > 1) {
+        console.error(`❌ '${target}' matches ${matches.length} migrations. Use the full name:`);
+        matches.forEach((migration) => console.error(`   - ${migration}`));
+        return null;
     }
+    if (matches[0]) return matches[0];
     console.error(`❌ Migration not found: ${target}`);
     console.log('\n💡 사용 가능한 형식:');
     console.log('   - Migration index (e.g., 1, 2, 3)');
@@ -374,6 +410,7 @@ async function createRollbackMigration(
 
     // Generate reverse SQL (basic implementation)
     const rollbackSQL = generateRollbackSQL(migrationSQL);
+    const notReversed = rollbackSQL.split('\n').filter((line) => line.startsWith(NOT_REVERSED));
 
     // Create new rollback migration
     const timestamp = new Date()
@@ -393,90 +430,106 @@ async function createRollbackMigration(
     console.log(`✅ Created rollback migration: ${rollbackMigrationName}`);
     console.log(`📁 Path: ${rollbackSQLPath}`);
     console.log(`⚠️  Please review the generated SQL before applying!`);
+    if (notReversed.length > 0) {
+        console.warn(`⚠️  ${notReversed.length} statement(s) could not be reversed automatically:`);
+        notReversed.forEach((line) => console.warn(`   ${line.slice(NOT_REVERSED.length)}`));
+    }
+}
+
+const NOT_REVERSED = '-- NOT REVERSED: ';
+
+/** `separator` 로 나누되 문자열·따옴표 이름·괄호·달러 인용·주석 안의 것은 무시한다. 주석은 버린다. */
+function splitSQL(sql: string, separator: ';' | ','): string[] {
+    const token =
+        /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|(\$\w*\$)[\s\S]*?\1|[\s\S]/g;
+    const parts: string[] = [];
+    let current = '';
+    let depth = 0;
+    for (const [text] of sql.matchAll(token)) {
+        if (text.startsWith('--') || text.startsWith('/*')) continue;
+        if (text === '(') depth++;
+        else if (text === ')') depth--;
+        if (text === separator && depth === 0) {
+            parts.push(current);
+            current = '';
+        } else {
+            current += text;
+        }
+    }
+    parts.push(current);
+    return parts.map((part) => part.trim()).filter((part) => part !== '');
+}
+
+// 따옴표를 포함한 이름 그대로. PostgreSQL 은 따옴표가 없으면 소문자로 바꿔 다른 테이블을 찾는다.
+const IDENTIFIER = '(?:"(?:[^"]|"")+"|`[^`]+`|\\[[^\\]]+\\]|\\w+)';
+const QUALIFIED_NAME = `${IDENTIFIER}(?:\\.${IDENTIFIER})*`;
+const CREATE_TABLE = new RegExp(
+    `^CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${QUALIFIED_NAME})`,
+    'i',
+);
+const CREATE_TYPE = new RegExp(`^CREATE\\s+TYPE\\s+(${QUALIFIED_NAME})`, 'i');
+const CREATE_INDEX = new RegExp(
+    `^CREATE\\s+(?:UNIQUE\\s+|FULLTEXT\\s+)?INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?` +
+        `(${IDENTIFIER})\\s+ON\\s+(${QUALIFIED_NAME})`,
+    'i',
+);
+const ALTER_TABLE = new RegExp(`^ALTER\\s+TABLE\\s+(${QUALIFIED_NAME})\\s+([\\s\\S]+)$`, 'i');
+const ADD_CONSTRAINT = new RegExp(`^ADD\\s+CONSTRAINT\\s+(${IDENTIFIER})`, 'i');
+const ADD_COLUMN = new RegExp(
+    `^ADD\\s+(?!(?:CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK|INDEX|KEY)\\b)` +
+        `(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(${IDENTIFIER})`,
+    'i',
+);
+
+/** 문장 하나를 되돌리는 SQL. 되돌릴 수 없으면 null. */
+function reverseStatement(statement: string): string | null {
+    const table = CREATE_TABLE.exec(statement)?.[1];
+    if (table) return `DROP TABLE ${table};`;
+
+    const type = CREATE_TYPE.exec(statement)?.[1];
+    if (type) return `DROP TYPE ${type};`;
+
+    const [, index, indexedTable] = CREATE_INDEX.exec(statement) ?? [];
+    if (index && indexedTable) {
+        if (index.startsWith('`')) return `DROP INDEX ${index} ON ${indexedTable};`; // MySQL
+        // 인덱스는 테이블과 같은 스키마에 있다.
+        const schema = new RegExp(`^(${IDENTIFIER}\\.)${IDENTIFIER}$`).exec(indexedTable)?.[1];
+        return `DROP INDEX ${schema ?? ''}${index};`;
+    }
+
+    const [, alteredTable, actions] = ALTER_TABLE.exec(statement) ?? [];
+    if (!alteredTable || !actions) return null;
+    const reversed: string[] = [];
+    for (const action of splitSQL(actions, ',')) {
+        const constraint = ADD_CONSTRAINT.exec(action)?.[1];
+        const column = ADD_COLUMN.exec(action)?.[1];
+        if (constraint) reversed.unshift(`DROP CONSTRAINT ${constraint}`);
+        else if (column) reversed.unshift(`DROP COLUMN ${column}`);
+        else return null;
+    }
+    return reversed.map((action) => `ALTER TABLE ${alteredTable} ${action};`).join('\n');
 }
 
 /**
- * Generate rollback SQL from forward migration SQL
- * This is a basic implementation - manual review is recommended
+ * 마이그레이션 SQL 을 되돌리는 SQL 을 만든다. 나중 문장부터 되돌리고(외래 키 → 테이블),
+ * 되돌리지 못한 문장은 `-- NOT REVERSED:` 로 남긴다. `IF EXISTS` 는 쓰지 않는다 —
+ * 대상을 찾지 못하면 조용히 넘어가지 않고 실패해야 한다.
  */
 export function generateRollbackSQL(forwardSQL: string): string {
-    const lines = forwardSQL.split('\n');
-    const rollbackLines: string[] = [];
-
-    rollbackLines.push('-- Auto-generated rollback migration');
-    rollbackLines.push('-- ⚠️ IMPORTANT: Please review this SQL before applying!');
-    rollbackLines.push('-- This is a basic auto-generation and may need manual adjustments.');
-    rollbackLines.push('');
-
-    for (const line of lines) {
-        const trimmed = line.trim();
-
-        // Skip comments and empty lines
-        if (trimmed.startsWith('--') || trimmed === '') {
-            continue;
-        }
-
-        // Basic rollback generation
-        if (trimmed.startsWith('CREATE TABLE')) {
-            const tableName = extractTableName(trimmed);
-            if (tableName) {
-                rollbackLines.push(`DROP TABLE IF EXISTS ${tableName};`);
-            }
-        } else if (trimmed.startsWith('ALTER TABLE') && trimmed.includes('ADD COLUMN')) {
-            const { tableName, columnName } = extractAlterAddColumn(trimmed);
-            if (tableName && columnName) {
-                rollbackLines.push(`ALTER TABLE ${tableName} DROP COLUMN IF EXISTS ${columnName};`);
-            }
-        } else if (trimmed.startsWith('CREATE INDEX')) {
-            const indexName = extractIndexName(trimmed);
-            if (indexName) {
-                rollbackLines.push(`DROP INDEX IF EXISTS ${indexName};`);
-            }
-        }
-        // Add more rollback patterns as needed
+    const reversed: string[] = [];
+    const notReversed: string[] = [];
+    for (const statement of splitSQL(forwardSQL, ';').reverse()) {
+        const sql = reverseStatement(statement);
+        if (sql === null) notReversed.push(NOT_REVERSED + statement.replace(/\s+/g, ' '));
+        else reversed.push(sql);
     }
-
-    if (rollbackLines.length === 4) {
-        // Only header comments
-        rollbackLines.push('-- No automatic rollback could be generated');
-        rollbackLines.push('-- Please write the rollback SQL manually');
-    }
-
-    return rollbackLines.join('\n');
-}
-
-/**
- * Extract table name from CREATE TABLE statement
- */
-export function extractTableName(createTableSQL: string): string | null {
-    const match = createTableSQL.match(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?(\w+)["`]?/i);
-    return match?.[1] ?? null;
-}
-
-/**
- * Extract table and column name from ALTER TABLE ADD COLUMN statement
- */
-export function extractAlterAddColumn(alterSQL: string): {
-    tableName: string | null;
-    columnName: string | null;
-} {
-    const match = alterSQL.match(
-        /ALTER TABLE\s+["`]?(\w+)["`]?\s+ADD\s+(?:COLUMN\s+)?["`]?(\w+)["`]?/i,
-    );
-    return {
-        tableName: match?.[1] ?? null,
-        columnName: match?.[2] ?? null,
-    };
-}
-
-/**
- * Extract index name from CREATE INDEX statement
- */
-export function extractIndexName(createIndexSQL: string): string | null {
-    const match = createIndexSQL.match(
-        /CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF NOT EXISTS\s+)?["`]?(\w+)["`]?/i,
-    );
-    return match?.[1] ?? null;
+    return [
+        '-- Auto-generated rollback migration. Review before applying: dropped data is not restored.',
+        ...notReversed,
+        '',
+        ...reversed,
+        '',
+    ].join('\n');
 }
 
 /**
@@ -490,11 +543,30 @@ export function getDatabaseEnvVarName(dbName: string): string {
 }
 
 /**
- * Get database URL from environment variable
+ * Resolve the database URL exactly as the server does (`resolveDatabaseUrl` is the shared source).
  */
+function resolveUrl(dbName: string): ReturnType<typeof resolveDatabaseUrl> {
+    const schemaPath = getSchemaPath(dbName);
+    const schema = fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath, 'utf8') : '';
+    return resolveDatabaseUrl(schema, dbName);
+}
+
 export function getDatabaseUrl(dbName: string): string | undefined {
-    const envVarName = getDatabaseEnvVarName(dbName);
-    return process.env[envVarName];
+    return resolveUrl(dbName).url;
+}
+
+function requireDatabaseUrl(dbName: string): string {
+    const { url, envVarName, origin } = resolveUrl(dbName);
+    if (!url) {
+        throw new Error(`Database URL not found. Please set ${envVarName} environment variable.`);
+    }
+    if (origin === 'commented-url') {
+        console.warn(
+            `⚠️  ${dbName}: using ${envVarName} from a commented-out url in schema.prisma. ` +
+                `Set ${getDatabaseEnvVarName(dbName)} instead.`,
+        );
+    }
+    return url;
 }
 
 /**
@@ -517,24 +589,15 @@ export function commandNeedsDatabaseUrl(command: string): boolean {
 
 /**
  * Create a temporary prisma.config.ts for a specific database
- * Prisma 7 requires prisma.config.ts for CLI commands
+ * Prisma 7 reads the schema, migrations folder and connection URL from a config file.
+ * The URL itself is passed through `CLI_DATABASE_URL_ENV`, never written to disk.
  */
-export function createTempPrismaConfig(dbName: string, databaseUrl: string): string {
-    const schemaPath = getSchemaPath(dbName).replace(/\\/g, '/');
-    const migrationsPath = getMigrationsPath(dbName).replace(/\\/g, '/');
-
-    const configContent = `
-import { defineConfig } from 'prisma/config'
-
-export default defineConfig({
-  schema: '${schemaPath}',
-  migrations: {
-    path: '${migrationsPath}',
-  },
-  datasource: {
-    url: '${databaseUrl}',
-  },
-})
+export function createTempPrismaConfig(dbName: string): string {
+    const configContent = `export default {
+  schema: ${JSON.stringify(getSchemaPath(dbName))},
+  migrations: { path: ${JSON.stringify(getMigrationsPath(dbName))} },
+  datasource: { url: process.env.${CLI_DATABASE_URL_ENV} },
+}
 `;
 
     const tempConfigPath = path.join(process.cwd(), `prisma.config.${dbName}.ts`);
@@ -556,94 +619,33 @@ export function removeTempPrismaConfig(configPath: string): void {
 }
 
 /**
- * Execute a Prisma command for a specific database
- * Supports both non-interactive (exec) and interactive (spawn) modes
- * Prisma 7: Uses temporary prisma.config.ts for each database
+ * Run a Prisma command for one database. Rejects when Prisma fails.
+ *
+ * Commands that connect get a temporary config (schema + migrations + URL), so they need no
+ * `--schema` — `studio`, `db execute` and `migrate diff` do not accept one. Schema-only commands
+ * (`generate`/`validate`) run without a config, so no DB URL has to exist at build time.
  */
-async function executePrismaCommand(dbName: string, command: string): Promise<void> {
+async function executePrismaCommand(dbName: string, args: string[], stdin?: string): Promise<void> {
     const schemaPath = getSchemaPath(dbName);
-
     if (!fs.existsSync(schemaPath)) {
         throw new Error(`Schema file not found: ${schemaPath}`);
     }
 
-    // Commands that need prisma.config.ts (migrate, db push/pull, etc.) require a
-    // live DB URL. Schema-only commands (generate/format/validate) never connect,
-    // so they run without a URL — letting `generate` work at build time (Docker/CI)
-    // before any DB URL exists. The URL is only resolved/required when needed.
-    const needsConfig = commandNeedsDatabaseUrl(command);
-
-    let tempConfigPath: string | null = null;
-    let configOption = '';
-
-    if (needsConfig) {
-        const databaseUrl = getDatabaseUrl(dbName);
-        if (!databaseUrl) {
-            const envVarName = getDatabaseEnvVarName(dbName);
-            throw new Error(
-                `Database URL not found. Please set ${envVarName} environment variable.`,
-            );
-        }
-        tempConfigPath = createTempPrismaConfig(dbName, databaseUrl);
-        configOption = ` --config "${tempConfigPath}"`;
+    console.log(`[${dbName}] prisma ${args.join(' ')}`);
+    if (!commandNeedsDatabaseUrl(args.join(' '))) {
+        await runPackageBin('prisma', [...args, '--schema', schemaPath]);
+        return;
     }
 
-    const fullCommand = `npx prisma ${command} --schema ${schemaPath}${configOption}`;
-    console.log(
-        `Executing: npx prisma ${command} --schema ${schemaPath}${needsConfig ? ' --config <temp>' : ''}`,
-    );
-
-    // Commands that require interactive mode (user input)
-    const interactiveCommands = ['migrate dev', 'migrate reset', 'studio'];
-    // String(): includes() 가 인자에 적용하던 ToString 을 그대로 명시(타입만 맞춤, 동작 동일).
-    // 주의: 'studio' 처럼 공백이 없으면 split(' ')[1] 이 undefined → 'undefined' 검색이 된다(기존 동작).
-    const needsInteractive = interactiveCommands.some((cmd) =>
-        command.includes(String(cmd.split(' ')[1])),
-    );
-
+    const databaseUrl = requireDatabaseUrl(dbName);
+    const tempConfigPath = createTempPrismaConfig(dbName);
     try {
-        if (needsInteractive) {
-            // Use spawn for interactive commands
-            await new Promise<void>((resolve, reject) => {
-                const args = ['prisma', ...command.split(' '), '--schema', schemaPath];
-                if (tempConfigPath) {
-                    args.push('--config', tempConfigPath);
-                }
-                const child = spawn('npx', args, {
-                    stdio: 'inherit', // This allows user interaction
-                    shell: true,
-                });
-
-                child.on('close', (code) => {
-                    if (code === 0) {
-                        console.log(`[${dbName}] Command completed successfully`);
-                        resolve();
-                    } else {
-                        reject(new Error(`[${dbName}] Command failed with exit code ${code}`));
-                    }
-                });
-
-                child.on('error', (error) => {
-                    reject(new Error(`[${dbName}] Failed to execute command: ${error.message}`));
-                });
-            });
-        } else {
-            // Use exec for non-interactive commands
-            try {
-                const { stdout, stderr } = await execPromise(fullCommand);
-                console.log(`[${dbName}] ${stdout}`);
-                if (stderr) console.error(`[${dbName}] Error: ${stderr}`);
-            } catch (error: any) {
-                console.error(
-                    `[${dbName}] Failed to execute command: ${error?.message || String(error)}`,
-                );
-            }
-        }
+        await runPackageBin('prisma', [...args, '--config', tempConfigPath], {
+            ...(stdin === undefined ? {} : { stdin }),
+            env: { [CLI_DATABASE_URL_ENV]: databaseUrl },
+        });
     } finally {
-        // Clean up temp config file
-        if (tempConfigPath) {
-            removeTempPrismaConfig(tempConfigPath);
-        }
+        removeTempPrismaConfig(tempConfigPath);
     }
 }
 
@@ -653,22 +655,10 @@ program
     .description('Open Prisma Studio for database management')
     .requiredOption('-d, --db <database>', 'Database to open in Prisma Studio')
     .action(async (options) => {
-        const schemaPath = getSchemaPath(options.db);
-
-        if (!fs.existsSync(schemaPath)) {
-            console.error(`Schema file not found: ${schemaPath}`);
-            return;
-        }
-
         console.log(`🖥️  Opening Prisma Studio for database: ${options.db}`);
-
-        try {
-            await executePrismaCommand(options.db, 'studio');
-        } catch (error: any) {
-            console.error(
-                `❌ Failed to open Prisma Studio for ${options.db}: ${error?.message || String(error)}`,
-            );
-        }
+        await forEachDatabase([options.db], 'Prisma Studio failed', (db) =>
+            executePrismaCommand(db, ['studio']),
+        );
     });
 
 // List command - Shows all available databases
@@ -703,20 +693,12 @@ program
         console.log(
             `Generating Prisma client for ${options.db ? `database: ${options.db}` : 'all databases'}`,
         );
-        for (const db of dbs) {
-            try {
-                await executePrismaCommand(db, 'generate');
-
-                // Clean up redundant schema.prisma file from client directory
-                cleanupClientSchemaFiles(db);
-
-                console.log(`✅ Generated client for ${db}`);
-            } catch (error: any) {
-                console.error(
-                    `❌ Failed to generate client for ${db}: ${error?.message || String(error)}`,
-                );
-            }
-        }
+        await forEachDatabase(dbs, 'Client generation failed', async (db) => {
+            await executePrismaCommand(db, ['generate']);
+            // Clean up redundant schema.prisma file from client directory
+            cleanupClientSchemaFiles(db);
+            console.log(`✅ Generated client for ${db}`);
+        });
     });
 
 // Migrate command - Handles Prisma migrations
@@ -731,19 +713,21 @@ program
         'Migration type: dev, deploy, reset, status, diff, resolve, push',
     )
     .option('--create-only', 'Create migration file without applying (for dev)')
-    .option('--from-empty', 'Generate diff from empty state (for diff)')
-    .option('--to-schema-datamodel <file>', 'Target schema file for diff comparison')
-    .option('--from-local-db', 'Use local database as source for diff')
-    .option('--to-local-db', 'Use local database as target for diff')
-    .option('--script', 'Output executable script instead of migration (for diff)')
+    .option('--from-empty', 'Diff source: an empty database')
+    .option('--from-schema <file>', 'Diff source: a schema file')
+    .option('--from-config-datasource', 'Diff source: the configured database')
+    .option('--to-schema <file>', "Diff target: a schema file (default: the database's schema)")
+    .option('--to-config-datasource', 'Diff target: the configured database')
+    .option('--script', 'Output executable script instead of a summary (for diff)')
+    .option('--applied <migration>', 'Mark a migration as applied (for resolve)')
+    .option('--rolled-back <migration>', 'Mark a migration as rolled back (for resolve)')
     .option('--accept-data-loss', 'Accept data loss during push operation')
     .option('--force-reset', 'Force reset the database before push')
-    .option('--skip-generate', 'Skip generating Prisma client after operation')
     .action(async (options) => {
         if (
             !['dev', 'deploy', 'reset', 'status', 'diff', 'resolve', 'push'].includes(options.type)
         ) {
-            console.error(
+            fail(
                 'Invalid migration type. Must be one of: dev, deploy, reset, status, diff, resolve, push',
             );
             return;
@@ -752,13 +736,13 @@ program
         const dbs = options.db ? [options.db] : options.all ? getDatabaseDirs() : [];
 
         if (dbs.length === 0) {
-            console.error('Please specify a database with --db or use --all flag');
+            fail('Please specify a database with --db or use --all flag');
             return;
         } // Special handling for dangerous operations
         if (DANGEROUS_OPERATIONS.includes(options.type)) {
             const confirmed = await checkSecurityConfirmation(options.type);
             if (!confirmed) {
-                console.log('🚫 Operation cancelled by user.');
+                fail('🚫 Operation cancelled.');
                 return;
             }
         }
@@ -775,111 +759,116 @@ program
                 `🔄 Resetting database for ${options.db ? `database: ${options.db}` : 'all databases'}`,
             );
 
-            for (const db of dbs) {
-                try {
-                    await executePrismaCommand(db, 'migrate reset --force');
-
-                    // Clean up any generated schema files after reset (which includes generation)
-                    cleanupClientSchemaFiles(db);
-
-                    console.log(`✅ Database reset completed for ${db}`);
-                    console.log(`   📁 All migrations have been reapplied`);
-                    console.log(`   🚀 You can now continue with development`);
-                } catch (error: any) {
-                    console.error(
-                        `❌ Database reset failed for ${db}: ${error?.message || String(error)}`,
-                    );
-                }
-            }
+            await forEachDatabase(dbs, 'Database reset failed', async (db) => {
+                await executePrismaCommand(db, ['migrate', 'reset', '--force']);
+                cleanupClientSchemaFiles(db);
+                console.log(`✅ Database reset completed for ${db}`);
+                console.log(`   📁 All migrations have been reapplied`);
+            });
             return;
         }
 
         // Validation for dev migrations
         if (options.type === 'dev' && !options.name) {
-            console.error('Migration name is required for dev migrations. Use --name flag');
+            fail('Migration name is required for dev migrations. Use --name flag');
             return;
-        } // Validation for diff command
-        if (options.type === 'diff') {
-            if (
-                !options.fromEmpty &&
-                !options.toSchemaDatamodel &&
-                !options.fromLocalDb &&
-                !options.toLocalDb
-            ) {
-                console.error(
-                    'For diff command, use one of: --from-empty, --to-schema-datamodel, --from-local-db, --to-local-db',
-                );
-                return;
-            }
         }
 
-        // Build migration command based on type and options
-        let migrationCommand: string;
-        switch (options.type) {
-            case 'dev':
-                migrationCommand = `migrate dev --name ${options.name}${options.createOnly ? ' --create-only' : ''}`;
-                break;
-            case 'reset':
-                migrationCommand = 'migrate reset --force';
-                break;
-            case 'diff': {
-                let diffOptions = '';
-                if (options.fromEmpty) {
-                    diffOptions = '--from-empty --to-schema-datamodel';
-                } else if (options.toSchemaDatamodel) {
-                    diffOptions = `--to-schema-datamodel ${options.toSchemaDatamodel}`;
-                } else if (options.fromLocalDb) {
-                    diffOptions = '--from-local-db --to-schema-datamodel';
-                } else if (options.toLocalDb) {
-                    diffOptions = '--from-schema-datamodel --to-local-db';
-                }
-
-                if (options.script) diffOptions += ' --script';
-                if (options.exitCode) diffOptions += ' --exit-code';
-
-                migrationCommand = `migrate diff ${diffOptions}`;
-                break;
-            }
-            case 'push':
-                migrationCommand = 'db push';
-                if (options.acceptDataLoss) migrationCommand += ' --accept-data-loss';
-                if (options.forceReset) migrationCommand += ' --force-reset';
-                if (options.skipGenerate) migrationCommand += ' --skip-generate';
-                break;
-            default:
-                migrationCommand = `migrate ${options.type}`;
+        let buildArgs: (db: string) => string[];
+        try {
+            buildArgs = buildMigrateArgs(options);
+        } catch (error) {
+            fail(`❌ ${errorMessage(error)}`);
+            return;
         }
 
         console.log(
             `🔄 Running migration '${options.type}' for ${options.db ? `database: ${options.db}` : 'all databases'}`,
         );
-        for (const db of dbs) {
-            try {
-                await executePrismaCommand(db, migrationCommand);
+        await forEachDatabase(dbs, 'Migration failed', async (db) => {
+            await executePrismaCommand(db, buildArgs(db));
+            console.log(`✅ Migration '${options.type}' completed for ${db}`);
 
-                // Clean up schema files for commands that generate client
-                if (['dev', 'reset'].includes(options.type) && !options.skipGenerate) {
-                    cleanupClientSchemaFiles(db);
-                }
-
-                console.log(`✅ Migration '${options.type}' completed for ${db}`);
-
-                // Additional info for specific commands
-                if (options.type === 'dev' && options.createOnly) {
-                    console.log(
-                        `   📝 Migration file created but not applied. Review and apply with:`,
-                    );
-                    console.log(
-                        `      kusto-db migrate -d ${db} -t dev -n "continue_${options.name}"`,
-                    );
-                } else if (options.type === 'status') {
-                    console.log(`   📊 Check migration status above for ${db}`);
-                }
-            } catch (error: any) {
-                console.error(`❌ Migration failed for ${db}: ${error?.message || String(error)}`);
+            if (options.type === 'dev' && options.createOnly) {
+                console.log(`   📝 Migration file created but not applied. Review and apply with:`);
+                console.log(`      kusto-db migrate -d ${db} -t dev -n "continue_${options.name}"`);
+            } else if (options.type === 'dev' || options.type === 'push') {
+                console.log(`   🔄 Regenerate the client: kusto-db generate -d ${db}`);
             }
-        }
+        });
     });
+
+/**
+ * `migrate -t <type>` 의 Prisma 인자. diff 의 기본 대상은 그 DB 의 schema.prisma 다.
+ * 옵션 조합이 잘못되면 던진다.
+ */
+function buildMigrateArgs(options: {
+    type: string;
+    name?: string;
+    createOnly?: boolean;
+    fromEmpty?: boolean;
+    fromSchema?: string;
+    fromConfigDatasource?: boolean;
+    toSchema?: string;
+    toConfigDatasource?: boolean;
+    script?: boolean;
+    applied?: string;
+    rolledBack?: string;
+    acceptDataLoss?: boolean;
+    forceReset?: boolean;
+}): (db: string) => string[] {
+    switch (options.type) {
+        case 'dev': {
+            const args = ['migrate', 'dev', '--name', options.name ?? ''];
+            if (options.createOnly) args.push('--create-only');
+            return () => args;
+        }
+        case 'push':
+            return () => buildPushArgs(options);
+        case 'resolve': {
+            if (!options.applied === !options.rolledBack) {
+                throw new Error('For resolve, use one of: --applied, --rolled-back');
+            }
+            const args = options.applied
+                ? ['--applied', options.applied]
+                : ['--rolled-back', options.rolledBack ?? ''];
+            return () => ['migrate', 'resolve', ...args];
+        }
+        case 'diff': {
+            const from = [
+                ...(options.fromEmpty ? [['--from-empty']] : []),
+                ...(options.fromSchema ? [['--from-schema', options.fromSchema]] : []),
+                ...(options.fromConfigDatasource ? [['--from-config-datasource']] : []),
+            ];
+            if (from.length !== 1) {
+                throw new Error(
+                    'For diff, use one of: --from-empty, --from-schema, --from-config-datasource',
+                );
+            }
+            if (options.toSchema && options.toConfigDatasource) {
+                throw new Error('For diff, use only one of: --to-schema, --to-config-datasource');
+            }
+            return (db) => [
+                'migrate',
+                'diff',
+                ...from.flat(),
+                ...(options.toConfigDatasource
+                    ? ['--to-config-datasource']
+                    : ['--to-schema', options.toSchema ?? getSchemaPath(db)]),
+                ...(options.script ? ['--script'] : []),
+            ];
+        }
+        default:
+            return () => ['migrate', options.type];
+    }
+}
+
+function buildPushArgs(options: { acceptDataLoss?: boolean; forceReset?: boolean }): string[] {
+    const args = ['db', 'push'];
+    if (options.acceptDataLoss) args.push('--accept-data-loss');
+    if (options.forceReset) args.push('--force-reset');
+    return args;
+}
 
 // Rollback command - Rollback database migrations (DANGEROUS)
 program
@@ -889,14 +878,14 @@ program
     .option('-t, --target <target>', 'Target migration (number, name, or partial name)')
     .option('-l, --list', 'List available migrations for rollback')
     .option('-m, --method <method>', 'Rollback method: manual, down, point-in-time', 'manual')
-    .option('-n, --name <name>', 'Name for the rollback migration (manual method)')
+    .option('-n, --name <name>', 'Name for the reverse migration (down method)')
     .option('--preview', 'Preview rollback actions without executing')
     .action(async (options) => {
         const dbName = options.db;
         const schemaPath = getSchemaPath(dbName);
 
         if (!fs.existsSync(schemaPath)) {
-            console.error(`❌ Schema file not found: ${schemaPath}`);
+            fail(`❌ Schema file not found: ${schemaPath}`);
             return;
         }
 
@@ -906,22 +895,15 @@ program
             return;
         }
 
-        // Security confirmation required for actual rollback operations
-        const confirmed = await checkSecurityConfirmation('rollback');
-        if (!confirmed) {
-            console.log('🚫 Operation cancelled by user.');
-            return;
-        }
-
         // Validate method
         const validMethods = ['manual', 'down', 'point-in-time'];
         if (!validMethods.includes(options.method)) {
-            console.error(`❌ Invalid rollback method: ${options.method}`);
+            fail(`❌ Invalid rollback method: ${options.method}`);
             console.error(`   Valid methods: ${validMethods.join(', ')}`);
             return;
         } // Target is required for actual rollback
         if (!options.target) {
-            console.error('❌ Target migration is required for rollback.');
+            fail('❌ Target migration is required for rollback.');
             console.log('\n💡 사용법:');
             console.log(
                 '   1. 먼저 마이그레이션 목록 확인: kusto-db rollback -d ' + dbName + ' --list',
@@ -939,45 +921,84 @@ program
         try {
             switch (options.method) {
                 case 'manual':
-                    await performManualRollback(
+                    await performManualRollback(dbName, options.target, options.preview);
+                    break;
+                case 'down':
+                    await performDownRollback(
                         dbName,
                         options.target,
                         options.name,
                         options.preview,
                     );
                     break;
-                case 'down':
-                    await performDownRollback(dbName, options.target, options.preview);
-                    break;
                 case 'point-in-time':
                     await performPointInTimeRollback(dbName, options.target, options.preview);
                     break;
             }
         } catch (error: any) {
-            console.error(`❌ Rollback failed: ${error?.message || String(error)}`);
+            fail(`❌ Rollback failed: ${errorMessage(error)}`);
         }
     });
 
+/** 무엇이 지워지는지 보여 준 뒤에 묻는다. 미리보기는 아무것도 바꾸지 않으므로 묻지 않는다. */
+async function confirmRollback(): Promise<void> {
+    if (!(await checkSecurityConfirmation('rollback'))) throw new Error('Operation cancelled.');
+}
+
 /**
- * Method 1: Manual Rollback - Delete migration files and reset
+ * 마이그레이션 폴더를 빼고 DB 를 리셋한다. 되돌릴 수 없는 일(`migrate reset`) 전에 DB 에 연결되는지
+ * 먼저 확인하고, 실패하면 폴더를 제자리에 돌려놓는다. 뺀 폴더는 `migrations/` 밖에 보관한다 —
+ * 안에 두면 Prisma 가 migration.sql 없는 마이그레이션으로 읽어 이후 명령이 모두 실패한다.
+ */
+async function resetWithoutMigrations(dbName: string, removed: string[]): Promise<string> {
+    await executePrismaCommand(dbName, ['db', 'execute', '--stdin'], 'SELECT 1;');
+
+    const migrationsPath = getMigrationsPath(dbName);
+    const backupPath = path.join(
+        path.dirname(migrationsPath),
+        'migrations-backup',
+        new Date().toISOString().replace(/[:.]/g, '-'),
+    );
+    const moved: string[] = [];
+    try {
+        fs.mkdirSync(backupPath, { recursive: true });
+        for (const migration of removed) {
+            fs.renameSync(path.join(migrationsPath, migration), path.join(backupPath, migration));
+            moved.push(migration);
+        }
+        console.log(`\n🔄 Resetting database...`);
+        await executePrismaCommand(dbName, ['migrate', 'reset', '--force']);
+    } catch (error) {
+        for (const migration of moved) {
+            fs.renameSync(path.join(backupPath, migration), path.join(migrationsPath, migration));
+        }
+        fs.rmSync(backupPath, { recursive: true, force: true });
+        console.error('↩️  Migration files were put back.');
+        throw error;
+    }
+    cleanupClientSchemaFiles(dbName);
+    return backupPath;
+}
+
+/**
+ * Method 1: Manual Rollback - Remove the target and later migrations, then reset
  */
 async function performManualRollback(
     dbName: string,
     target: string,
-    rollbackName?: string,
     preview?: boolean,
 ): Promise<void> {
     console.log(`\n🔧 Method 1: Manual Rollback`);
-    console.log(`   Deletes target migration and resets database`);
+    console.log(`   Removes the target and later migrations, then resets the database`);
 
     const targetMigration = validateMigrationTarget(dbName, target);
-    if (!targetMigration) return;
+    if (!targetMigration) throw new Error(`No such migration: ${target}`);
 
     const migrations = getMigrationDirectories(dbName);
     const targetIndex = migrations.indexOf(targetMigration);
     const migrationsToDelete = migrations.slice(targetIndex);
 
-    console.log(`\n📋 Migrations to be deleted:`);
+    console.log(`\n📋 Migrations to be removed:`);
     migrationsToDelete.forEach((migration, index) => {
         const { timestamp: _timestamp, name } = parseMigrationName(migration);
         console.log(`   ${targetIndex + index + 1}. ${migration}`);
@@ -986,37 +1007,21 @@ async function performManualRollback(
 
     if (preview) {
         console.log(`\n👁️  Preview mode - no changes will be made`);
-        console.log(`   1. Delete ${migrationsToDelete.length} migration(s)`);
+        console.log(`   1. Move ${migrationsToDelete.length} migration(s) to migrations-backup/`);
         console.log(`   2. Run 'migrate reset --force'`);
-        console.log(`   3. Regenerate Prisma client`);
         return;
     }
 
     console.log(
-        `\n⚠️  WARNING: This will delete ${migrationsToDelete.length} migration file(s) and reset the database!`,
+        `\n⚠️  WARNING: This will remove ${migrationsToDelete.length} migration(s) and reset the database!`,
     );
 
-    // Delete migration files
-    const migrationsPath = getMigrationsPath(dbName);
-    for (const migration of migrationsToDelete) {
-        const migrationPath = path.join(migrationsPath, migration);
-        if (fs.existsSync(migrationPath)) {
-            fs.rmSync(migrationPath, { recursive: true, force: true });
-            console.log(`🗑️  Deleted migration: ${migration}`);
-        }
-    }
-
-    // Reset database
-    console.log(`\n🔄 Resetting database...`);
-    await executePrismaCommand(dbName, 'migrate reset --force');
-
-    // Clean up generated files
-    cleanupClientSchemaFiles(dbName);
+    await confirmRollback();
+    const backupPath = await resetWithoutMigrations(dbName, migrationsToDelete);
 
     console.log(`\n✅ Manual rollback completed for ${dbName}`);
-    console.log(`   📁 Deleted ${migrationsToDelete.length} migration(s)`);
-    console.log(`   🔄 Database reset and reapplied remaining migrations`);
-    console.log(`   🚀 Ready for development`);
+    console.log(`   💾 ${migrationsToDelete.length} migration(s) moved to: ${backupPath}`);
+    console.log(`   🔄 Database reset and remaining migrations reapplied`);
 }
 
 /**
@@ -1025,26 +1030,26 @@ async function performManualRollback(
 async function performDownRollback(
     dbName: string,
     target: string,
+    name?: string,
     preview?: boolean,
 ): Promise<void> {
     console.log(`\n⬇️  Method 2: Down Migration`);
     console.log(`   Creates a reverse migration to undo changes`);
 
     const targetMigration = validateMigrationTarget(dbName, target);
-    if (!targetMigration) return;
+    if (!targetMigration) throw new Error(`No such migration: ${target}`);
 
-    const { name } = parseMigrationName(targetMigration);
-    const rollbackName = `undo_${name}`;
+    const rollbackName = name ?? `undo_${parseMigrationName(targetMigration).name}`;
 
     if (preview) {
         console.log(`\n👁️  Preview mode - no changes will be made`);
         console.log(`   1. Analyze migration: ${targetMigration}`);
         console.log(`   2. Generate reverse SQL`);
         console.log(`   3. Create rollback migration: rollback_${rollbackName}`);
-        console.log(`   4. Apply rollback migration`);
         return;
     }
 
+    await confirmRollback();
     console.log(`\n📝 Creating reverse migration for: ${targetMigration}`);
 
     // Create rollback migration
@@ -1052,8 +1057,8 @@ async function performDownRollback(
 
     console.log(`\n⚠️  IMPORTANT: Please review the generated rollback SQL!`);
     console.log(`   The auto-generated SQL may need manual adjustments.`);
-    console.log(`\n🚀 To apply the rollback migration:`);
-    console.log(`   kusto-db migrate -d ${dbName} -t dev -n "apply_rollback_${rollbackName}"`);
+    console.log(`\n🚀 To apply: undo the same change in schema.prisma, then run`);
+    console.log(`   kusto-db migrate -d ${dbName} -t deploy`);
 
     console.log(`\n✅ Down migration created for ${dbName}`);
     console.log(`   📝 Review the SQL file before applying`);
@@ -1072,7 +1077,7 @@ async function performPointInTimeRollback(
     console.log(`   Resets database and applies migrations up to target`);
 
     const targetMigration = validateMigrationTarget(dbName, target);
-    if (!targetMigration) return;
+    if (!targetMigration) throw new Error(`No such migration: ${target}`);
 
     const migrations = getMigrationDirectories(dbName);
     const targetIndex = migrations.indexOf(targetMigration);
@@ -1091,7 +1096,6 @@ async function performPointInTimeRollback(
         console.log(`\n👁️  Preview mode - no changes will be made`);
         console.log(`   1. Reset database completely`);
         console.log(`   2. Apply ${migrationsToApply.length} migration(s) up to target`);
-        console.log(`   3. Regenerate Prisma client`);
         return;
     }
 
@@ -1099,41 +1103,15 @@ async function performPointInTimeRollback(
         `\n⚠️  WARNING: This will reset the database and apply only ${migrationsToApply.length} migrations!`,
     );
 
-    // Create backup of current migrations
-    const migrationsPath = getMigrationsPath(dbName);
-    const backupPath = path.join(migrationsPath, `backup_${Date.now()}`);
-    const migrationsToBackup = migrations.slice(targetIndex + 1);
-
-    if (migrationsToBackup.length > 0) {
-        fs.mkdirSync(backupPath, { recursive: true });
-
-        for (const migration of migrationsToBackup) {
-            const sourcePath = path.join(migrationsPath, migration);
-            const destPath = path.join(backupPath, migration);
-            fs.cpSync(sourcePath, destPath, { recursive: true });
-            fs.rmSync(sourcePath, { recursive: true, force: true });
-        }
-
-        console.log(
-            `💾 Backed up ${migrationsToBackup.length} migration(s) to: ${path.basename(backupPath)}`,
-        );
-    }
-
-    // Reset and apply migrations up to target
-    console.log(`\n🔄 Resetting database and applying migrations up to target...`);
-    await executePrismaCommand(dbName, 'migrate reset --force');
-
-    // Clean up generated files
-    cleanupClientSchemaFiles(dbName);
+    const later = migrations.slice(targetIndex + 1);
+    await confirmRollback();
+    const backupPath = await resetWithoutMigrations(dbName, later);
 
     console.log(`\n✅ Point-in-time rollback completed for ${dbName}`);
     console.log(`   🎯 Database state restored to: ${targetMigration}`);
-    console.log(`   💾 Future migrations backed up to: ${path.basename(backupPath)}`);
-    console.log(`   🚀 Ready for development`);
-
-    if (migrationsToBackup.length > 0) {
-        console.log(`\n💡 To restore backed up migrations:`);
-        console.log(`   Move files from ${path.basename(backupPath)}/ back to migrations/`);
+    if (later.length > 0) {
+        console.log(`   💾 ${later.length} later migration(s) moved to: ${backupPath}`);
+        console.log(`   💡 To restore them, move the folders back to migrations/`);
     }
 }
 
@@ -1151,14 +1129,14 @@ program
         // Security confirmation required
         const confirmed = await checkSecurityConfirmation('pull');
         if (!confirmed) {
-            console.log('🚫 Operation cancelled by user.');
+            fail('🚫 Operation cancelled.');
             return;
         }
 
         const dbs = options.db ? [options.db] : options.all ? getDatabaseDirs() : [];
 
         if (dbs.length === 0) {
-            console.error('Please specify a database with --db or use --all flag');
+            fail('Please specify a database with --db or use --all flag');
             return;
         }
 
@@ -1167,24 +1145,16 @@ program
             `📥 Pulling schema from database for ${options.db ? `database: ${options.db}` : 'all databases'}`,
         );
 
-        for (const db of dbs) {
-            try {
-                let pullCommand = 'db pull';
-                if (options.force) pullCommand += ' --force';
-                if (options.print) pullCommand += ' --print';
-
-                await executePrismaCommand(db, pullCommand);
-                console.log(`✅ Schema pull completed for ${db}`);
-                console.log(`   📝 Prisma schema has been updated`);
-                console.log(
-                    `   🔄 You may need to regenerate the client: kusto-db generate -d ${db}`,
-                );
-            } catch (error: any) {
-                console.error(
-                    `❌ Schema pull failed for ${db}: ${error?.message || String(error)}`,
-                );
-            }
-        }
+        const args = ['db', 'pull'];
+        if (options.force) args.push('--force');
+        if (options.print) args.push('--print');
+        await forEachDatabase(dbs, 'Schema pull failed', async (db) => {
+            await executePrismaCommand(db, args);
+            console.log(`✅ Schema pull completed for ${db}`);
+            if (options.print) return;
+            console.log(`   📝 Prisma schema has been updated`);
+            console.log(`   🔄 Regenerate the client: kusto-db generate -d ${db}`);
+        });
     });
 
 // DB Push command - Push schema changes to database (DANGEROUS)
@@ -1195,19 +1165,18 @@ program
     .option('-a, --all', 'Push schema for all databases')
     .option('--accept-data-loss', 'Accept data loss during push')
     .option('--force-reset', 'Force reset the database before push')
-    .option('--skip-generate', 'Skip generating Prisma client after push')
     .action(async (options) => {
         // Security confirmation required
         const confirmed = await checkSecurityConfirmation('push');
         if (!confirmed) {
-            console.log('🚫 Operation cancelled by user.');
+            fail('🚫 Operation cancelled.');
             return;
         }
 
         const dbs = options.db ? [options.db] : options.all ? getDatabaseDirs() : [];
 
         if (dbs.length === 0) {
-            console.error('Please specify a database with --db or use --all flag');
+            fail('Please specify a database with --db or use --all flag');
             return;
         }
 
@@ -1216,25 +1185,11 @@ program
             `📤 Pushing schema to database for ${options.db ? `database: ${options.db}` : 'all databases'}`,
         );
 
-        for (const db of dbs) {
-            try {
-                let pushCommand = 'db push';
-                if (options.acceptDataLoss) pushCommand += ' --accept-data-loss';
-                if (options.forceReset) pushCommand += ' --force-reset';
-                if (options.skipGenerate) pushCommand += ' --skip-generate';
-
-                await executePrismaCommand(db, pushCommand);
-                console.log(`✅ Schema push completed for ${db}`);
-                console.log(`   💾 Database schema has been updated`);
-                if (!options.skipGenerate) {
-                    console.log(`   🔄 Prisma client has been regenerated`);
-                }
-            } catch (error: any) {
-                console.error(
-                    `❌ Schema push failed for ${db}: ${error?.message || String(error)}`,
-                );
-            }
-        }
+        await forEachDatabase(dbs, 'Schema push failed', async (db) => {
+            await executePrismaCommand(db, buildPushArgs(options));
+            console.log(`✅ Schema push completed for ${db}`);
+            console.log(`   🔄 Regenerate the client: kusto-db generate -d ${db}`);
+        });
     });
 
 /**
@@ -1256,60 +1211,30 @@ async function executeSeedFile(dbName: string): Promise<void> {
 
     console.log(`📄 Executing seed file: ${seedPath}`);
 
-    // Execute using ts-node (TypeScript executor)
-    const command = `npx ts-node "${seedPath}"`;
-
-    try {
-        const { stdout, stderr } = await execPromise(command);
-        if (stdout) console.log(`[${dbName}] ${stdout}`);
-        if (stderr) console.error(`[${dbName}] ${stderr}`);
-    } catch (error: any) {
-        throw new Error(`Failed to execute seed file: ${error?.message || String(error)}`);
-    }
+    await runPackageBin('ts-node', [seedPath]);
 }
 
 // DB Seed command - Run database seeding scripts
 program
     .command('seed')
-    .description('Run database seeding scripts')
+    .description('Run database seeding scripts (src/app/db/<database>/seed.ts)')
     .option('-d, --db <database>', 'Specific database to seed')
     .option('-a, --all', 'Seed all databases')
-    .option('--prisma', 'Use Prisma db seed command instead of direct execution')
     .action(async (options) => {
         const dbs = options.db ? [options.db] : options.all ? getDatabaseDirs() : [];
 
         if (dbs.length === 0) {
-            console.error('Please specify a database with --db or use --all flag');
+            fail('Please specify a database with --db or use --all flag');
             return;
         }
 
-        const method = options.prisma ? 'Prisma db seed' : 'direct seed.ts execution';
         console.log(
-            `🌱 Running database seed (${method}) for ${options.db ? `database: ${options.db}` : 'all databases'}`,
+            `🌱 Running database seed for ${options.db ? `database: ${options.db}` : 'all databases'}`,
         );
-
-        for (const db of dbs) {
-            try {
-                if (options.prisma) {
-                    // Use original Prisma command
-                    await executePrismaCommand(db, 'db seed');
-                } else {
-                    // Execute seed.ts file directly
-                    await executeSeedFile(db);
-                }
-                console.log(`✅ Database seeding completed for ${db}`);
-            } catch (error: any) {
-                console.error(
-                    `❌ Database seeding failed for ${db}: ${error?.message || String(error)}`,
-                );
-
-                // If direct execution fails, suggest checking the seed file
-                if (!options.prisma) {
-                    console.log(`💡 Try checking the seed file: ${getSeedFilePath(db)}`);
-                    console.log(`   Or use --prisma flag to use Prisma's db seed command`);
-                }
-            }
-        }
+        await forEachDatabase(dbs, 'Database seeding failed', async (db) => {
+            await executeSeedFile(db);
+            console.log(`✅ Database seeding completed for ${db}`);
+        });
     });
 
 // DB Execute command - Execute raw SQL commands
@@ -1321,82 +1246,21 @@ program
     .option('-c, --command <command>', 'SQL command to execute')
     .action(async (options) => {
         if (!options.db) {
-            console.error('Database must be specified with --db flag');
+            fail('Database must be specified with --db flag');
             return;
         }
 
         if (!options.file && !options.command) {
-            console.error('Either --file or --command must be specified');
-            return;
-        }
-
-        // 방어: --db 는 폴더명(식별자)이어야 한다. 경로/스키마/임시설정 경로에 삽입되고
-        // win32 에서는 shell:true 로 실행되므로, 셸 메타문자/경로 탈출을 정규식으로 차단한다.
-        if (!/^[A-Za-z0-9_-]+$/.test(options.db)) {
-            console.error(
-                `Invalid database name: "${options.db}" (allowed: letters, digits, _ and -)`,
-            );
+            fail('Either --file or --command must be specified');
             return;
         }
 
         console.log(`🗃️  Executing SQL against database: ${options.db}`);
-
-        try {
-            const schemaPath = getSchemaPath(options.db);
-            if (!fs.existsSync(schemaPath)) {
-                throw new Error(`Schema file not found: ${schemaPath}`);
-            }
-
-            // Prisma 7: Create temp config for database connection
-            const databaseUrl = getDatabaseUrl(options.db);
-            if (!databaseUrl) {
-                const envVarName = getDatabaseEnvVarName(options.db);
-                throw new Error(
-                    `Database URL not found. Please set ${envVarName} environment variable.`,
-                );
-            }
-            const tempConfigPath = createTempPrismaConfig(options.db, databaseUrl);
-            try {
-                const { args, stdin } = buildExecuteArgs(options, schemaPath, tempConfigPath);
-                console.log(`Executing: npx ${args.join(' ').replace(tempConfigPath, '<temp>')}`);
-
-                await new Promise<void>((resolve, reject) => {
-                    // 보안(P1-8): 사용자 SQL 은 args 가 아니라 stdin 으로 전달되므로 주입 불가.
-                    // win32 에서는 .cmd 를 shell:false 로 spawn 하면 EINVAL 이므로 shell:true 가 필수다
-                    // (Node 24+ / CVE-2024-27980). argv 의 경로는 모두 프레임워크 파생 + --db 정규식 검증됨.
-                    const child = spawn(NPX_BIN, args, { shell: process.platform === 'win32' });
-                    let stdout = '';
-                    let stderr = '';
-                    child.stdout?.on('data', (d) => {
-                        stdout += d.toString();
-                    });
-                    child.stderr?.on('data', (d) => {
-                        stderr += d.toString();
-                    });
-                    child.on('error', reject);
-                    // stdin 의 EPIPE 등 스트림 에러가 unhandled 로 프로세스를 죽이지 않도록 처리
-                    child.stdin?.on('error', reject);
-                    child.on('close', (code) => {
-                        if (stdout) console.log(`[${options.db}] ${stdout}`);
-                        if (stderr) console.error(`[${options.db}] Error: ${stderr}`);
-                        if (code === 0) resolve();
-                        else reject(new Error(`db execute failed with exit code ${code}`));
-                    });
-                    if (stdin !== undefined) {
-                        child.stdin?.write(stdin);
-                        child.stdin?.end();
-                    }
-                });
-            } finally {
-                removeTempPrismaConfig(tempConfigPath);
-            }
-
-            console.log(`✅ SQL execution completed for ${options.db}`);
-        } catch (error: any) {
-            console.error(
-                `❌ SQL execution failed for ${options.db}: ${error?.message || String(error)}`,
-            );
-        }
+        await forEachDatabase([options.db], 'SQL execution failed', async (db) => {
+            const { args, stdin } = buildExecuteArgs(options);
+            await executePrismaCommand(db, args, stdin);
+            console.log(`✅ SQL execution completed for ${db}`);
+        });
     });
 
 // Validate command - Validate Prisma schema
@@ -1417,16 +1281,10 @@ program
             `🔍 Validating Prisma schema for ${options.db ? `database: ${options.db}` : 'all databases'}`,
         );
 
-        for (const db of dbs) {
-            try {
-                await executePrismaCommand(db, 'validate');
-                console.log(`✅ Schema validation passed for ${db}`);
-            } catch (error: any) {
-                console.error(
-                    `❌ Schema validation failed for ${db}: ${error?.message || String(error)}`,
-                );
-            }
-        }
+        await forEachDatabase(dbs, 'Schema validation failed', async (db) => {
+            await executePrismaCommand(db, ['validate']);
+            console.log(`✅ Schema validation passed for ${db}`);
+        });
     });
 
 // Version command - Show Prisma version
@@ -1436,12 +1294,9 @@ program
     .action(async () => {
         try {
             console.log('📦 Prisma Version Information:');
-            const { stdout } = await execPromise('npx prisma version');
-            console.log(stdout);
-        } catch (error: any) {
-            console.error(
-                `❌ Failed to get version information: ${error?.message || String(error)}`,
-            );
+            await runPackageBin('prisma', ['version']);
+        } catch (error) {
+            fail(`❌ Failed to get version information: ${errorMessage(error)}`);
         }
     });
 
@@ -1494,8 +1349,7 @@ program
         // Prisma version
         try {
             console.log('🔍 Prisma CLI:');
-            const { stdout } = await execPromise('npx prisma version');
-            console.log(stdout);
+            await runPackageBin('prisma', ['version']);
         } catch (_error) {
             console.log('❌ Prisma CLI not available');
         }
@@ -1507,7 +1361,7 @@ program
 
             if (fs.existsSync(schemaPath)) {
                 try {
-                    await executePrismaCommand(options.db, 'validate');
+                    await executePrismaCommand(options.db, ['validate']);
                     console.log('✅ Schema is valid');
                 } catch (_error) {
                     console.log('❌ Schema validation failed');
@@ -1568,7 +1422,6 @@ function showGeneralHelp(lang: 'en' | 'ko') {
                 { cmd: 'execute', desc: 'Execute raw SQL commands against database' },
                 { cmd: 'validate', desc: 'Validate Prisma schema files' },
                 { cmd: 'studio', desc: 'Open Prisma Studio for database management' },
-                { cmd: 'format', desc: 'Format Prisma schema files' },
                 { cmd: 'version', desc: 'Show Prisma CLI version information' },
                 { cmd: 'debug', desc: 'Show debug information for troubleshooting' },
                 { cmd: 'help', desc: 'Show this help or help for specific commands' },
@@ -1582,7 +1435,6 @@ function showGeneralHelp(lang: 'en' | 'ko') {
                 'kusto-db pull -d testdb1                  # Pull schema from database (DANGEROUS)',
                 'kusto-db push -d testdb1                  # Push schema to database (DANGEROUS)',
                 'kusto-db seed -d testdb1                  # Run database seeding (direct seed.ts)',
-                'kusto-db seed -d testdb1 --prisma        # Run database seeding (Prisma command)',
                 'kusto-db execute -d testdb1 -c "SELECT * FROM users"  # Execute SQL',
                 'kusto-db validate -a                      # Validate all schemas',
                 'kusto-db generate -a                      # Generate all clients',
@@ -1610,7 +1462,6 @@ function showGeneralHelp(lang: 'en' | 'ko') {
                 { cmd: 'execute', desc: '데이터베이스에 대해 원시 SQL 명령 실행' },
                 { cmd: 'validate', desc: 'Prisma 스키마 파일 검증' },
                 { cmd: 'studio', desc: '데이터베이스 관리용 Prisma Studio 열기' },
-                { cmd: 'format', desc: 'Prisma 스키마 파일 포맷팅' },
                 { cmd: 'version', desc: 'Prisma CLI 버전 정보 표시' },
                 { cmd: 'debug', desc: '문제 해결을 위한 디버그 정보 표시' },
                 { cmd: 'help', desc: '이 도움말 또는 특정 명령어 도움말 표시' },
@@ -1624,7 +1475,6 @@ function showGeneralHelp(lang: 'en' | 'ko') {
                 'kusto-db pull -d testdb1                  # 데이터베이스에서 스키마 가져오기 (위험)',
                 'kusto-db push -d testdb1                  # 스키마를 데이터베이스에 푸시 (위험)',
                 'kusto-db seed -d testdb1                  # 데이터베이스 시딩 실행 (직접 seed.ts)',
-                'kusto-db seed -d testdb1 --prisma        # 데이터베이스 시딩 실행 (Prisma 명령)',
                 'kusto-db execute -d testdb1 -c "SELECT * FROM users"  # SQL 실행',
                 'kusto-db validate -a                      # 모든 스키마 검증',
                 'kusto-db generate -a                      # 모든 클라이언트 생성',
@@ -1689,14 +1539,19 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 options: [
                     '-d, --db <database>           Target specific database',
                     '-a, --all                     Target all databases',
-                    '-t, --type <type>             Migration type (init|dev|deploy|reset|status|diff)',
+                    '-t, --type <type>             Migration type (dev|deploy|reset|status|diff|resolve|push)',
                     '-n, --name <name>             Migration name (required for dev)',
                     '--create-only                 Create migration without applying (dev only)',
-                    '--from-empty                  Generate diff from empty state',
-                    '--to-schema-datamodel <file>  Target schema for diff comparison',
+                    '--from-empty                  Diff source: an empty database',
+                    '--from-schema <file>          Diff source: a schema file',
+                    '--from-config-datasource      Diff source: the configured database',
+                    "--to-schema <file>            Diff target (default: the database's schema.prisma)",
+                    '--to-config-datasource        Diff target: the configured database',
+                    '--script                      Print SQL instead of a summary (diff only)',
+                    '--applied <migration>         Mark as applied (resolve only)',
+                    '--rolled-back <migration>     Mark as rolled back (resolve only)',
                 ],
                 examples: [
-                    'kusto-db migrate -d testdb1 -t init                    # Initialize migrations',
                     'kusto-db migrate -d testdb1 -t dev -n "add_users"      # Create and apply migration',
                     'kusto-db migrate -d testdb1 -t dev -n "test" --create-only  # Create only',
                     'kusto-db migrate -a -t deploy                         # Deploy all databases',
@@ -1713,20 +1568,6 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 examples: [
                     'kusto-db studio -d testdb1       # Open Prisma Studio for testdb1',
                     'kusto-db studio -d testdb2       # Open Prisma Studio for testdb2',
-                ],
-            },
-            format: {
-                title: '🎨 Format Command',
-                description: 'Format Prisma schema files to ensure consistent formatting',
-                usage: 'Usage: kusto-db format [options]',
-                options: [
-                    '-d, --db <database>    Format specific database schema',
-                    '-a, --all             Format all database schemas (default)',
-                ],
-                examples: [
-                    'kusto-db format -d testdb1       # Format testdb1 schema only',
-                    'kusto-db format -a               # Format all schemas',
-                    'kusto-db format                  # Same as --all',
                 ],
             },
             pull: {
@@ -1758,13 +1599,11 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '-a, --all                 Push schema for all databases',
                     '--accept-data-loss        Accept data loss during push',
                     '--force-reset             Force reset the database before push',
-                    '--skip-generate           Skip generating Prisma client after push',
                 ],
                 examples: [
                     'kusto-db push -d testdb1                    # Push schema to testdb1 (requires confirmation)',
                     'kusto-db push -a                           # Push schema for all databases',
                     'kusto-db push -d testdb1 --accept-data-loss # Push accepting potential data loss',
-                    'kusto-db push -d testdb1 --skip-generate   # Push without regenerating client',
                 ],
                 warning:
                     '🚨 This command requires double security confirmation as it can cause data loss!',
@@ -1776,16 +1615,13 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 options: [
                     '-d, --db <database>    Seed specific database',
                     '-a, --all             Seed all databases',
-                    '--prisma              Use Prisma db seed command instead of direct execution',
                 ],
                 examples: [
                     'kusto-db seed -d testdb1         # Run seeding for testdb1 (direct seed.ts)',
                     'kusto-db seed -a                 # Run seeding for all databases (direct seed.ts)',
-                    'kusto-db seed -d testdb1 --prisma # Run seeding using Prisma db seed command',
                 ],
                 notes: [
-                    '📄 By default, executes seed.ts files directly using ts-node',
-                    "🔧 Use --prisma flag to use Prisma's built-in db seed command",
+                    '📄 Executes seed.ts files directly using ts-node',
                     '📁 Seed files should be located at src/app/db/{database}/seed.ts',
                 ],
             },
@@ -1845,11 +1681,11 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '-t, --target <target>     Target migration (number, name, or partial name)',
                     '-l, --list               List available migrations for rollback',
                     '-m, --method <method>    Rollback method: manual, down, point-in-time (default: manual)',
-                    '-n, --name <name>        Name for the rollback migration (manual method)',
+                    '-n, --name <name>        Name for the reverse migration (down method)',
                     '--preview                Preview rollback actions without executing',
                 ],
                 methods: [
-                    '🔧 manual         Delete migration files and reset database',
+                    '🔧 manual         Remove target and later migrations, then reset database',
                     '⬇️  down           Create reverse migration to undo changes',
                     '⏰ point-in-time  Reset to specific migration (backup future migrations)',
                 ],
@@ -1905,14 +1741,19 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 options: [
                     '-d, --db <database>           특정 데이터베이스 대상',
                     '-a, --all                     모든 데이터베이스 대상',
-                    '-t, --type <type>             마이그레이션 타입 (init|dev|deploy|reset|status|diff)',
+                    '-t, --type <type>             마이그레이션 타입 (dev|deploy|reset|status|diff|resolve|push)',
                     '-n, --name <name>             마이그레이션 이름 (dev에 필수)',
                     '--create-only                 적용하지 않고 마이그레이션만 생성 (dev만)',
-                    '--from-empty                  빈 상태부터 차이점 생성',
-                    '--to-schema-datamodel <file>  차이점 비교용 대상 스키마',
+                    '--from-empty                  diff 기준: 빈 데이터베이스',
+                    '--from-schema <file>          diff 기준: 스키마 파일',
+                    '--from-config-datasource      diff 기준: 설정된 데이터베이스',
+                    '--to-schema <file>            diff 대상 (기본값: 그 DB 의 schema.prisma)',
+                    '--to-config-datasource        diff 대상: 설정된 데이터베이스',
+                    '--script                      요약 대신 SQL 출력 (diff만)',
+                    '--applied <migration>         적용된 것으로 표시 (resolve만)',
+                    '--rolled-back <migration>     롤백된 것으로 표시 (resolve만)',
                 ],
                 examples: [
-                    'kusto-db migrate -d testdb1 -t init                    # 마이그레이션 초기화',
                     'kusto-db migrate -d testdb1 -t dev -n "add_users"      # 마이그레이션 생성 및 적용',
                     'kusto-db migrate -d testdb1 -t dev -n "test" --create-only  # 생성만',
                     'kusto-db migrate -a -t deploy                         # 모든 데이터베이스 배포',
@@ -1929,20 +1770,6 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 examples: [
                     'kusto-db studio -d testdb1       # testdb1용 Prisma Studio 열기',
                     'kusto-db studio -d testdb2       # testdb2용 Prisma Studio 열기',
-                ],
-            },
-            format: {
-                title: '🎨 Format 명령어',
-                description: '일관된 포맷팅을 위해 Prisma 스키마 파일을 포맷합니다',
-                usage: '사용법: kusto-db format [옵션]',
-                options: [
-                    '-d, --db <database>    특정 데이터베이스 스키마 포맷',
-                    '-a, --all             모든 데이터베이스 스키마 포맷 (기본값)',
-                ],
-                examples: [
-                    'kusto-db format -d testdb1       # testdb1 스키마만 포맷',
-                    'kusto-db format -a               # 모든 스키마 포맷',
-                    'kusto-db format                  # --all과 동일',
                 ],
             },
             pull: {
@@ -1974,13 +1801,11 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '-a, --all                 모든 데이터베이스에 스키마 푸시',
                     '--accept-data-loss        푸시 중 데이터 손실 허용',
                     '--force-reset             푸시 전 데이터베이스 강제 리셋',
-                    '--skip-generate           푸시 후 Prisma 클라이언트 생성 건너뛰기',
                 ],
                 examples: [
                     'kusto-db push -d testdb1                    # testdb1에 스키마 푸시 (확인 필요)',
                     'kusto-db push -a                           # 모든 데이터베이스에 스키마 푸시',
                     'kusto-db push -d testdb1 --accept-data-loss # 잠재적 데이터 손실 허용하고 푸시',
-                    'kusto-db push -d testdb1 --skip-generate   # 클라이언트 재생성 없이 푸시',
                 ],
                 warning:
                     '🚨 이 명령어는 데이터 손실을 야기할 수 있으므로 이중 보안 확인이 필요합니다!',
@@ -1993,16 +1818,13 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 options: [
                     '-d, --db <database>    특정 데이터베이스 시딩',
                     '-a, --all             모든 데이터베이스 시딩',
-                    '--prisma              직접 실행 대신 Prisma db seed 명령 사용',
                 ],
                 examples: [
                     'kusto-db seed -d testdb1         # testdb1 시딩 실행 (직접 seed.ts)',
                     'kusto-db seed -a                 # 모든 데이터베이스 시딩 실행 (직접 seed.ts)',
-                    'kusto-db seed -d testdb1 --prisma # Prisma db seed 명령을 사용한 시딩',
                 ],
                 notes: [
-                    '📄 기본적으로 ts-node를 사용하여 seed.ts 파일을 직접 실행합니다',
-                    '🔧 Prisma의 내장 db seed 명령을 사용하려면 --prisma 플래그를 사용하세요',
+                    '📄 ts-node를 사용하여 seed.ts 파일을 직접 실행합니다',
                     '📁 시드 파일은 src/app/db/{database}/seed.ts에 위치해야 합니다',
                 ],
             },
@@ -2062,11 +1884,11 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '-t, --target <target>     대상 마이그레이션 (번호, 이름, 또는 부분 이름)',
                     '-l, --list               롤백 가능한 마이그레이션 목록 표시',
                     '-m, --method <method>    롤백 방법: manual, down, point-in-time (기본값: manual)',
-                    '-n, --name <name>        롤백 마이그레이션 이름 (manual 방법)',
+                    '-n, --name <name>        역방향 마이그레이션 이름 (down 방법)',
                     '--preview                실행하지 않고 롤백 작업 미리보기',
                 ],
                 methods: [
-                    '🔧 manual         마이그레이션 파일 삭제 후 데이터베이스 리셋',
+                    '🔧 manual         대상과 이후 마이그레이션을 빼고 데이터베이스 리셋',
                     '⬇️  down           변경사항을 되돌리는 역방향 마이그레이션 생성',
                     '⏰ point-in-time  특정 마이그레이션으로 리셋 (이후 마이그레이션 백업)',
                 ],
@@ -2100,8 +1922,8 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
     if (!helpData) {
         const errorMsg =
             lang === 'ko'
-                ? `❌ 알 수 없는 명령어: ${command}\n사용 가능한 명령어: list, generate, migrate, rollback, pull, push, seed, execute, validate, studio, format, version, debug, help`
-                : `❌ Unknown command: ${command}\nAvailable commands: list, generate, migrate, rollback, pull, push, seed, execute, validate, studio, format, version, debug, help`;
+                ? `❌ 알 수 없는 명령어: ${command}\n사용 가능한 명령어: list, generate, migrate, rollback, pull, push, seed, execute, validate, studio, version, debug, help`
+                : `❌ Unknown command: ${command}\nAvailable commands: list, generate, migrate, rollback, pull, push, seed, execute, validate, studio, version, debug, help`;
         console.log(errorMsg);
         return;
     }

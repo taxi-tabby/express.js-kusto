@@ -1,7 +1,7 @@
 # monitor/ - Live Dev Metrics (server side)
 
 The data source for the `kusto monitor` TUI. Collects metrics from the running dev server and
-exposes them at `GET /__kusto/metrics`. **DEV-only + localhost-only** (disabled when NODE_ENV=production).
+exposes them at `GET /__kusto/metrics`. **DEV-only + localhost-only** (disabled unless NODE_ENV is exactly `development`).
 
 > The CLI (consumer) side renderer lives in `src/core/cli/monitor/`. Both share the
 > `MonitorSnapshot` contract from `monitorTypes`.
@@ -32,10 +32,10 @@ monitor/
 
 ### `monitorSetup.ts`
 - **Responsibility**: `buildSnapshot(ctx)` assembles collector + process (mem/cpu%/event-loop lag via perf_hooks/uptime) + prisma status + repo/DI counts + readiness + env flags + route count. `registerMonitor(app, ctx)` registers the middleware and the endpoint (localhost gate).
-- **Key exports**: `registerMonitor`, `buildSnapshot`, `isMonitorEnabled`, `isLocalRequest` (loopback gate — raw socket peer, exact match; also reused by `schema-api/schemaApiRouter`), `stopMonitor` (test cleanup), `MonitorContext`.
+- **Key exports**: `registerMonitor`, `buildSnapshot`, `isMonitorEnabled`, `isLocalRequest` (loopback gate — raw socket peer, exact match, no forwarding headers; also reused by `schema-api/schemaApiRouter`), `stopMonitor` (test cleanup), `MonitorContext`.
 - **Depends on**: `@lib/data/database/prismaManager` (status/provider/reconnect), `@lib/data/database/repositoryManager`, `@lib/data/di/dependencyInjector`, `perf_hooks`, `@ext/winston`. Core (`setupMonitor`) injects the host/port/readiness/routeCount context.
 
 ## Gate / Safety
 
-- `isMonitorEnabled()` = `NODE_ENV !== 'production'`. The endpoint allows loopback IPs only (otherwise 403), judged by `isLocalRequest` on the socket peer — never `req.ip`, which can come from `X-Forwarded-For` (`trust proxy`) or a configured `TRUSTED_CLIENT_IP_HEADER`.
+- `isMonitorEnabled()` = `isDevelopmentEnvironment()`. The endpoint allows loopback IPs only (otherwise 403), judged by `isLocalRequest` on the socket peer — never `req.ip`, which can come from `X-Forwarded-For` (`trust proxy`) or a configured `TRUSTED_CLIENT_IP_HEADER`. A request carrying a forwarding header (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`, …) is refused even from a loopback peer: a same-host reverse proxy also connects from loopback.
 - Memory upper bound (fixed ring), metrics polling excluded from its own aggregation. The event-loop histogram can be cleaned up via `stopMonitor()`.

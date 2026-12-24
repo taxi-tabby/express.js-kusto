@@ -118,5 +118,26 @@ describe('validateHandlerImplementation — 선언한 상태 코드의 구현 �
             expect(middlewares).toHaveLength(1);
             expect(middlewares[0].length).toBe(2);
         });
+
+        it('development 가 아니면 소스 파일 경로를 응답에 싣지 않는다', () => {
+            const savedEnv = process.env.NODE_ENV;
+            process.env.NODE_ENV = 'staging';
+            try {
+                const [middleware] = RequestHandler.createHandler(
+                    {
+                        response: { 200: {}, 409: {} },
+                        sourceInfo: { filePath: 'D:/srv/app/route.ts', lineNumber: 3 } as any,
+                    },
+                    async () => ({ ok: true }),
+                );
+                let body: unknown;
+                const res: any = { status: () => res, json: (value: unknown) => (body = value) };
+                (middleware as any)({}, res);
+                expect(JSON.stringify(body)).toContain('"success":false');
+                expect(JSON.stringify(body)).not.toMatch(/route\.ts|409/);
+            } finally {
+                process.env.NODE_ENV = savedEnv;
+            }
+        });
     });
 });

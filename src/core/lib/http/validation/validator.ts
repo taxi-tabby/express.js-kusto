@@ -1,4 +1,5 @@
-﻿import { log } from '@ext/winston';
+import { log } from '@ext/winston';
+import { UUID_REGEX } from '@lib/crud/primaryKeyParsers';
 
 export interface ValidationError {
     field: string;
@@ -20,294 +21,318 @@ export type ValidatorType =
     | 'object'
     | 'email'
     | 'url'
+    | 'uuid'
     | 'file'
     | 'binary'
     | 'buffer';
 
+/**
+ * 무엇을 검증하는가. `'response'` 는 서버가 만든 데이터라 두 가지가 다르다:
+ * 빈 문자열은 (필수 필드에서도) 정상 값이고, `type: 'url'` 의 스킴을 제한하지 않는다.
+ */
+export type ValidationMode = 'request' | 'response';
+
 export interface FieldSchema {
     type: ValidatorType;
     required?: boolean;
+    /** 숫자는 값, 문자열·배열은 길이의 하한. */
     min?: number;
+    /** 숫자는 값, 문자열·배열은 길이의 상한. */
     max?: number;
+    /** 문자열·배열 길이의 하한. */
+    minLength?: number;
+    /** 문자열·배열 길이의 상한. */
+    maxLength?: number;
+    /** 값이 없을 때(undefined) 채울 값. `null` 과 빈 문자열은 보낸 값이므로 채우지 않는다. */
+    default?: any;
+    /** 변환 전 원래 값(문자열)에 적용한다. */
     pattern?: RegExp;
+    /** 허용 값 목록. 배열 필드는 원소마다 검사한다. */
     enum?: any[];
     custom?: (value: any) => boolean | string;
+    /** `type: 'url'` 이 받을 스킴(콜론 없이). 기본은 http 와 https. */
+    protocols?: string[];
     // File upload detection properties
     format?: string; // Format specification (e.g., 'binary', 'base64')
     contentType?: string; // Content-Type header for file uploads
     mediaType?: string; // MIME type specification
-    properties?: { [key: string]: FieldSchema }; // Nested properties for object types
+    /** `type: 'object'` 의 하위 필드. 지정하면 하위 필드까지 검증하고 선언한 것만 남긴다. */
+    properties?: { [key: string]: FieldSchema };
     example?: any; // Example value for documentation and validation
     description?: string; // Human-readable description for documentation
-    // Security and sensitivity markers
-    sensitive?: boolean; // Marks field as containing sensitive data
-    confidential?: boolean; // Marks field as confidential
+    /** 검증 오류에 값을 싣지 않는다. */
+    sensitive?: boolean;
+    /** 검증 오류에 값을 싣지 않는다. */
+    confidential?: boolean;
 }
 
 export interface Schema {
     [key: string]: FieldSchema;
 }
 
+const REDACTED = '[REDACTED]';
+/** RFC 5321 의 주소 길이 상한. 정규식보다 먼저 자른다. */
+const MAX_EMAIL_LENGTH = 254;
+/** 도메인 라벨에서 점을 빼 역추적이 겹치지 않게 한다(입력 길이에 선형). */
+const EMAIL_REGEX = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+/** 10진수 전체 일치. `5abc` · `0x1F` · `Infinity` 를 받지 않는다. */
+const DECIMAL_REGEX = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const DEFAULT_URL_PROTOCOLS = ['http', 'https'];
+/** 빈 문자열이 올바른 값일 수 없는 타입. */
+const TYPES_REJECTING_EMPTY = new Set<ValidatorType>(['email', 'uuid', 'url', 'number', 'boolean']);
+
+/** 이 필드나 하위 필드가 비공개로 표시됐는가. */
+function isPrivate(schema: FieldSchema): boolean {
+    return (
+        schema.sensitive === true ||
+        schema.confidential === true ||
+        Object.values(schema.properties ?? {}).some(isPrivate)
+    );
+}
+
+/** JSON 을 읽을 때 이미 반올림됐거나(안전 범위 밖 정수) `Infinity` 가 된 수. */
+function hasLostPrecision(value: number | undefined): boolean {
+    return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
+}
+
+/** 문자열을 숫자로. 숫자가 아니거나 정밀도를 잃는 정수면 undefined. */
+function toNumber(value: unknown): number | undefined {
+    if (typeof value === 'number') return Number.isNaN(value) ? undefined : value;
+    if (typeof value !== 'string') return undefined;
+    const text = value.trim();
+    if (!DECIMAL_REGEX.test(text)) return undefined;
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed)) return undefined;
+    return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(parsed) ? undefined : parsed;
+}
+
+function toBoolean(value: unknown): boolean | undefined {
+    if (typeof value === 'boolean') return value;
+    if (typeof value !== 'string') return undefined;
+    const text = value.trim().toLowerCase();
+    return text === 'true' ? true : text === 'false' ? false : undefined;
+}
+
+function isValidUrl(value: unknown, protocols: string[] | undefined): boolean {
+    if (typeof value !== 'string') return false;
+    try {
+        const { protocol } = new URL(value);
+        return protocols === undefined || protocols.includes(protocol.slice(0, -1));
+    } catch {
+        return false;
+    }
+}
+
+function isFileValue(value: any): boolean {
+    return (
+        typeof value === 'string' ||
+        Buffer.isBuffer(value) ||
+        (typeof value === 'object' && ['File', 'Blob'].includes(value.constructor?.name))
+    );
+}
+
 export class Validator {
+    /**
+     * 필드 하나를 검증한다. 돌려주는 `value` 는 변환을 마친 값이며, `undefined` 면 결과에 넣지 않는다.
+     */
     private static validateField(
-        value: any,
+        original: any,
         fieldName: string,
         schema: FieldSchema,
-    ): ValidationError[] {
-        const errors: ValidationError[] = [];
+        mode: ValidationMode,
+    ): { errors: ValidationError[]; value?: any } {
+        const fail = (message: string): { errors: ValidationError[] } => ({
+            errors: [
+                {
+                    field: fieldName,
+                    message,
+                    value: isPrivate(schema) ? REDACTED : original,
+                },
+            ],
+        });
 
-        // Required 체크
-        if (schema.required && (value === undefined || value === null || value === '')) {
-            errors.push({
-                field: fieldName,
-                message: `${fieldName} is required`,
-                value,
-            });
-            return errors;
+        if (original === undefined && schema.default !== undefined) {
+            // 객체·배열 기본값을 요청끼리 공유하지 않도록 복사한다.
+            return { errors: [], value: structuredClone(schema.default) };
+        }
+        if (original === undefined || original === null) {
+            return schema.required
+                ? fail(`${fieldName} is required`)
+                : { errors: [], value: original };
+        }
+        if (original === '') {
+            if (mode === 'response') return { errors: [], value: original };
+            if (schema.required) return fail(`${fieldName} is required`);
+            // 선택 필드의 빈 문자열은 "이 필드를 비운다" 는 값이다 — 단 빈 값이 있을 수 없는 필드는 거절한다.
+            return TYPES_REJECTING_EMPTY.has(schema.type) || schema.enum || schema.pattern
+                ? fail(`${fieldName} must not be empty`)
+                : { errors: [], value: original };
         }
 
-        // 값이 없고 required가 아니면 검증 통과
-        if (value === undefined || value === null || value === '') {
-            return errors;
-        }
-
-        // 타입 검증
+        // 타입 검증과 변환
+        let value = original;
         switch (schema.type) {
             case 'string':
-                if (typeof value !== 'string') {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be a string`,
-                        value,
-                    });
-                }
+                if (typeof value !== 'string') return fail(`${fieldName} must be a string`);
                 break;
-
-            case 'number': {
-                const numValue = typeof value === 'string' ? parseFloat(value) : value;
-                if (isNaN(numValue) || typeof numValue !== 'number') {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be a number`,
+            case 'number':
+                value = toNumber(value);
+                if (mode === 'request' && typeof original === 'number' && hasLostPrecision(value)) {
+                    value = undefined;
+                }
+                if (value === undefined) return fail(`${fieldName} must be a number`);
+                break;
+            case 'boolean':
+                value = toBoolean(value);
+                if (value === undefined) return fail(`${fieldName} must be a boolean`);
+                break;
+            case 'array':
+                if (!Array.isArray(value)) return fail(`${fieldName} must be an array`);
+                break;
+            case 'object': {
+                if (typeof value !== 'object' || Array.isArray(value)) {
+                    return fail(`${fieldName} must be an object`);
+                }
+                if (schema.properties) {
+                    const nested = this.validateFields(
                         value,
-                    });
-                } else {
-                    value = numValue; // 변환된 값으로 업데이트
+                        schema.properties,
+                        mode,
+                        `${fieldName}.`,
+                    );
+                    if (nested.errors.length > 0) {
+                        // 객체를 비공개로 표시했으면 안의 필드 값도 싣지 않는다.
+                        const hideValues =
+                            schema.sensitive === true || schema.confidential === true;
+                        return {
+                            errors: hideValues
+                                ? nested.errors.map((e) => ({ ...e, value: REDACTED }))
+                                : nested.errors,
+                        };
+                    }
+                    value = nested.data;
                 }
                 break;
             }
-
-            case 'boolean':
-                if (typeof value === 'string') {
-                    if (value.toLowerCase() === 'true') value = true;
-                    else if (value.toLowerCase() === 'false') value = false;
-                    else {
-                        errors.push({
-                            field: fieldName,
-                            message: `${fieldName} must be a boolean`,
-                            value,
-                        });
-                    }
-                } else if (typeof value !== 'boolean') {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be a boolean`,
-                        value,
-                    });
-                }
-                break;
-
-            case 'array':
-                if (!Array.isArray(value)) {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be an array`,
-                        value,
-                    });
-                }
-                break;
-
-            case 'object':
-                if (typeof value !== 'object' || Array.isArray(value)) {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be an object`,
-                        value,
-                    });
-                }
-                break;
-
             case 'email':
-                if (typeof value !== 'string' || !this.isValidEmail(value)) {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be a valid email`,
-                        value,
-                    });
+                if (
+                    typeof value !== 'string' ||
+                    value.length > MAX_EMAIL_LENGTH ||
+                    !EMAIL_REGEX.test(value)
+                ) {
+                    return fail(`${fieldName} must be a valid email`);
                 }
                 break;
-            case 'url':
-                if (typeof value !== 'string' || !this.isValidUrl(value)) {
-                    errors.push({
-                        field: fieldName,
-                        message: `${fieldName} must be a valid URL`,
-                        value,
-                    });
+            case 'uuid':
+                if (typeof value !== 'string' || !UUID_REGEX.test(value)) {
+                    return fail(`${fieldName} must be a valid UUID`);
                 }
                 break;
-
+            case 'url': {
+                const protocols =
+                    schema.protocols ?? (mode === 'request' ? DEFAULT_URL_PROTOCOLS : undefined);
+                if (!isValidUrl(value, protocols)) {
+                    return fail(`${fieldName} must be a valid URL`);
+                }
+                break;
+            }
             case 'file':
             case 'binary':
             case 'buffer':
-                // File types are typically handled at the middleware level (e.g., multer)
-                // Here we just ensure the value exists and is either a string (file path)
-                // or Buffer/File object
-                if (value !== undefined && value !== null) {
-                    const isValidFileType =
-                        typeof value === 'string' ||
-                        Buffer.isBuffer(value) ||
-                        (typeof value === 'object' &&
-                            value.constructor &&
-                            (value.constructor.name === 'File' ||
-                                value.constructor.name === 'Blob'));
-
-                    if (!isValidFileType) {
-                        errors.push({
-                            field: fieldName,
-                            message: `${fieldName} must be a valid file, buffer, or file path`,
-                            value,
-                        });
-                    }
+                // 파일은 보통 미들웨어(multer)가 다룬다. 여기서는 경로 문자열이나 Buffer/File 인지만 본다.
+                if (!isFileValue(value)) {
+                    return fail(`${fieldName} must be a valid file, buffer, or file path`);
                 }
                 break;
         }
 
         // 길이 검증 (string, array)
-        if ((typeof value === 'string' || Array.isArray(value)) && errors.length === 0) {
-            if (schema.min !== undefined && value.length < schema.min) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} must be at least ${schema.min} characters/items`,
-                    value,
-                });
+        if (typeof value === 'string' || Array.isArray(value)) {
+            const min = Math.max(schema.min ?? 0, schema.minLength ?? 0);
+            const max = Math.min(schema.max ?? Infinity, schema.maxLength ?? Infinity);
+            if (value.length < min) {
+                return fail(`${fieldName} must be at least ${min} characters/items`);
             }
-            if (schema.max !== undefined && value.length > schema.max) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} must be at most ${schema.max} characters/items`,
-                    value,
-                });
+            if (value.length > max) {
+                return fail(`${fieldName} must be at most ${max} characters/items`);
             }
         }
 
         // 숫자 범위 검증
-        if (typeof value === 'number' && errors.length === 0) {
+        if (typeof value === 'number') {
             if (schema.min !== undefined && value < schema.min) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} must be at least ${schema.min}`,
-                    value,
-                });
+                return fail(`${fieldName} must be at least ${schema.min}`);
             }
             if (schema.max !== undefined && value > schema.max) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} must be at most ${schema.max}`,
-                    value,
-                });
+                return fail(`${fieldName} must be at most ${schema.max}`);
             }
         }
 
-        // 패턴 검증
-        if (schema.pattern && typeof value === 'string' && errors.length === 0) {
-            if (!schema.pattern.test(value)) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} does not match required pattern`,
-                    value,
-                });
-            }
+        // 패턴 검증 — 변환 전 원래 값에. g/y 플래그의 상태를 매번 되돌린다.
+        if (schema.pattern && (typeof original === 'string' || typeof original === 'number')) {
+            schema.pattern.lastIndex = 0;
+            const matched = schema.pattern.test(String(original));
+            schema.pattern.lastIndex = 0;
+            if (!matched) return fail(`${fieldName} does not match required pattern`);
         }
 
         // Enum 검증
-        if (schema.enum && errors.length === 0) {
-            if (!schema.enum.includes(value)) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} must be one of: ${schema.enum.join(', ')}`,
-                    value,
-                });
+        const allowed = schema.enum;
+        if (allowed) {
+            const candidates: unknown[] = Array.isArray(value) ? value : [value];
+            if (!candidates.every((item) => allowed.includes(item))) {
+                return fail(`${fieldName} must be one of: ${allowed.join(', ')}`);
             }
         }
 
         // 커스텀 검증
-        if (schema.custom && errors.length === 0) {
+        if (schema.custom) {
             const customResult = schema.custom(value);
-            if (typeof customResult === 'string') {
-                errors.push({
-                    field: fieldName,
-                    message: customResult,
-                    value,
-                });
-            } else if (customResult === false) {
-                errors.push({
-                    field: fieldName,
-                    message: `${fieldName} failed custom validation`,
-                    value,
-                });
-            }
+            if (typeof customResult === 'string') return fail(customResult);
+            if (customResult === false) return fail(`${fieldName} failed custom validation`);
         }
 
-        return errors;
+        return { errors: [], value };
     }
 
-    private static isValidEmail(email: string): boolean {
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        return emailRegex.test(email);
-    }
-
-    private static isValidUrl(url: string): boolean {
-        try {
-            new URL(url);
-            return true;
-        } catch {
-            return false;
-        }
-    }
-
-    static validate(data: any, schema: Schema): ValidationResult {
+    /** 스키마에 선언한 필드만 검증해 모은다. 선언하지 않은 필드는 결과에 넣지 않고 알린다. */
+    private static validateFields(
+        data: any,
+        schema: Schema,
+        mode: ValidationMode,
+        prefix = '',
+    ): { errors: ValidationError[]; data: Record<string, any> } {
+        const source = data ?? {};
         const errors: ValidationError[] = [];
-        const validatedData: any = {};
+        const validated: Record<string, any> = {};
 
-        // 스키마에 정의된 필드들 검증
-        for (const [fieldName, fieldSchema] of Object.entries(schema)) {
-            const fieldErrors = this.validateField(data[fieldName], fieldName, fieldSchema);
-            errors.push(...fieldErrors);
-
-            // 에러가 없으면 검증된 데이터에 추가
-            if (fieldErrors.length === 0) {
-                if (data[fieldName] !== undefined) {
-                    validatedData[fieldName] = data[fieldName];
-                }
-            }
+        for (const [name, fieldSchema] of Object.entries(schema)) {
+            const raw = Object.prototype.hasOwnProperty.call(source, name)
+                ? source[name]
+                : undefined;
+            const result = this.validateField(raw, `${prefix}${name}`, fieldSchema, mode);
+            errors.push(...result.errors);
+            if (result.value !== undefined) validated[name] = result.value;
         }
 
-        // 스키마에 없는 추가 필드들 체크 (필터링)
-        const allowedFields = Object.keys(schema);
-        const extraFields = Object.keys(data || {}).filter((key) => !allowedFields.includes(key));
-
-        if (extraFields.length > 0) {
-            // 개발 환경에서만 로그 출력
-            if (process.env.NODE_ENV !== 'production') {
-                log.Debug(`Extra fields ignored: ${extraFields.join(', ')}`);
-            }
+        const extra = Object.keys(source).filter(
+            (key) => !Object.prototype.hasOwnProperty.call(schema, key),
+        );
+        if (extra.length > 0) {
+            const names = extra.map((key) => `${prefix}${key}`).join(', ');
+            // 응답에서 빠진 필드는 핸들러와 스키마가 어긋났다는 뜻이라 경고로 남긴다.
+            if (mode === 'response') log.Warn(`Response fields not in schema removed: ${names}`);
+            else if (process.env.NODE_ENV !== 'production')
+                log.Debug(`Extra fields ignored: ${names}`);
         }
 
-        return {
-            isValid: errors.length === 0,
-            errors,
-            data: errors.length === 0 ? validatedData : undefined,
-        };
+        return { errors, data: validated };
+    }
+
+    static validate(data: any, schema: Schema, mode: ValidationMode = 'request'): ValidationResult {
+        const result = this.validateFields(data, schema, mode);
+        const isValid = result.errors.length === 0;
+        return { isValid, errors: result.errors, data: isValid ? result.data : undefined };
     }
 
     static validateBody(data: any, schema: Schema): ValidationResult {

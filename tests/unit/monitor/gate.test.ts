@@ -1,4 +1,5 @@
-import { isLocalRequest } from '@core/lib/devtools/monitor/monitorSetup';
+import { isLocalRequest, isMonitorEnabled } from '@core/lib/devtools/monitor/monitorSetup';
+import { withEnv } from '@tests/_setup/env-fixture';
 
 /**
  * 보안 회귀: /__kusto/metrics 의 루프백 게이트는 req.ip(프록시 헤더 파생)가 아니라
@@ -27,5 +28,33 @@ describe('monitor isLocalRequest — 루프백 게이트(XFF 우회 방어)', ()
 
     it('소켓 주소가 없으면 거부', () => {
         expect(isLocalRequest({ socket: {} } as any)).toBe(false);
+    });
+
+    it.each([
+        'x-forwarded-for',
+        'x-forwarded-host',
+        'x-forwarded-proto',
+        'forwarded',
+        'via',
+        'x-real-ip',
+        'cf-connecting-ip',
+        'true-client-ip',
+    ])('같은 호스트의 프록시를 거친 요청(%s)은 루프백 소켓이라도 거부한다', (header) => {
+        const req = { socket: { remoteAddress: '127.0.0.1' }, headers: { [header]: 'x' } } as any;
+        expect(isLocalRequest(req)).toBe(false);
+    });
+});
+
+describe('monitor isMonitorEnabled', () => {
+    it.each([
+        ['development', true],
+        ['production', false],
+        ['staging', false],
+        ['test', false],
+        [undefined, false],
+    ])('NODE_ENV=%s → %s', async (nodeEnv, expected) => {
+        await withEnv({ NODE_ENV: nodeEnv }, () => {
+            expect(isMonitorEnabled()).toBe(expected);
+        });
     });
 });

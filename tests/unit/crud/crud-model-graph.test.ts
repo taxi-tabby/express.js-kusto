@@ -226,7 +226,7 @@ describe('자기 참조 관계와 scope', () => {
 
     describe('복합 외래 키의 일부만 보냈을 때의 외래 키 위반', () => {
         const violation = Object.assign(new Error('fk'), { code: 'P2003' });
-        /** 저장된 행은 `{ id: 1, tenant: 7 }`, 범위 안의 부모는 `{ tenant: 7, code: 5 }` 뿐인 모델 */
+        /** 저장된 행은 `{ id: 1, tenant: 7, parentCode: null }`, 범위 안의 부모는 `{ tenant: 7, code: 5 }` 뿐인 모델 */
         const areas = () =>
             new CrudRuntime(
                 'default',
@@ -234,7 +234,7 @@ describe('자기 참조 관계와 scope', () => {
                     area: {
                         findFirst: jest.fn(async ({ where }: any) => {
                             const target = where.AND?.[0];
-                            if (where.id === 1) return { id: 1, tenant: 7 };
+                            if (where.id === 1) return { id: 1, tenant: 7, parentCode: null };
                             return target?.tenant === 7 && target.code === 5 ? { id: 2 } : null;
                         }),
                     },
@@ -249,13 +249,31 @@ describe('자기 참조 관계와 scope', () => {
                 body: { data: { type: 'area', ...(id && { id }), attributes } },
             }) as any;
 
+        /** 트랜잭션 안에서 `row` 인 행의 저장이 외래 키 위반으로 실패했을 때 답할 오류 */
+        const failure = async (attributes: object, row: object) => {
+            const write = await prepareUpdate(areas(), request(attributes, '1'));
+            const tx = {
+                area: {
+                    findFirst: async () => row,
+                    update: async () => {
+                        throw violation;
+                    },
+                },
+            };
+            return write.explain(await write.execute(tx).catch((error) => error));
+        };
+
         it('update 는 나머지 키를 저장된 행에서 채워 판단한다', async () => {
-            const missing = await prepareUpdate(areas(), request({ parentCode: 9 }, '1'));
-            expect(await missing.explain(violation)).toMatchObject({ statusCode: 422 });
-            const other = await prepareUpdate(areas(), request({ parentCode: 5 }, '1'));
-            expect(await other.explain(violation)).toBe(violation);
-            const cleared = await prepareUpdate(areas(), request({ parentCode: null }, '1'));
-            expect(await cleared.explain(violation)).toBe(violation);
+            const row = { id: 1, tenant: 7 };
+            expect(await failure({ parentCode: 9 }, row)).toMatchObject({ statusCode: 422 });
+            expect(await failure({ parentCode: 5 }, row)).toBe(violation);
+            expect(await failure({ parentCode: null }, row)).toBe(violation);
+        });
+
+        it('atomic 의 앞선 작업이 바꾼 값으로 판단한다 (되돌려진 뒤의 값이 아니라)', async () => {
+            // 되돌려진 행에는 parentCode 가 없지만, 저장하던 때에는 앞선 작업이 9 로 바꿔 두었다.
+            const row = { id: 1, tenant: 8, parentCode: 9 };
+            expect(await failure({ tenant: 7 }, row)).toMatchObject({ statusCode: 422 });
         });
 
         it('create 에서 키를 다 알 수 없으면 원래 오류를 드러내지 않는다', async () => {

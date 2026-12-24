@@ -359,8 +359,8 @@ const unknownReference = (attribute: string): CrudClientError =>
 
 /**
  * 외래 키 위반(P2003)이 같은 모델의 없는 행 때문이면, 범위 밖의 행을 보냈을 때와 같은 오류로 바꾼다.
- * 다른 외래 키 때문이면 원래 오류를 둔다. 복합 키의 일부만 보냈으면 나머지는 저장된 행(`id`)의
- * 값이고, 그래도 다 알 수 없으면 원래 오류를 드러내지 않는 쪽을 택한다.
+ * 다른 외래 키 때문이면 원래 오류를 둔다. 복합 키의 일부만 보냈으면 나머지는 저장 직전 행
+ * (`before`)의 값이고, 그래도 다 알 수 없으면 원래 오류를 드러내지 않는 쪽을 택한다.
  */
 async function explainReference(
     rt: CrudRuntime,
@@ -368,16 +368,12 @@ async function explainReference(
     data: Record<string, any>,
     scope: Where | undefined,
     clientFields: ReadonlySet<string>,
-    id?: unknown,
+    before?: Record<string, any> | null,
 ): Promise<unknown> {
     if (error?.code !== 'P2003' || !scope) return error;
     for (const { keys, references, sent } of sentSelfReferences(rt, clientFields)) {
-        let row = data;
-        if (id !== undefined && keys.some((key) => data[key] === undefined)) {
-            const sentValues = Object.entries(data).filter(([, value]) => value !== undefined);
-            const stored = await rt.model.findFirst({ where: rt.whereId(id, scope) });
-            row = { ...stored, ...Object.fromEntries(sentValues) };
-        }
+        const valueOf = (key: string) => (data[key] === undefined ? before?.[key] : data[key]);
+        const row = Object.fromEntries(keys.map((key) => [key, valueOf(key)] as const));
         if (keys.some((key) => row[key] === null)) continue;
         if (keys.some((key) => row[key] === undefined)) return unknownReference(sent);
         const target = Object.fromEntries(
@@ -526,6 +522,7 @@ async function prepareUpdateData(
         }
     });
 
+    let before: Record<string, any> | null | undefined;
     return {
         needsTransaction: tasks.length > 0 || scope !== undefined,
         async execute(tx) {
@@ -533,6 +530,13 @@ async function prepareUpdateData(
                 await assertTargetsInScope(rt, tx, name, write, scope);
             }
             for (const task of tasks) await task(tx);
+            // 실패를 설명할 때는 트랜잭션이 (`/atomic` 의 앞선 작업까지) 되돌려져 있어 지금 읽어 둔다.
+            const partial = sentSelfReferences(rt, clientFields).some(({ keys }) =>
+                keys.some((key) => data[key] === undefined),
+            );
+            if (scope && partial) {
+                before = await tx[rt.modelName].findFirst({ where: rt.whereId(id, scope) });
+            }
             const row = await tx[rt.modelName].update({
                 where: rt.whereId(id, scope, rt.aliveCondition),
                 data,
@@ -543,7 +547,7 @@ async function prepareUpdateData(
         },
         explain: async (error) =>
             rt.explainMiss(
-                await explainReference(rt, error, data, scope, clientFields, id),
+                await explainReference(rt, error, data, scope, clientFields, before),
                 id,
                 scope,
             ),

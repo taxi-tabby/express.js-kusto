@@ -401,26 +401,37 @@ export class CrudRuntime {
         );
     }
 
+    /** id 를 글자로 견줄 때 쓰는 표기. UUID 컬럼은 대소문자를 가리지 않는다. */
+    idText(id: unknown): string {
+        const isUuid = this.graph.field(this.modelName, this.primaryKey)?.nativeType === 'Uuid';
+        return isUuid ? String(id).toLowerCase() : String(id);
+    }
+
     /**
      * before 훅을 부르기 전에, 요청자가 손댈 수 없는 행이면 거부한다 — 훅이 파일 삭제나 외부 호출을
      * 할 수 있다. 저장은 같은 조건을 다시 걸므로 이 검사와 저장 사이의 변화도 안전하다.
      *
-     * `/atomic` 은 없는 행도 범위 밖의 행도 여기서 거부하지 않는다. 앞선 작업이 만들 행일 수 있고, 하나만
-     * 거부하면 뒤따르는 오류와의 순서로 존재가 드러난다. 저장할 때 둘 다 404 다.
+     * `/atomic` 은 없는 행도 범위 밖의 행도 여기서 거부하지 않는다. 둘 다 훅을 건너뛰고 저장할 때 404 다.
+     * 앞선 작업이 만드는 행이면 훅을 부른다. 그 id 가 이미 있으면 만드는 작업이 어차피 실패하므로 부르지 않는다.
      *
-     * @returns before 훅을 불러도 되는가 (`/atomic` 에서 범위 밖의 행이면 false)
+     * @param created `/atomic` 의 앞선 작업들이 만드는 id. 개별 라우트면 undefined.
+     * @returns before 훅을 불러도 되는가. false 인데 훅이 있다면 저장할 때 404 로 끝내야 한다.
      */
     async assertReachable(
         id: unknown,
         scope: Where | undefined,
         wanted: 'alive' | 'deleted',
-        inBatch = false,
+        created?: ReadonlySet<string>,
     ): Promise<boolean> {
         const field = this.softDeleteField;
         if (!scope && !field) return true;
         const row = await this.model.findFirst({ where: this.whereId(id, scope) });
-        if (!row && !inBatch) throw this.notFound();
-        if (!row) return !(await this.model.findFirst({ where: this.whereId(id) }));
+        if (!row && !created) throw this.notFound();
+        if (!row) {
+            if (!scope) return true;
+            if (!created?.has(this.idText(id))) return false;
+            return !(await this.model.findFirst({ where: this.whereId(id) }));
+        }
         if (!field) return true;
         if (wanted === 'alive' && row[field]) throw this.deleted();
         if (wanted === 'deleted' && !row[field]) throw this.alreadyActive();

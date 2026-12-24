@@ -166,14 +166,15 @@ function prepare(
     rt: CrudRuntime,
     req: Request,
     operation: AtomicOperation,
+    created: ReadonlySet<string>,
 ): Promise<PreparedWrite> {
     if (operation.relation) {
         const { name, change } = operation.relation;
-        return prepareRelationChange(rt, req, name, change, true);
+        return prepareRelationChange(rt, req, name, change, created);
     }
-    if (operation.action === 'create') return prepareCreate(rt, req, undefined, true);
-    if (operation.action === 'update') return prepareUpdate(rt, req, undefined, true);
-    return prepareDestroy(rt, req, true);
+    if (operation.action === 'create') return prepareCreate(rt, req, undefined, created);
+    if (operation.action === 'update') return prepareUpdate(rt, req, undefined, created);
+    return prepareDestroy(rt, req, created);
 }
 
 /**
@@ -226,16 +227,17 @@ export function atomicHandler(
 
             const prepared: { write: PreparedWrite; req: Request; operation: AtomicOperation }[] =
                 [];
+            const created = new Set<string>();
             for (const [index, operation] of operations.entries()) {
                 current = index;
                 const scoped = requestFor(rt, req, operation);
                 const middlewares = rt.options.middleware?.[operation.action] ?? [];
                 if (!(await passMiddlewares(ctx, middlewares, scoped, res))) return;
-                prepared.push({
-                    write: await prepare(rt, scoped, operation),
-                    req: scoped,
-                    operation,
-                });
+                const write = await prepare(rt, scoped, operation, created);
+                const { createdId } = write;
+                if (createdId !== undefined && createdId !== null)
+                    created.add(rt.idText(createdId));
+                prepared.push({ write, req: scoped, operation });
             }
 
             const stored: any[] = [];

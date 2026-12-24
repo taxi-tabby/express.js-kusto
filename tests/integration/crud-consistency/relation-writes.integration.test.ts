@@ -360,6 +360,115 @@ describe('CRUD 관계 쓰기 (통합)', () => {
             expect(hidden).toBe(missing);
         });
 
+        it('atomic 의 before 훅이 거부해도 같은 답을 한다', async () => {
+            const refuse = () => {
+                throw new Error('refused');
+            };
+            const hooks = { beforeUpdate: refuse, beforeDestroy: refuse };
+            for (const item of [
+                (id: string) => ({ op: 'remove', ref: { type: 'comment', id } }),
+                (id: string) => ({ op: 'update', data: { type: 'comment', id, attributes: {} } }),
+            ]) {
+                const run = (t: any, id: string) =>
+                    send(t, 'post', '/rows/atomic', { 'atomic:operations': [item(id)] });
+                const [hidden, missing] = await answers(run, { ...inU1, hooks });
+                expect(hidden).toBe(missing);
+                expect(hidden).toContain('404');
+            }
+        });
+
+        it('atomic 의 앞선 작업이 만드는 행에는 before 훅을 부른다', async () => {
+            const beforeUpdate = jest.fn((data: any) => ({ ...data, body: 'hooked' }));
+            const beforeCreate = (data: any) => ({ ...data, slug: 'made' });
+            const target = app('Comment', { ...inU1, hooks: { beforeCreate, beforeUpdate } });
+            const attributes = { ...base, authorId: 'u1' };
+            const res = await send(target, 'post', '/rows/atomic', {
+                'atomic:operations': [
+                    { op: 'add', data: { type: 'comment', attributes } },
+                    { op: 'update', data: { type: 'comment', id: 'made', attributes: {} } },
+                ],
+            });
+            expect(res.status).toBe(200);
+            const made = await fixture.prisma.comment.findUnique({ where: { slug: 'made' } });
+            expect(made.body).toBe('hooked');
+        });
+
+        it('atomic 의 앞선 작업이 관계로 id 를 정한 행도 이어서 고친다', async () => {
+            const beforeUpdate = jest.fn((data: any) => data);
+            const scope = () => ({ label: { not: 'hidden' } });
+            for (const hooks of [undefined, { beforeUpdate }]) {
+                await fixture.prisma.badge.deleteMany();
+                const target = app('Badge', { primaryKey: 'userId', scope, hooks });
+                const add = {
+                    type: 'badge',
+                    attributes: { label: 'a' },
+                    relationships: { user: ref('user', 'u1') },
+                };
+                const change = { type: 'badge', id: 'u1', attributes: { label: 'b' } };
+                const res = await send(target, 'post', '/rows/atomic', {
+                    'atomic:operations': [
+                        { op: 'add', data: add },
+                        { op: 'update', data: change },
+                    ],
+                });
+                expect(res.status).toBe(200);
+                expect((await fixture.prisma.badge.findMany())[0].label).toBe('b');
+            }
+            expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([{}, { softDelete: { enabled: true, field: 'hiddenAt' } }])(
+            '요청이 보이게 만든 자식은 목록에 없어도 떼어내지 않는다 (%j)',
+            async (options) => {
+                const { comment } = fixture.prisma;
+                const reply = { ...base, replyToId: 'root' };
+                await comment.create({ data: { id: 'theirs', authorId: 'u2', ...reply } });
+                const target = app('Comment', {
+                    ...options,
+                    scope: () => ({ OR: [{ authorId: 'u1' }, { replyTo: { is: { rank: 9 } } }] }),
+                });
+                const replies = refs('comment');
+                const res = await update(target, 'comment', 'root', { rank: 9 }, { replies });
+                expect(res.status).toBe(200);
+                const find = (id: string) => comment.findUnique({ where: { id } });
+                expect(await find('theirs')).toMatchObject({ replyToId: 'root', hiddenAt: null });
+                const mine = await find('n');
+                expect(mine.replyToId === null || mine.hiddenAt !== null).toBe(true);
+            },
+        );
+
+        it('저장하는 사이 범위를 벗어난 행을 되가져오지 못한다', async () => {
+            const { ledger } = fixture.prisma;
+            await ledger.create({ data: { id: 1n, owner: 'a' } });
+            await ledger.create({ data: { id: 2n, owner: 'a', parentId: 1n } });
+            // prismaManager 를 가짜로 바꾼 뒤에 불러와야 스키마를 읽는다.
+            const { CrudRuntime } = require('@lib/crud/crudRuntime');
+            const { prepareUpdate } = require('@lib/crud/crudWrites');
+            const rt = new CrudRuntime('default', fixture.prisma, 'Ledger', {
+                scope: () => ({ owner: 'a' }),
+            });
+            const data = {
+                type: 'ledger',
+                id: '1',
+                attributes: { owner: 'a' },
+                relationships: { children: { data: [] } },
+            };
+            const req = { params: { id: '1' }, query: {}, body: { data } } as any;
+            const write = await prepareUpdate(rt, req);
+            // 트랜잭션이 이 행을 확인한 바로 뒤에 다른 요청이 소유자를 바꾼 것을 흉내 낸다.
+            const findFirst = async (query: any) => {
+                const row = await ledger.findFirst(query);
+                await ledger.update({ where: { id: 1n }, data: { owner: 'b' } });
+                return row;
+            };
+            const model = new Proxy(ledger, {
+                get: (target, key) => (key === 'findFirst' ? findFirst : target[key]),
+            });
+            const saved = write.execute({ Ledger: model, ledger: model });
+            await expect(saved).rejects.toMatchObject({ code: 'P2025' });
+            expect((await ledger.findUnique({ where: { id: 1n } })).owner).toBe('b');
+        });
+
         it('외래 키 속성과 다른 오류가 겹쳐도 같은 답을 한다', async () => {
             const data = (id: string) => ({
                 type: 'comment',
@@ -408,6 +517,7 @@ describe('CRUD 관계 쓰기 (통합)', () => {
                 const { comment } = fixture.prisma;
                 await comment.update({ where: { id: 'secret' }, data: { replyToId: 'root' } });
                 const target = app('Comment', {
+                    hooks: { beforeUpdate: (data: any) => data, beforeDestroy: () => undefined },
                     scope: () => ({
                         OR: [{ authorId: 'u1' }, { replyTo: { is: { body: 'open' } } }],
                     }),

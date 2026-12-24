@@ -134,7 +134,8 @@ describe('validateHandlerImplementation — 선언한 상태 코드의 구현 �
                 const res: any = { status: () => res, json: (value: unknown) => (body = value) };
                 (middleware as any)({}, res);
                 expect(JSON.stringify(body)).toContain('"success":false');
-                expect(JSON.stringify(body)).not.toMatch(/route\.ts|409/);
+                // 본문 전체를 뒤지면 timestamp 의 밀리초(409)에 걸린다.
+                expect((body as any).error).toEqual({ message: 'Internal server error' });
             } finally {
                 process.env.NODE_ENV = savedEnv;
             }

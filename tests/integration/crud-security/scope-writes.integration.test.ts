@@ -214,6 +214,41 @@ describe('CRUD scope 와 쓰기 결과 (통합)', () => {
             },
         );
 
+        it.each(['post', 'patch', 'delete'] as const)(
+            '없는 행과 범위 밖의 행을 구별할 수 없다 (%s)',
+            async (method) => {
+                const url = '/comments/mine/relationships/replies';
+                const answer = async (id: string) => {
+                    const res = await send(comments(), method, url, {
+                        data: [{ type: 'comment', id }],
+                    });
+                    return { status: res.status, errors: res.body.errors };
+                };
+                expect(await answer('nope')).toMatchObject({ status: 422 });
+                expect((await answer('nope')).errors[0].detail).toBe(
+                    (await answer('theirs')).errors[0].detail,
+                );
+            },
+        );
+
+        it('atomic 의 앞선 작업이 만든 행은 이을 수 있고, 같은 행을 두 번 적어도 된다', async () => {
+            const { prisma } = fixture;
+            const attributes = { id: 'cx', body: 'x', postId: 'p1', authorId: 'u1' };
+            const ref = { type: 'comment', id: 'cx' };
+            const res = await send(comments(), 'post', '/comments/atomic', {
+                'atomic:operations': [
+                    { op: 'add', data: { type: 'comment', attributes } },
+                    {
+                        op: 'add',
+                        ref: { type: 'comment', id: 'mine', relationship: 'replies' },
+                        data: [ref, ref],
+                    },
+                ],
+            });
+            expect(res.status).toBe(200);
+            expect(await prisma.comment.count({ where: { replyToId: 'mine' } })).toBe(3);
+        });
+
         it('soft delete 로 목록을 바꿔도 범위 밖의 행에는 삭제 표시를 하지 않는다', async () => {
             const options = { softDelete: { enabled: true, field: 'hiddenAt' } };
             const res = await send(comments(options), 'patch', '/comments/mine', {

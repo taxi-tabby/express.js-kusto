@@ -526,44 +526,6 @@ const notListed = (rt: CrudRuntime, modelName: string, key: string, ids: unknown
         ? { OR: [{ [key]: null }, { [key]: { notIn: ids } }] }
         : { [key]: { notIn: ids } };
 
-/** 한 번에 고칠 행 수. DB 마다 문장 하나에 담을 수 있는 값의 수가 다르다. */
-const UPDATE_BATCH = 200;
-
-/**
- * `where` 에 지금 맞는 행을 고르고, 그 행들을 고칠 함수를 돌려준다. `scope` 는 요청을 처리하기 전의
- * 값으로 판단해야 한다: 이 요청이 저장하는 값 때문에 비로소 보이게 된 행은 요청자가 뺀 것이 아니다.
- */
-async function chooseRows(
-    rt: CrudRuntime,
-    tx: any,
-    modelName: string,
-    where: Where,
-    scope: Where | undefined,
-): Promise<(data: Record<string, any>) => Promise<void>> {
-    const model = tx[modelName];
-    if (!scope) {
-        return async (data) => {
-            await model.updateMany({ where, data });
-        };
-    }
-    // `primaryKey` 옵션의 필드는 비어 있을 수 있으므로 되도록 스키마의 키로 가리킨다.
-    const schemaKeys = rt.graph.primaryKeys(modelName);
-    const keys = schemaKeys.length > 0 ? schemaKeys : [rt.primaryKey];
-    const [key = rt.primaryKey] = keys;
-    const rows: any[] = await model.findMany({
-        where: { AND: [where, scope] },
-        select: Object.fromEntries(keys.map((name) => [name, true] as const)),
-    });
-    return async (data) => {
-        for (let start = 0; start < rows.length; start += UPDATE_BATCH) {
-            const batch = rows.slice(start, start + UPDATE_BATCH);
-            const chosen =
-                keys.length === 1 ? { [key]: { in: batch.map((row) => row[key]) } } : { OR: batch };
-            await model.updateMany({ where: chosen, data });
-        }
-    };
-}
-
 /** 관계 하나를 Prisma 의 `set`·`disconnect` 대신 엔진이 떼어낸다. `value` 는 이어서 저장할 조각이다. */
 interface Detach {
     task: Task;
@@ -604,16 +566,15 @@ function detachChildren(
         value.disconnect === true
             ? []
             : [value.disconnect ? { [key]: { in: targets } } : notListed(rt, type, key, targets)];
-    const where = { [opposite.name]: { is: rt.whereId(id) }, AND: chosen };
+    const where = {
+        [opposite.name]: { is: rt.whereId(id) },
+        AND: [...chosen, ...(within ? [within] : [])],
+    };
     return {
         async task(tx) {
             if (Object.keys(cleared).length > 0) {
-                const change = await chooseRows(rt, tx, type, where, within);
-                return () => change(cleared);
-            }
-            if (
-                (await tx[type].count({ where: { AND: [where, ...(within ? [within] : [])] } })) > 0
-            ) {
+                await tx[type].updateMany({ where, data: cleared });
+            } else if ((await tx[type].count({ where })) > 0) {
                 throw new CrudClientError(
                     `Relationship "${name}" cannot be removed because the related resource requires it`,
                     422,
@@ -621,7 +582,6 @@ function detachChildren(
                     { pointer: `/data/relationships/${name}` },
                 );
             }
-            return undefined;
         },
         value: replacedWith ? { connect: value.set } : value.connect ? value : undefined,
     };
@@ -634,7 +594,7 @@ const hasUnseenRows = (rt: CrudRuntime, modelName: string, scope: Where | undefi
 
 /**
  * 같은 모델의 다대다 목록을 바꾸는 Prisma 조각. `set` 은 요청에 없는 행을 모두 떼어내므로, 저장과 같은
- * 트랜잭션에서 볼 수 있는 행만 읽어 떼어낸다. 뺄 행은 DB 가 고른다 —
+ * 트랜잭션에서 볼 수 있는 행만 읽어 떼어내고, 떼어낼 때도 `scope` 를 다시 건다. 뺄 행은 DB 가 고른다 —
  * 파서가 만든 값과 드라이버가 준 값은 같은 키라도 타입이나 표기가 다를 수 있다.
  */
 async function replaceVisible(
@@ -656,7 +616,7 @@ async function replaceVisible(
     });
     return {
         connect: ids.map((item) => ({ [primaryKey]: item })),
-        disconnect: (row?.[name] ?? []).map((item: any) => ({ [key]: item[key] })),
+        disconnect: (row?.[name] ?? []).map((item: any) => ({ [key]: item[key], AND: [scope] })),
     };
 }
 
@@ -833,11 +793,7 @@ function assertLinkable(
     }
 }
 
-/**
- * 관계를 떼어내는 일. 이 행의 값을 저장하기 전에 불러 대상을 고르고, 돌려준 함수를 저장한 뒤에 불러
- * 실제로 떼어낸다. 먼저 떼어내면 그 관계에 건 `scope` 에서 이 행이 잠시 빠질 수 있다.
- */
-type Task = (tx: any) => Promise<(() => Promise<void>) | undefined>;
+type Task = (tx: any) => Promise<void>;
 
 /**
  * 목록 교체를 소프트 삭제로 바꾼다: 빠진 자식은 삭제 표시를 하고, 다시 들어온 자식은 되살린다.
@@ -860,33 +816,30 @@ function softReplace(
     const dropped = notListed(rt, relation.type, childKey, ids);
 
     return async (tx) => {
-        const { type } = relation;
         let parent = id;
         if (foreignKey.references !== rt.primaryKey) {
             const row = await tx[modelName].findFirst({ where: { [rt.primaryKey]: id } });
             parent = row?.[foreignKey.references];
-            if (parent === undefined || parent === null) return undefined;
+            if (parent === undefined || parent === null) return;
         }
-        const children = { [foreignKey.field]: parent };
-        const listed = { [childKey]: { in: ids } };
-        const remove = await chooseRows(
-            rt,
-            tx,
-            type,
-            { ...children, [field]: null, AND: [dropped] },
-            within,
-        );
-        const restore = await chooseRows(
-            rt,
-            tx,
-            type,
-            { ...children, [field]: { not: null }, AND: [listed] },
-            within,
-        );
-        return async () => {
-            await remove({ [field]: new Date() });
-            await restore({ [field]: null });
-        };
+        const children = tx[relation.type];
+        await children.updateMany({
+            where: {
+                [foreignKey.field]: parent,
+                [field]: null,
+                AND: [dropped, ...(within ? [within] : [])],
+            },
+            data: { [field]: new Date() },
+        });
+        await children.updateMany({
+            where: {
+                [foreignKey.field]: parent,
+                [field]: { not: null },
+                [childKey]: { in: ids },
+                ...(within && { AND: [within] }),
+            },
+            data: { [field]: null },
+        });
     };
 }
 
@@ -939,6 +892,24 @@ const linkagesOf = (relationships: Record<string, any> | null | undefined) =>
         return relationship.data === undefined ? [] : [[name, relationship.data] as const];
     });
 
+/**
+ * 관계를 떼어낸 뒤에 이 행을 저장할 조건. 떼어내면 그 관계에 건 `scope` 에서 이 행이 잠시 빠질 수 있으므로,
+ * 이 트랜잭션이 `scope` 안에서 읽은 값(`before`) 그대로인 행도 받는다. 조건 없이 저장하면 그 사이 다른
+ * 요청이 범위 밖으로 옮긴 행을 클라이언트의 값으로 되가져오게 된다.
+ */
+function scopeOrUnchanged(rt: CrudRuntime, scope: Where, before: Record<string, any>): Where {
+    const comparable = [...(rt.graph.fields(rt.modelName) ?? [])].filter(
+        ([, { kind, isList, type }]) =>
+            (kind === 'scalar' || kind === 'enum') &&
+            !isList &&
+            type !== 'Json' &&
+            type !== 'Bytes',
+    );
+    if (comparable.some(([name]) => before[name] === undefined)) return scope;
+    const unchanged = Object.fromEntries(comparable.map(([name]) => [name, before[name]] as const));
+    return { OR: [scope, unchanged] };
+}
+
 /** 관계 변경이 섞인 update 를 준비한다. 리소스 수정과 관계 라우트가 함께 쓴다. */
 async function prepareUpdateData(
     rt: CrudRuntime,
@@ -972,11 +943,6 @@ async function prepareUpdateData(
     const engineWrites = untouched(writes, data);
 
     const tasks: Task[] = [];
-    // 떼어낸 뒤에 저장할 필드
-    const deferred = new Set([rt.primaryKey]);
-    rt.graph.fields(rt.modelName)?.forEach((_field, name) => {
-        if (ownedKeys(rt, name).includes(rt.primaryKey)) deferred.add(name);
-    });
     writes.forEach((write, name) => {
         // 훅이 이 관계를 바꿨거나 뺐다면 훅의 뜻을 따른다.
         if (data[name] !== write.value) return;
@@ -986,20 +952,16 @@ async function prepareUpdateData(
         const softTask = ids && softReplace(rt, id, name, ids, within);
         if (softTask) {
             tasks.push(softTask);
-            deferred.add(name);
             data = { ...data, [name]: { connect: write.value.set } };
             return;
         }
         const detach = detachChildren(rt, id, name, write, scope);
         if (detach) {
             tasks.push(detach.task);
-            deferred.add(name);
             data = { ...data, [name]: detach.value };
         } else if (ids && hasUnseenRows(rt, target, scope)) {
-            deferred.add(name);
             tasks.push(async (tx) => {
                 data = { ...data, [name]: await replaceVisible(rt, tx, id, name, ids, within) };
-                return undefined;
             });
         }
     });
@@ -1021,29 +983,23 @@ async function prepareUpdateData(
                 await assertTargetsInScope(rt, tx, name, write, scope, id);
             }
             for (const [name, write] of engineWrites) await assertSameKey(rt, tx, name, write, id);
+            for (const task of tasks) await task(tx);
             data = await unifyForeignKeys(rt, tx, data, writes, attributes, id);
             if (scope) {
                 references = sentSelfReferences(rt, data, sent, before);
                 await assertReferencesInScope(rt, tx, data, references, scope, before);
             }
-            const save = (where: Where, fields: Record<string, any>): Promise<any> =>
-                tx[rt.modelName].update({ where, data: fields, ...(include && { include }) });
-            const pick = (isDeferred: boolean) =>
-                Object.fromEntries(
-                    Object.entries(data).filter(([name]) => deferred.has(name) === isDeferred),
-                );
-            const where = rt.whereId(id, scope, rt.aliveCondition);
-            let row: any;
-            if (tasks.length === 0) {
-                row = await save(where, data);
-            } else {
-                // 이 행의 값은 scope 를 건 문장으로 저장하고, 관계만 그 뒤에 바꾼다 ({@link Task}).
-                const detaching: Awaited<ReturnType<Task>>[] = [];
-                for (const task of tasks) detaching.push(await task(tx));
-                await save(where, pick(false));
-                for (const detach of detaching) await detach?.();
-                row = await save(rt.whereId(id), pick(true));
-            }
+            const row = await tx[rt.modelName].update({
+                where: rt.whereId(
+                    id,
+                    scope && before && tasks.length > 0
+                        ? scopeOrUnchanged(rt, scope, before)
+                        : scope,
+                    rt.aliveCondition,
+                ),
+                data,
+                ...(include && { include }),
+            });
             assertLinkable(rt, row, engineWrites);
             if (scope) await assertStoredInScope(rt, tx, row, scope, references);
             return row;
@@ -1087,7 +1043,7 @@ async function linkedKey(rt: CrudRuntime, data: Record<string, any>): Promise<un
         const { type = '', relation } = rt.graph.relation(rt.modelName, name) ?? {};
         const position = relation?.fields.indexOf(rt.primaryKey) ?? -1;
         if (position < 0 || !isObject(value?.connect)) continue;
-        const target = await rt.client[type].findFirst({ where: value.connect });
+        const target = await rt.client[type].findUnique({ where: value.connect });
         return target?.[relation?.references[position] ?? ''];
     }
     return undefined;
@@ -1147,7 +1103,7 @@ export async function prepareCreate(
 
     let references: SelfReference[] = [];
     return {
-        createdId: data[primaryKey] ?? (await linkedKey(rt, data)),
+        createdId: created && (data[primaryKey] ?? (await linkedKey(rt, data))),
         needsTransaction:
             scope !== undefined ||
             needsForeignKeys(rt, data, writes) ||

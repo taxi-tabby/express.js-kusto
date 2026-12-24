@@ -282,6 +282,21 @@ describe('CRUD 관계 쓰기 (통합)', () => {
         expect((await ledger.findMany({ where: { parentId: 1n } })).length).toBe(1);
     });
 
+    it('훅이 복합 고유 키로 이어도 만들 수 있다', async () => {
+        await fixture.prisma.draftVersion.create({ data: { id: 'v', draftId: 'd1', no: 1 } });
+        const connect = { draftId_no: { draftId: 'd1', no: 1 } };
+        const beforeCreate = ({ id: _id, ...data }: any) => ({ ...data, current: { connect } });
+        const target = app('Draft', { hooks: { beforeCreate } });
+        const draft = { type: 'draft', attributes: {} };
+        expect((await send(target, 'post', '/rows', { data: draft })).status).toBe(201);
+        await fixture.prisma.draft.deleteMany();
+        const operations = [{ op: 'add', data: draft }];
+        const batch = await send(target, 'post', '/rows/atomic', {
+            'atomic:operations': operations,
+        });
+        expect(batch.status).toBe(200);
+    });
+
     describe('scope 밖의 행과 없는 행', () => {
         const inU1 = { primaryKey: 'slug', scope: () => ({ authorId: 'u1' }) };
         const base = { body: 'x', postId: 'p1' };
@@ -437,6 +452,21 @@ describe('CRUD 관계 쓰기 (통합)', () => {
             },
         );
 
+        it('참조되는 열을 함께 바꿔도 뺀 자식을 소프트 삭제한다', async () => {
+            const { comment } = fixture.prisma;
+            const softDelete = { enabled: true, field: 'hiddenAt' };
+            for (const options of [inU1, { primaryKey: 'slug' }]) {
+                await comment.update({ where: { id: 'n' }, data: { hiddenAt: null } });
+                const target = app('Comment', { ...options, softDelete });
+                const row = await comment.findUnique({ where: { slug: 'root' } });
+                const attributes = { id: `${row.id}-new` };
+                const replies = refs('comment');
+                const res = await update(target, 'comment', 'root', attributes, { replies });
+                expect(res.status).toBe(200);
+                expect((await comment.findUnique({ where: { id: 'n' } })).hiddenAt).not.toBeNull();
+            }
+        });
+
         it('저장하는 사이 범위를 벗어난 행을 되가져오지 못한다', async () => {
             const { ledger } = fixture.prisma;
             await ledger.create({ data: { id: 1n, owner: 'a' } });
@@ -468,6 +498,36 @@ describe('CRUD 관계 쓰기 (통합)', () => {
             await expect(saved).rejects.toMatchObject({ code: 'P2025' });
             expect((await ledger.findUnique({ where: { id: 1n } })).owner).toBe('b');
         });
+
+        it.each([{}, { softDelete: { enabled: true, field: 'hiddenAt' } }])(
+            '저장하는 사이 다른 부모로 옮겨진 자식은 건드리지 않는다 (%j)',
+            async (options) => {
+                const { comment } = fixture.prisma;
+                const { CrudRuntime } = require('@lib/crud/crudRuntime');
+                const { prepareUpdate } = require('@lib/crud/crudWrites');
+                const rt = new CrudRuntime('default', fixture.prisma, 'Comment', {
+                    ...options,
+                    scope: () => ({ authorId: 'u1' }),
+                });
+                const relationships = { replies: { data: [] } };
+                const data = { type: 'comment', id: 'root', relationships };
+                const req = { params: { id: 'root' }, query: {}, body: { data } } as any;
+                const write = await prepareUpdate(rt, req);
+                // 떼어내는 문장 바로 앞에 다른 요청이 끼어든 것을 흉내 낸다.
+                const updateMany = async (query: any) => {
+                    await comment.update({ where: { id: 'n' }, data: { replyToId: 'secret' } });
+                    return comment.updateMany(query);
+                };
+                const model = new Proxy(comment, {
+                    get: (target, key) => (key === 'updateMany' ? updateMany : target[key]),
+                });
+                await write.execute({ Comment: model, comment: model });
+                expect(await comment.findUnique({ where: { id: 'n' } })).toMatchObject({
+                    replyToId: 'secret',
+                    hiddenAt: null,
+                });
+            },
+        );
 
         it('외래 키 속성과 다른 오류가 겹쳐도 같은 답을 한다', async () => {
             const data = (id: string) => ({

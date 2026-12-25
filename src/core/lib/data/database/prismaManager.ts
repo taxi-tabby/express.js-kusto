@@ -320,7 +320,7 @@ export class PrismaManager {
 
                     if (!fs.existsSync(clientIndexPath)) {
                         throw new Error(
-                            `Prisma client index.js not found at: ${clientIndexPath}. Please run 'npx prisma generate --schema=${path.join(folderPath, 'schema.prisma')}'`,
+                            `Prisma client index.js not found at: ${clientIndexPath}. Run 'npm run db -- generate --all'`,
                         );
                     }
 

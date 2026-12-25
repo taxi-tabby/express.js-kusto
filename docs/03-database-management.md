@@ -206,7 +206,21 @@ datasource db {
 | `datasource.provider` | `"postgresql"` 등 | Prisma 지원 내에서 자율 | 데이터베이스 타입 (자동 감지됨) |
 | `datasource.url` | 생략 | ❌ 적지 않음 | Prisma 7 은 스키마의 `url` 을 거부한다. 폴더명 컨벤션이 적용된다 |
 
-> **⚠️ 중요**: `generator` 설정은 프레임워크 동작을 위해 반드시 유지해야 합니다. `datasource.provider`는 자동 감지되어 적절한 드라이버 어댑터가 로드됩니다. PostgreSQL 어댑터는 기본 포함이고, MySQL(`@prisma/adapter-mariadb`)과 SQLite(`@prisma/adapter-better-sqlite3`)는 직접 설치해야 합니다.
+> **⚠️ 중요**: `generator` 설정은 프레임워크 동작을 위해 반드시 유지해야 합니다. `datasource.provider`는 자동 감지되어 적절한 드라이버 어댑터가 로드됩니다. PostgreSQL 어댑터는 기본 포함이고, MySQL(`@prisma/adapter-mariadb@7`)과 SQLite(`@prisma/adapter-better-sqlite3@7`)는 직접 설치해야 합니다.
+
+### Prisma 는 7 을 씁니다
+
+Prisma 8 은 7 의 다음 버전이 아니라 새로 만든 ORM 입니다. `PrismaClient` 와 `findMany` 같은 쿼리, `prisma generate` 가 없어 이 프레임워크에서 동작하지 않습니다. Prisma 7 은 2028년 6월 22일까지 버그와 보안 수정을 받습니다.
+
+- `npm install prisma` 처럼 버전을 적지 않으면 8 이 설치됩니다. `prisma@7`, `@prisma/client@7` 로 적으세요.
+- `npm audit fix --force` 는 Prisma 를 8 로 바꿉니다. `effect` 와 `mysql2` 경고는 `package.json` 에 다음을 넣고 `npm install` 하면 없어집니다. 새 템플릿에는 들어 있습니다.
+
+```json
+"overrides": {
+    "@prisma/config": { "effect": "^3.22.1" },
+    "prisma": { "mysql2": "^3.24.7" }
+}
+```
 >
 > 두 어댑터는 그 DB 를 쓰는 프로젝트에만 필요합니다. 설치하지 않아도 타입 검사와 빌드는 통과하고, 해당 provider 의 DB 가 있으면 부팅할 때 설치 명령을 로그로 알려 줍니다. 번들에 포함되지 않고 실행할 때 `node_modules` 에서 읽으므로 `dependencies` 에 설치하세요.
 

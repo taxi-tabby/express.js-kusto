@@ -59,9 +59,17 @@ function resolvePackageBin(packageName: string): string {
     const manifestPath = require.resolve(`${packageName}/package.json`, {
         paths: [process.cwd(), __dirname],
     });
-    const { bin } = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    const { bin, version } = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
         bin: string | Record<string, string>;
+        version?: string;
     };
+    // Prisma 8 은 PrismaClient 와 `prisma generate` 가 없는 다른 ORM 이다.
+    if (packageName === 'prisma' && parseInt(version ?? '', 10) >= 8) {
+        throw new Error(
+            `Prisma ${version} is not supported. Prisma 8 has no PrismaClient; install version 7: ` +
+                'npm install -D prisma@7 && npm install @prisma/client@7',
+        );
+    }
     const entry = typeof bin === 'string' ? bin : bin[packageName];
     if (!entry) throw new Error(`Package '${packageName}' has no executable`);
     return path.resolve(path.dirname(manifestPath), entry);

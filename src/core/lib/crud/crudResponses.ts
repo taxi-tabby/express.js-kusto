@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { log } from '@ext/winston';
 import { serialize } from '@lib/http/serialization/serializer';
 import { DEFAULT_PAGE_SIZE } from '@lib/crud/crudConstants';
 import {
@@ -11,6 +12,7 @@ import {
 import { JSON_API_VERSION } from '@lib/crud/jsonApiConstants';
 import { applyCrudSerializers, applyPolicySerializers } from '@lib/crud/crudResponseSerializer';
 import type { CrudRuntime } from '@lib/crud/crudRuntime';
+import type { SavedWrite } from '@lib/crud/crudWrites';
 
 /** 이 라우터의 절대 주소. 모든 링크의 시작점이다. */
 export function baseUrlOf(req: Request): string {
@@ -98,6 +100,42 @@ export async function resourceDocument(
         params,
     );
     return serialize({ ...document, metadata });
+}
+
+/** 저장은 됐지만 그 뒤의 일(after 훅, 응답 만들기)이 실패했다는 표시 */
+export const AFTER_COMMIT_FAILED = { afterCommitFailed: true } as const;
+
+/**
+ * 저장된 쓰기의 응답. 저장 뒤에 무엇이 실패하든 성공으로 답하고, 훅이나 serializer 가 가릴 필드가
+ * 새지 않게 속성 없이 식별자만 싣는다.
+ */
+export async function savedDocument(
+    rt: CrudRuntime,
+    req: Request,
+    write: SavedWrite,
+    render: (row: any) => Promise<any>,
+): Promise<any> {
+    if (!write.afterFailed) {
+        try {
+            return await render(write.row);
+        } catch (error) {
+            log.Error(`CRUD response failed for ${rt.modelName}; the write is already saved`, {
+                error,
+                id: write.stored?.[rt.primaryKey],
+            });
+        }
+    }
+    const data = JsonApiTransformer.transformToResource(write.stored, {
+        resourceType: rt.resourceType,
+        primaryKey: rt.primaryKey,
+        baseUrl: baseUrlOf(req),
+        schema: rt.schema,
+    });
+    return serialize({
+        jsonapi: { version: JSON_API_VERSION },
+        data: { type: data.type, id: data.id, links: data.links },
+        meta: AFTER_COMMIT_FAILED,
+    });
 }
 
 /** atomic 결과처럼 봉투 없이 리소스 객체만 필요할 때 */

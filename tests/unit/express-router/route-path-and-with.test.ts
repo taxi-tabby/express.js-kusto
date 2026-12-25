@@ -296,7 +296,7 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
         });
 
         const router = new Router();
-        router.WITH('mwA' as any).CRUD('default' as any, 'User' as any);
+        router.WITH('mwA' as any).CRUD('default' as any, 'User' as any, { except: [] });
         const app = express();
         app.use(express.json());
         app.use('/users', router.build());
@@ -316,7 +316,7 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
         const router = new Router();
         router
             .WITH('mwA' as any)
-            .CRUD('default' as any, 'User' as any)
+            .CRUD('default' as any, 'User' as any, { except: [] })
             .GET(ok, { path: '/x' });
         expect(() => router.build()).toThrow(/GET \/x/);
     });
@@ -331,7 +331,7 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
         });
 
         const router = new Router();
-        router.CRUD('default' as any, 'User' as any, { primaryKey: 'email' });
+        router.CRUD('default' as any, 'User' as any, { except: [], primaryKey: 'email' });
         const app = express();
         app.use(express.json({ type: ['application/json', 'application/vnd.api+json'] }));
         app.use('/parents/:id/users', router.build());

@@ -24,6 +24,8 @@ crud/
 
 ## Rules this tier must keep
 
+- **Nothing opens unasked.** `CRUD()` without `only` or `except` throws at boot (`getEnabledActions`) and fails type checking (`CrudActionChoice`).
+- **A committed write is a success.** Nothing after the commit may turn the answer into an error: after hooks go through `finishWrite` and building the response through `savedDocument`, both of which log a failure instead of throwing. The answer then keeps its status and carries only the identifier, since the hook or serializer that failed may have been the one to hide fields.
 - **One rule, every entrance.** Relation reads are `show`; relationship writes are `update`; `/atomic` runs each operation as its own action. All go through `CrudRuntime` and `crudWrites`, so never call the model directly from a new route.
 - **Relations are not a side door.** Soft-deleted rows disappear from list relations and `scope` applies wherever a path returns to the root model (`guarded` puts `relationGuard` in Prisma `where` after the before hook, since a hook may replace `include`; `hideOutOfScope` for to-one).
 - **Writes end inside the scope.** With `scope`, create/update run in a transaction and the stored row is re-checked (`assertStoredInScope`: 403 and rollback), hook-produced values included. The row is identified by its schema keys (`storedRow`), because a `primaryKey` option field may be null. Same-model links to rows outside the scope are refused (422) inside the write transaction (`assertTargetsInScope`); so is every self reference the client decides, whether by attribute or by a relationship that shares a column (`sentSelfReferences`, checked before the write so that a unique or not-found error cannot reveal the row, and again on the stored row). A missing row must get the same answer as a hidden one, in kind and in order: single routes answer 404 first (`assertReachable`), `/atomic` checks rows and targets only at write time (`created`, the ids earlier operations create, is what marks a batch), and `explainReference` maps a foreign key violation whose target could not be known beforehand. List replacement leaves unseen links alone, decided by the database inside the write transaction (`detachChildren`, `replaceVisible`, `softReplace`) and never by comparing key values in JS: a parsed key and a driver key may differ in type. A link silently detaches the row that currently holds the target (one-to-one, or a list whose foreign key is on the related model): a hidden holder makes the link 422 (`currentHolders`), and clearing leaves it alone (`detachChildren`).
@@ -57,7 +59,7 @@ crud/
 - Function serializers are opaque: filter/sort then requires `allowedFilters`/`allowedSorts`.
 
 ### crudWrites.ts
-- `prepareCreate/Update/Destroy/Recover/RelationChange(rt, req, ...)` return a `PreparedWrite` (`execute(tx)`, `explain(error)`, `after(result)`, `needsTransaction`); `runWrite` executes one.
+- `prepareCreate/Update/Destroy/Recover/RelationChange(rt, req, ...)` return a `PreparedWrite` (`execute(tx)`, `explain(error)`, `after(result)`, `needsTransaction`); `runWrite` executes one and `finishWrite` runs its after hook, both returning `SavedWrite` (`row`, `stored`, `afterFailed`).
 - `assertResource(data, urlId?)`, `validateRequest(rt, action, req)`, `type RelationChange`.
 - `unifyForeignKeys`: Prisma refuses a scalar foreign key next to a to-one `connect`, so when the client or a before hook sets any foreign key, the engine's own to-one writes become foreign keys too, inside the write transaction: the target row is read, so composite keys, references to non-key fields, missing targets (404) and one-to-one takeover behave as `connect` does. It also runs when a relation shares a column with another one or references a nullable field, since `connect` checks neither (disagreement or an empty referenced value is 422). A foreign key set entirely by a hook wins; one set partly and disagreeing with the target is 422, never mixed column by column. Clearing keeps columns that are required or shared with another relation (`clearedKeys`); nested writes authored by the hook are left alone. An attribute and a relationship that disagree on the same key are 422 (`assertSameTarget`).
 - `savingScope`: detaching runs before the row itself is saved, and the save always carries `scope`. Only when `scope` names the detached relation, which may push the row out by itself, does the save also accept the row with exactly the column values this transaction read inside `scope`. Never save by id alone: that would take back a row another request has just moved away.
@@ -67,10 +69,10 @@ crud/
 - Replacing a list relation under soft delete marks removed children and restores returned ones, only when the child model has the field and owns the foreign key.
 
 ### crudAtomic.ts
-- `atomicHandler(rt, ctx, enabledActions)` — parses all operations, checks actions, runs middleware/validation/before hooks per operation with a derived request, executes in one transaction, then runs after hooks.
+- `atomicHandler(rt, ctx, enabledActions)` — parses all operations, checks actions, runs middleware/validation/before hooks per operation with a derived request, executes in one transaction, then runs every after hook, even when one fails, and only then builds the results.
 
 ### crudResponses.ts
-- `resourceDocument`, `resourceObject`, `collectionDocument`, `relatedDocument`, `linkageDocument`, `baseUrlOf`.
+- `resourceDocument`, `resourceObject`, `savedDocument`, `AFTER_COMMIT_FAILED`, `collectionDocument`, `relatedDocument`, `linkageDocument`, `baseUrlOf`.
 
 ### crudResponseSerializer.ts
 - `applyPolicySerializers(data, policy, req, primaryKey, includeMerge?, path?)` — schema-aware, walks loaded relations, always keeps the identity field (not in objects merged by `includeMerge`, which carry no id; relation routes pass `false`).
@@ -96,7 +98,7 @@ crud/
 - `parseUuid`, `parseString`, `parseInt_` and `parseBigInt` (whole integers only; `parseBigInt` also rejects values outside 64 bits), `parseIdSmart` (guess), `isUuid`, `UUID_REGEX`, `getSmartPrimaryKeyParser(primaryKey, field?)` (by schema type; guesses only without one).
 
 ### crudConstants.ts, jsonApiConstants.ts
-- Leaf constants: default primary key, soft-delete field, page sizes, atomic limit, action list; media types and JSON:API version.
+- Leaf constants: default primary key, soft-delete field, page sizes, atomic limit, action list (`CrudAction`, `CrudActionChoice`); media types and JSON:API version.
 
 ## Dependency direction
 

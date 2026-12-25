@@ -7,12 +7,10 @@ import {
     PrismaRelationInfo,
 } from '@lib/devtools/schema-api/crudSchemaTypes';
 import { PrismaSchemaAnalyzer } from '@lib/devtools/schema-api/prismaSchemaAnalyzer';
-import { CRUD_ACTIONS_WITH_RECOVER } from '@lib/crud/crudConstants';
+import { CRUD_ACTIONS_WITH_RECOVER, type CrudAction } from '@lib/crud/crudConstants';
 import { isDevelopmentEnvironment } from '@lib/config/environmentLoader';
 import { createPaginationCursor } from '@ext/util';
 import { log } from '@ext/winston';
-
-type CrudAction = 'index' | 'show' | 'create' | 'update' | 'destroy' | 'recover';
 
 /** `router.CRUD()` 옵션 가운데 Schema API 가 보여 주는 것 */
 export interface CrudRegistrationOptions {
@@ -117,9 +115,7 @@ export class CrudSchemaRegistry {
         if (analyzer) this.autoRegisterAllModels(analyzer, databaseName);
         const enabledActions = options.only
             ? [...options.only]
-            : CRUD_ACTIONS_WITH_RECOVER.filter(
-                  (action) => !options.except?.includes(action as CrudAction),
-              );
+            : CRUD_ACTIONS_WITH_RECOVER.filter((action) => !options.except?.includes(action));
         this.registrations.push({
             databaseName,
             modelName,

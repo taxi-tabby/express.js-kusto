@@ -46,6 +46,10 @@ jobs:
 
     publish:
         needs: build
+        if: github.ref == 'refs/heads/main'
+        # 위 조건은 다른 브랜치에서 이 파일을 고치면 없앨 수 있다. 실제로 막는 것은 `main` 만 허용하는 이 환경과,
+        # 같은 환경 이름을 요구하는 npm 의 설정이다.
+        environment: npm-publish
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:

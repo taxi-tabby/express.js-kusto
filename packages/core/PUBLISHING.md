@@ -20,14 +20,21 @@ npm publish ./.kusto/package --tag beta
 
 ## 자동 배포 연결 (한 번)
 
-npmjs.com 의 패키지 설정 → Trusted publishing → GitHub Actions 에 다음을 적습니다. 대소문자를 구분합니다.
+먼저 GitHub 저장소의 Settings → Environments 에서 `npm-publish` 환경을 만듭니다.
+
+- Deployment branches and tags: Selected branches and tags 를 고르고 `main` 만 추가합니다.
+- Required reviewers: 배포를 승인할 사람을 넣는 것을 권합니다.
+
+이 환경이 없으면 워크플로가 보호 규칙 없는 환경을 자동으로 만듭니다. 그러면 저장소에 쓸 수 있는 누구나 다른 브랜치에서 배포할 수 있으므로, npm 을 연결하기 전에 만들어야 합니다.
+
+그다음 npmjs.com 의 패키지 설정 → Trusted publishing → GitHub Actions 에 다음을 적습니다. 대소문자를 구분합니다.
 
 | 항목 | 값 |
 |---|---|
 | Organization or user | `taxi-tabby` |
 | Repository | `express.js-kusto` |
 | Workflow filename | `npm-publish.yml` |
-| Environment name | 비움 |
+| Environment name | `npm-publish` |
 | Allowed actions | `npm publish` 를 켬 |
 
 연결하고 2일 안에 이 방식으로 한 번 배포해야 합니다. 지나면 설정이 만료되어 다시 만들어야 합니다.

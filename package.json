@@ -65,11 +65,20 @@
         "webpack-node-externals": "^3.0.0"
     },
     "overrides": {
+        "@prisma/config": {
+            "effect": "^3.22.1"
+        },
         "@prisma/dev": {
             "@hono/node-server": "^1.19.13"
         },
         "@istanbuljs/load-nyc-config": {
             "js-yaml": "^4.2.0"
+        },
+        "nodemon": {
+            "minimatch": "^11.0.8"
+        },
+        "prisma": {
+            "mysql2": "^3.24.7"
         }
     },
     "_moduleAliases": {

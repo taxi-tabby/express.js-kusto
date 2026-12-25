@@ -30,7 +30,7 @@ yarn create kusto-app my-app
 | `--no-install` | 의존성 설치 건너뛰기 |
 | `--no-git` | git 저장소 초기화 건너뛰기 |
 | `--pm <npm\|pnpm\|yarn>` | 패키지 매니저 지정 (기본: 자동 감지) |
-| `--ref <branch\|tag>` | 템플릿 git 레퍼런스 선택 (기본: `main`) |
+| `--ref <branch\|tag>` | 템플릿 git 레퍼런스 선택 (기본: `template`, 시험판: `template-beta`) |
 | `-y, --yes` | 프롬프트 없이 기본값 사용 |
 | `-h, --help` | 도움말 |
 | `-v, --version` | 버전 출력 |

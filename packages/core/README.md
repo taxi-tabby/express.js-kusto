@@ -1,29 +1,51 @@
 # @expressjs-kusto/core
 
-[Express.js-Kusto](https://github.com/taxi-tabby/express.js-kusto) 프레임워크의 코어입니다. `src/core` 를 프로젝트에 복사하는 대신 npm 으로 설치합니다.
+The core of [Express.js-Kusto](https://github.com/taxi-tabby/express.js-kusto), a TypeScript framework for building REST APIs on Express 5 and Prisma 7.
 
-`src/core` 를 쓰는 기존 프로젝트는 `npx @expressjs-kusto/core migrate` 로 바꿉니다. 기본은 미리보기이고 `--apply` 를 붙여야 파일을 바꿉니다. [전환 안내](https://github.com/taxi-tabby/express.js-kusto/blob/main/docs/17-migration-npm-package.md)
+## New projects
 
-## 설치
+```bash
+npx create-kusto-app@latest my-app
+```
+
+This creates a complete project with this package already set up. The rest of this page is a reference, not a complete setup guide. To add the package by hand, start from the `src/index.ts`, `tsconfig.json` and `webpack.config.js` of a generated project.
+
+## Projects with a `src/core` folder
+
+```bash
+npx @expressjs-kusto/core migrate
+```
+
+This replaces the copied framework in `src/core` with this package. By default it only shows what would change. Add `--apply` to change the files. If the project is on 0.2.12 or earlier, first run `npx kusto update apply` and follow the migration guides from 0.2.9 to 0.2.13. See the [migration guide](https://github.com/taxi-tabby/express.js-kusto/blob/main/docs/17-migration-npm-package.md) (in Korean).
+
+## Installation
+
+Node.js 20.19+ (20.x), 22.12+ (22.x), or 24 and later is required.
 
 ```bash
 npm install @expressjs-kusto/core express@5 @prisma/client@7
 npm install -D prisma@7 typescript@5 ts-node @types/node @types/express
 ```
 
-**Prisma 는 7 을 씁니다.** 버전을 적지 않으면 8 이 설치되는데, 8 은 `PrismaClient` 가 없는 다른 ORM 이라 이 프레임워크에서 동작하지 않습니다. `npm audit fix --force` 도 8 로 바꾸므로 쓰지 마세요.
+**Use Prisma 7.** Without a version number, `npm install prisma` installs Prisma 8, a different ORM without `PrismaClient` that does not work with this framework. `npm audit fix --force` can also change Prisma to 8, so do not use it.
 
-DB 어댑터는 쓰는 것만 설치합니다: `@prisma/adapter-pg@7`, `@prisma/adapter-mariadb@7`, `@prisma/adapter-better-sqlite3@7`.
+Install only the adapter for your database:
 
-pnpm 을 쓰면 `pnpm-workspace.yaml` 에 다음을 추가하세요. `src/app/db` 에 생성된 Prisma 클라이언트가 이 패키지를 프로젝트 최상위에서 찾습니다.
+| Database | Package |
+|---|---|
+| PostgreSQL | `@prisma/adapter-pg@7` |
+| MySQL | `@prisma/adapter-mariadb@7` |
+| SQLite | `@prisma/adapter-better-sqlite3@7` |
+
+With pnpm, add this to `pnpm-workspace.yaml`. The Prisma clients generated in `src/app/db` look for `@prisma/client-runtime-utils` at the top level of the project.
 
 ```yaml
 publicHoistPattern: ['@prisma/client-runtime-utils']
 ```
 
-## 별칭
+## Aliases
 
-`tsconfig.json` 의 `paths`:
+In `tsconfig.json`, under `compilerOptions.paths`:
 
 ```json
 "@core/*": ["./node_modules/@expressjs-kusto/core/*"],
@@ -31,7 +53,7 @@ publicHoistPattern: ['@prisma/client-runtime-utils']
 "@ext/*": ["./node_modules/@expressjs-kusto/core/external/*"]
 ```
 
-`package.json` 의 `_moduleAliases`:
+In `package.json`, under `_moduleAliases`:
 
 ```json
 "@core": "./node_modules/@expressjs-kusto/core",
@@ -39,44 +61,49 @@ publicHoistPattern: ['@prisma/client-runtime-utils']
 "@ext": "./node_modules/@expressjs-kusto/core/external"
 ```
 
-`package.json` 의 `exports` 에 있는 경로만 계속 지원합니다. 별칭으로는 다른 파일도 열리지만 예고 없이 바뀔 수 있습니다.
+Only the paths listed in this package's `exports` are supported. The aliases can also open other files, but those may change without notice.
 
-별칭을 등록하기 전에 실행되는 `src/index.ts` 에서는 패키지 이름으로 import 하세요.
+`src/index.ts` runs before the aliases are registered, so import by package name there:
 
 ```typescript
+import * as path from 'path';
 import { registerModuleAliases } from '@expressjs-kusto/core/external/moduleAliases';
+
+registerModuleAliases(path.resolve(__dirname, '..'));
 ```
 
-## `kusto` 명령
+## The `kusto` command
 
-설치하면 `kusto` 명령이 함께 들어옵니다. 프로젝트의 하위 폴더에서도 실행할 수 있고, 파일 경로 옵션은 실행한 폴더가 기준입니다. 프로젝트는 `@expressjs-kusto/core` 를 의존성으로 적은 가장 가까운 `package.json` 으로 찾으므로, 모노레포에서는 앱마다 의존성을 적어야 합니다.
+| Command | What it does |
+|---|---|
+| `npx kusto db generate --all` | Generates the Prisma clients |
+| `npx kusto db migrate -d default -t dev -n "init"` | Creates and applies a migration |
+| `npx kusto generate` | Generates the framework types |
+| `npx kusto extensions build` | Runs the build steps of extensions |
+| `npx kusto monitor` | Shows the status of the running development server |
 
-```bash
-npx kusto db generate --all        # Prisma 클라이언트 생성
-npx kusto db migrate -d default -t dev -n "init"
-npx kusto generate                 # 프레임워크 타입 생성
-npx kusto extensions build         # 확장의 빌드 훅 실행
-npx kusto monitor                  # 실행 중인 개발 서버의 상태
-```
+You can run it from any folder inside the project. File path options are relative to the folder you run it from. The project is the nearest folder whose `package.json` lists `@expressjs-kusto/core` as a dependency, so in a monorepo each app must list it.
 
-코어는 npm 으로 갱신합니다. `kusto update` 는 파일을 바꾸지 않고 이 명령을 알려 준 뒤 종료 코드 1 로 끝납니다.
+## Updating
 
 ```bash
 npm install @expressjs-kusto/core@latest
 ```
 
-## 타입과 목록 생성
+`kusto update` is only for projects with a `src/core` folder. Here it changes nothing, prints the command above and exits with code 1.
 
-모듈·저장소·DB 의 타입은 `.kusto/generated/` 에 생성됩니다. 서버를 소스로 켤 때 자동으로 갱신되고, 직접 실행할 수도 있습니다.
+## Generated types
 
-```bash
-npx kusto generate
-```
+The types of your modules, repositories and databases are written to `.kusto/generated/`. They are refreshed each time you start the server from source. To refresh them yourself, run `npx kusto generate`.
 
-## 운영 번들
+## Production bundles
 
-코어를 **번들에 포함해야 합니다.** webpack 이 넣는 값으로 운영 경로를 고르기 때문에, 밖에 두면 서버가 시작되지 않습니다.
+The webpack bundle **must include this package**. The server does not start if it is left external, because webpack must replace `process.env.NODE_ENV` and `process.env.WEBPACK_BUILD` inside it. In `webpack.config.js`, with `webpack-node-externals`:
 
 ```js
 externals: [nodeExternals({ allowlist: [/^@expressjs-kusto\/core(\/|$)/] })];
 ```
+
+## License
+
+MIT

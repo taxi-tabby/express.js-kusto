@@ -1,156 +1,232 @@
 # Express.js-Kusto
 
-Express.js 기반 TypeScript 백엔드 프레임워크. **Convention over Configuration** 으로 REST API 를 빠르게 구성한다.
+A TypeScript framework for building REST APIs on Express 5. Folders become URLs, databases and services are discovered from where you put their files, and one line generates a JSON:API endpoint for a Prisma model.
 
-## 주요 기능
+[![npm](https://img.shields.io/npm/v/@expressjs-kusto/core)](https://www.npmjs.com/package/@expressjs-kusto/core)
 
-- **컨벤션 기반 라우팅** — `src/app/routes/` 폴더 구조가 그대로 URL 경로로 매핑되고, `ExpressRouter` 의 플루언트 API 로 핸들러를 정의
-- **멀티 DB (Prisma)** — `src/app/db/{name}/` 폴더마다 독립 DB, `npm run db` CLI 로 generate/migrate/studio 관리
-- **의존성 주입 & 리포지터리** — `src/app/injectable/`, `src/app/repos/` 자동 탐색 + 타입 생성
-- **JSON:API v1.1 CRUD 자동 생성** — `router.CRUD('db', 'model', { only: [...] })` 로 필터·정렬·페이지네이션·관계 포함 엔드포인트 생성
-- **확장 시스템 (CoC)** — 코어 수정 없이 `ExpressRouter` 메서드 / 라이프사이클 / 빌드 훅 추가 ([공개된 확장](./docs/10-extension-system.md#공개된-확장))
-- **개발 도구** — `AUTO_DOCS` 활성화 시 `/docs` OpenAPI 문서, `kusto monitor` htop 형 실시간 대시보드, `/api/schema` 스키마 인트로스펙션
+## Features
 
-## 빠른 시작 (권장) — `create-kusto-app`
+- **Folder-based routing**: `src/app/routes/users/[id]/route.ts` serves `/users/:id`. Handlers are added with a chainable `ExpressRouter`.
+- **Multiple databases (Prisma 7)**: each folder in `src/app/db/` is a separate database. PostgreSQL, MySQL and SQLite are supported.
+- **Generated CRUD endpoints**: `router.CRUD()` adds JSON:API v1.1 endpoints with filtering, sorting, pagination and related resources.
+- **Request validation**: methods such as `POST_VALIDATED` check the request and the response against a schema.
+- **Dependency injection and repositories**: files in `src/app/injectable/` and `src/app/repos/` are found automatically and passed to handlers with generated types.
+- **API documentation**: OpenAPI 3.1 and Swagger UI are generated from your routes during development.
+- **Extensions**: React pages, WebSockets, scheduled jobs, a task queue, rate limiting and Prometheus metrics are [separate packages](./docs/10-extension-system.md#공개된-확장).
 
-새 프로젝트는 스캐폴더 [`create-kusto-app`](https://www.npmjs.com/package/create-kusto-app) 로 생성하는 것을 권장한다. 패키지 매니저별로 다음 중 하나를 사용한다:
+## Requirements
 
-```bash
-npm create kusto-app@latest my-app
-npx create-kusto-app my-app
-pnpm create kusto-app my-app
-yarn create kusto-app my-app
-```
+- Node.js 20.19 or later in the 20.x line, 22.12 or later in the 22.x line, or 24 and later
+- Prisma 7, which new projects already include. Prisma 8 is a different ORM without `PrismaClient` and [does not work with this framework](./docs/03-database-management.md#prisma-는-7-을-씁니다).
 
-### 옵션
-
-| 플래그 | 설명 |
-|--------|------|
-| `--react` | React 프론트엔드 (SSR/CSR) |
-| `--socket` | WebSocket 라우트 |
-| `--schedule` | 예약 작업 (cron) |
-| `--queue` | 백그라운드 작업 큐 (Redis 또는 PostgreSQL) |
-| `--rate-limit` | 요청 횟수 제한 |
-| `--metrics` | Prometheus 지표 (Node.js 22, 24 또는 26 이상) |
-| `--no-install` | 의존성 설치 건너뛰기 |
-| `--no-git` | git 저장소 초기화 건너뛰기 |
-| `--pm <npm\|pnpm\|yarn>` | 패키지 매니저 지정 (기본: 자동 감지) |
-| `--ref <branch\|tag>` | 템플릿 git 레퍼런스 선택 (기본: `template`, 시험판: `template-beta`) |
-| `-y, --yes` | 프롬프트 없이 기본값 사용 |
-| `-h, --help` | 도움말 |
-| `-v, --version` | 버전 출력 |
-
-생성 후:
+## Quick start
 
 ```bash
+npx create-kusto-app@latest my-app
 cd my-app
-cp .env.template .env        # 환경 설정 (--no-install 사용 시 의존성도 설치)
-npm run dev                  # 개발 서버 실행
+npm run dev
 ```
 
-## 수동 설치 (이 리포지터리 직접 클론)
+The first command asks a few questions. Press Enter to accept the defaults, or add `-y` to skip them. If you choose not to install dependencies, run `npm install` before `npm run dev`.
 
-프레임워크 자체를 개발하거나 직접 클론해서 시작하려면:
+Open http://localhost:3000 for the start page and http://localhost:3000/docs for the API documentation.
+
+The new project installs the framework from npm as [`@expressjs-kusto/core`](https://www.npmjs.com/package/@expressjs-kusto/core), so your repository contains only your own code. The settings are in `.env`, which is created from `.env.template`. Values in `.env.dev` (development) or `.env.prod` (production) replace those in `.env`, and real environment variables replace both.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--react` | React frontend (server-side or client-side rendering) |
+| `--socket` | WebSocket routes |
+| `--schedule` | Scheduled jobs (cron) |
+| `--queue` | Background task queue (Redis or PostgreSQL) |
+| `--rate-limit` | Rate limiting |
+| `--metrics` | Prometheus metrics (Node.js 22, 24 or 26+) |
+| `--no-install` | Do not install dependencies |
+| `--no-git` | Do not create a git repository |
+| `--pm <npm\|pnpm\|yarn>` | Package manager (default: detected automatically) |
+| `--ref <branch\|tag>` | Template version to download (default: `template`) |
+| `-y`, `--yes` | Accept the defaults without asking |
+| `-h`, `--help` | Show help |
+| `-v`, `--version` | Show the version |
+
+For example, to start with a React frontend:
 
 ```bash
-git clone <repository-url>
-cd express.js-kusto
-npm install
-
-cp .env.template .env        # 환경 설정 (.env.dev / .env.prod 오버라이드 가능)
+npx create-kusto-app@latest my-app --react
 ```
 
-### DB 준비 후 실행
+`npm create kusto-app@latest my-app`, `pnpm create kusto-app my-app` and `yarn create kusto-app my-app` also work. To pass options, use the `npx` form, because `npm create` does not forward them without an extra `--`.
 
-`src/app/db/{name}/` 폴더의 Prisma 스키마와 `.env` 의 `{FOLDER}__KUSTO_RDB_URL` 연결 정보를 확인한 뒤:
+## Your first route
 
-```bash
-npm run db -- generate --all                          # 모든 Prisma client 생성
-npm run db -- migrate -t dev -n "init" -d <db이름>     # 스키마 마이그레이션 (또는 push -d <db이름>)
-npm run dev                                           # 개발 서버 실행 (generate + nodemon)
-```
-
-## 최소 예제
-
-`src/app/routes/users/route.ts` → `GET /users`, `POST /users`:
+Create `src/app/routes/hello/[name]/route.ts`:
 
 ```typescript
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 
-const router = new ExpressRouter({ tag: 'Users', description: 'User management' });
+const router = new ExpressRouter();
 
-router
-    .GET(async (req, res, injected, repo, db) => {
-        res.json({ message: 'list users' });
-    })
-    // JSON:API v1.1 CRUD 엔드포인트 일괄 생성
-    .CRUD('default', 'user', { only: ['index', 'show'] });
+router.GET(async (req, res) => {
+    res.json({ message: `Hello, ${req.params.name}` });
+});
 
 export default router.build();
 ```
 
-핸들러는 `(req, res, injected, repo, db)` 5개 인자를 받으며, `req.kusto` 로 모듈·리포지터리·DB 클라이언트에 통합 접근한다.
+`GET /hello/world` now returns `{"message":"Hello, world"}`.
 
-## 개발 도구
+Handlers receive five arguments: `(req, res, injected, repo, db)`. The last three give you your modules, repositories and database clients. In middleware, use `req.kusto` to reach the same things.
 
-개발 서버 실행 후 (`npm run dev`, `NODE_ENV=development`) 다음에서 확인:
+## Your first CRUD endpoint
 
-- **API 문서** (`AUTO_DOCS=true`): http://localhost:3000/docs
-- **개발 대시보드**: http://localhost:3000/docs/dev
-- **OpenAPI 스펙**: http://localhost:3000/docs/openapi.json
-- **CRUD 스키마 API** (`ENABLE_SCHEMA_API=true`): http://localhost:3000/api/schema
-- **실시간 모니터**: 별도 터미널에서 `npx kusto monitor`
+These steps need a running PostgreSQL server. For another database, first change `provider` in `src/app/db/default/schema.prisma` and install its adapter:
 
-## 올인원 풀 템플릿 (백엔드 + React)
+| Database | `provider` | Adapter | Example URL |
+|---|---|---|---|
+| PostgreSQL | `postgresql` | Included in new projects | `postgresql://user:password@localhost:5432/mydb` |
+| MySQL | `mysql` | `npm install @prisma/adapter-mariadb@7` | `mysql://user:password@localhost:3306/mydb` |
+| SQLite | `sqlite` | `npm install @prisma/adapter-better-sqlite3@7` | `file:./dev.db` |
 
-프론트엔드까지 하나의 리포지터리로 함께 운영하고 싶다면 풀 템플릿을 사용하거나, 위 스캐폴더에 `--react` 플래그를 주면 된다:
+1. Add a model to `src/app/db/default/schema.prisma`:
+
+    ```prisma
+    model User {
+      id    Int    @id @default(autoincrement())
+      email String @unique
+      name  String
+    }
+    ```
+
+2. Set the database URL in `.env`. The variable name comes from the folder name: `src/app/db/default/` uses `DEFAULT__KUSTO_RDB_URL`, and `src/app/db/myData/` would use `MY_DATA__KUSTO_RDB_URL`.
+
+    ```bash
+    DEFAULT__KUSTO_RDB_URL=postgresql://user:password@localhost:5432/mydb
+    ```
+
+3. Create the table and generate the client:
+
+    ```bash
+    npx kusto db migrate -d default -t dev -n "init"
+    npx kusto db generate -d default
+    ```
+
+4. Create `src/app/routes/users/route.ts`:
+
+    ```typescript
+    import { ExpressRouter } from '@lib/http/routing/expressRouter';
+
+    const router = new ExpressRouter({ tag: 'Users' });
+
+    router.CRUD('default', 'user', { only: ['index', 'show'] });
+
+    export default router.build();
+    ```
+
+This adds `GET /users` and `GET /users/:id`. If the model has relations, it also adds routes for reading them. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
+
+You always choose which actions to open with `only` or `except`. CRUD endpoints have no authentication of their own, so read the [authentication guide](./docs/15-authentication.md) before you open `create`, `update` or `destroy`.
+
+## Project structure
+
+| Folder | Contents |
+|---|---|
+| `src/app/routes` | Routes. Only `route.ts` and `middleware.ts` files are loaded. |
+| `src/app/db` | One folder per database, each with a `schema.prisma` |
+| `src/app/repos` | Repository classes (`*.repository.ts`) |
+| `src/app/injectable` | Injected modules (`*.module.ts`) and named middleware (`*.middleware.ts`) |
+| `src/app/extensions` | One file per enabled extension |
+| `src/app/views` | EJS templates |
+
+## Development tools
+
+These work only when `NODE_ENV=development`.
+
+| Tool | Where | Needs |
+|---|---|---|
+| API documentation | http://localhost:3000/docs | `AUTO_DOCS=true` |
+| OpenAPI file | http://localhost:3000/docs/openapi.json | `AUTO_DOCS=true` |
+| Route list | http://localhost:3000/docs/dev | `AUTO_DOCS=true` |
+| CRUD schema API | http://localhost:3000/api/schema | `ENABLE_SCHEMA_API=true` |
+| Live monitor | `npx kusto monitor` in a second terminal | A running development server |
+
+The schema API is off in new projects. The schema API and the monitor accept requests only from the same computer.
+
+## Production
 
 ```bash
-npm create kusto-app@latest my-app -- --react
+npm run build
+npm run serve
 ```
 
-**→ [taxi-tabby/express.js-kusto-template-full](https://github.com/taxi-tabby/express.js-kusto-template-full)**
+The build creates `dist/server.js`. It still needs `node_modules` at run time, including the development dependencies that contain Prisma. New projects include a `Dockerfile` for npm that handles this. With pnpm or yarn, change its lockfile and install steps.
 
-이 프레임워크에 **React 프론트엔드 확장**을 사전 통합한 올인원 스타터다. 백엔드 API 와 React 프론트엔드를 별도 구성 없이 단일 프로젝트로 시작할 수 있어, 프론트·백엔드를 한 리포지터리로 묶고 싶은 팀/조직에 적합하다. 백엔드 프레임워크만 필요하다면 이 리포지터리(또는 `create-kusto-app`)를 그대로 사용하면 된다.
+## Updating
 
-## 문서
-
-자세한 사용법은 [문서 색인](./docs/00-documentation-index.md)을 참고하세요.
-
-| # | 문서 |
-|---|------|
-| 1 | [핵심 아키텍처](./docs/01-core-architecture.md) |
-| 2 | [라우팅 시스템](./docs/02-routing-system.md) |
-| 3 | [데이터베이스 관리](./docs/03-database-management.md) |
-| 4 | [의존성 주입 시스템](./docs/04-injectable-system.md) |
-| 5 | [리포지터리 패턴](./docs/05-repository-pattern.md) |
-| 6 | [CRUD 라우터](./docs/06-crud-router.md) |
-| 7 | [업데이트 시스템](./docs/07-update-system.md) |
-| 8 | [CRUD 스키마 API](./docs/08-crud-schema-api.md) |
-| 9 | [실시간 모니터](./docs/09-dev-monitor.md) |
-| 10 | [확장 시스템](./docs/10-extension-system.md) |
-| 11 | [0.2.9 마이그레이션](./docs/11-migration-0.2.9.md) |
-| 12 | [0.2.11 마이그레이션](./docs/12-migration-0.2.11.md) |
-| 13 | [0.2.12 마이그레이션](./docs/13-migration-0.2.12.md) |
-| 14 | [0.2.13 마이그레이션](./docs/14-migration-0.2.13.md) |
-| 15 | [인증 가이드](./docs/15-authentication.md) |
-| 16 | [0.3.0 마이그레이션](./docs/16-migration-core-register.md) |
-| 17 | [npm 패키지로 전환](./docs/17-migration-npm-package.md) |
-
-> 일괄 포맷 커밋이 `git blame`을 가리지 않도록: `git config blame.ignoreRevsFile .git-blame-ignore-revs`
-
-## 테스트
+If the project installs the framework from npm:
 
 ```bash
-npm test                    # 전체
-npm run test:unit           # 단위만 (빠름)
-npm run test:integration    # 통합 (sqlite 부팅)
-npm run test:cli            # CLI 만
-npm run test:coverage       # 커버리지 리포트
+npm install @expressjs-kusto/core@latest
 ```
 
-기본 백엔드는 SQLite — 워커별 임시 파일 `node_modules/.prisma/test-sqlite-{worker}.db` 를 사용한다. PostgreSQL 로 검증하려면 `KUSTO_TEST_DB=postgres npm test`.
+If the project has a `src/core` folder, it uses the older zip updates:
 
-## 라이선스
+```bash
+npx kusto update check
+npx kusto update apply
+```
 
-ISC
+Version 0.4.0 will be the last zip update. After that, new versions are published only to npm. To switch, see [Moving to the npm package](./docs/17-migration-npm-package.md). If you are on 0.2.12 or earlier, run the zip update and follow the migration guides below, from 0.2.9 to 0.2.13, before you switch.
+
+## Documentation
+
+The detailed documentation is in Korean. Start with the [index](./docs/00-documentation-index.md).
+
+| Guide | Topic |
+|---|---|
+| [Core architecture](./docs/01-core-architecture.md) | Startup and configuration |
+| [Routing](./docs/02-routing-system.md) | Routes, middleware and validation |
+| [Databases](./docs/03-database-management.md) | Prisma schemas, migrations and the `db` command |
+| [Dependency injection](./docs/04-injectable-system.md) | Modules and named middleware |
+| [Repositories](./docs/05-repository-pattern.md) | Data access classes |
+| [CRUD router](./docs/06-crud-router.md) | Generated endpoints and access rules |
+| [Authentication](./docs/15-authentication.md) | Login, tokens and row ownership |
+| [CRUD schema API](./docs/08-crud-schema-api.md) | Reading model information during development |
+| [Live monitor](./docs/09-dev-monitor.md) | The `kusto monitor` dashboard |
+| [Extensions](./docs/10-extension-system.md) | Published extensions and writing your own |
+| [Zip updates](./docs/07-update-system.md) | `kusto update` for projects with `src/core` |
+
+Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md).
+
+## Working on the framework
+
+This repository contains the framework itself in `src/core`. To run it from source:
+
+```bash
+git clone https://github.com/taxi-tabby/express.js-kusto.git
+cd express.js-kusto
+npm install
+cp .env.template .env
+npx kusto db generate --all
+npm run dev
+```
+
+Read the `AGENTS.md` file in a folder before you change anything there.
+
+| Command | What it does |
+|---|---|
+| `npm test` | Runs all tests |
+| `npm run test:unit` | Runs the unit tests |
+| `npm run test:integration` | Runs the integration tests |
+| `npm run test:cli` | Runs the command-line tests |
+| `npm run test:coverage` | Runs all tests and reports coverage |
+| `npm run lint`, `npm run typecheck` | Checks the code |
+
+Tests that need a database use temporary SQLite files. To run them on PostgreSQL, use the settings of the PostgreSQL jobs in [`test.yml`](./.github/workflows/test.yml).
+
+To hide bulk formatting commits from `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
+## License
+
+[MIT](./LICENSE)

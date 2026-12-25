@@ -29,7 +29,7 @@
         "node": ">=20.19"
     },
     "dependencies": {
-        "@expressjs-kusto/core": "^0.3.0",
+        "@expressjs-kusto/core": "^0.3.1",
         "@expressjs-kusto/react": "^0.9.0",
         "dotenv": "^16.4.5",
         "express": "^5.3.0",

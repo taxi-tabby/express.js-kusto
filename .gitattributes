@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# 이 저장소에만 필요한 패키지 제작 도구. create-kusto-app 이 받는 새 프로젝트에는 넣지 않는다.
+packages/ export-ignore
+.github/workflows/package.yml export-ignore
+tests/unit/core-package/ export-ignore

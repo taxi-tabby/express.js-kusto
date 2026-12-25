@@ -490,7 +490,7 @@ export class PrismaManager {
     /**
      * Create a driver adapter based on the schema provider.
      * Prisma 7 needs a driver adapter for every provider; the package is loaded only when used.
-     * The mysql and sqlite packages are optional, so they go through `nodeRequire`, which keeps
+     * A project installs only the one it uses, so they go through `nodeRequire`, which keeps
      * typecheck and webpack from resolving them.
      */
     private async createDriverAdapter(folderName: string, connectionUrl: string): Promise<any> {
@@ -501,7 +501,7 @@ export class PrismaManager {
                 case 'postgresql':
                 case 'postgres': {
                     packageName = '@prisma/adapter-pg';
-                    const { PrismaPg } = await import('@prisma/adapter-pg');
+                    const { PrismaPg } = nodeRequire(packageName);
                     return new PrismaPg({ connectionString: connectionUrl });
                 }
                 case 'mysql': {

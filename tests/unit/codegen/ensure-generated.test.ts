@@ -29,9 +29,9 @@ describe('ensureGenerated', () => {
 
     beforeEach(() => {
         root = fs.mkdtempSync(path.join(os.tmpdir(), 'kusto-ensure-'));
-        fs.cpSync(path.resolve('src/core/scripts'), path.join(root, 'src/core/scripts'), {
-            recursive: true,
-        });
+        for (const folder of ['src/core/scripts', 'src/core/external']) {
+            fs.cpSync(path.resolve(folder), path.join(root, folder), { recursive: true });
+        }
     });
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 

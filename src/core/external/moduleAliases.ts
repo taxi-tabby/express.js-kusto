@@ -14,10 +14,12 @@ let registered = false;
 
 /**
  * `projectRoot/package.json` 의 `_moduleAliases` 를 등록한다.
+ * 번들에서는 webpack 이 별칭을 이미 풀었으므로 아무 일도 하지 않는다(`module-alias` 는 번들 안에서 동작하지
+ * 않고, pnpm 처럼 그 패키지가 최상위에 없으면 번들에 들어간다).
  * 프로세스당 한 번만 동작한다(첫 호출의 루트가 이긴다) — 진입점이 이미 등록했다면 배럴 등 후속 호출은 무시된다.
  */
 export function registerModuleAliases(projectRoot: string): void {
-    if (registered) return;
+    if (registered || process.env.WEBPACK_BUILD === 'true') return;
     registered = true;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require('module-alias')({ base: projectRoot });

@@ -6,10 +6,14 @@ import { typecheckCore } from './_typecheck';
 const nodeExternals = require('webpack-node-externals');
 
 /**
- * sqlite·mysql 어댑터는 그 DB 를 쓰는 프로젝트만 설치한다. 없을 때는 타입 검사와 번들이 그대로
+ * DB 어댑터는 그 DB 를 쓰는 프로젝트만 설치한다. 없을 때는 타입 검사와 번들이 그대로
  * 통과해야 하고, 있을 때는 운영 번들이 Node 의 진짜 require 로 실제 패키지를 실어야 한다.
  */
-const OPTIONAL_ADAPTERS = ['@prisma/adapter-better-sqlite3', '@prisma/adapter-mariadb'];
+const OPTIONAL_ADAPTERS = [
+    '@prisma/adapter-better-sqlite3',
+    '@prisma/adapter-mariadb',
+    '@prisma/adapter-pg',
+];
 
 const schema = (provider: string): string =>
     `generator client {\n  provider = "prisma-client-js"\n  output = "client"\n}\ndatasource db {\n  provider = "${provider}"\n}\n`;
@@ -101,17 +105,24 @@ it('운영 번들이 sqlite 데이터베이스를 연다', async () => {
     expect(run(file, `SHOP__KUSTO_RDB_URL=${url}\n`)).toBe('[{"id":1,"name":"real row"}]');
 }, 120000);
 
-it('운영 번들이 mariadb 어댑터를 번들 옆의 node_modules 에서 싣는다', async () => {
-    const file = await bundle('mariadb', 'production', {
-        'main.js': main("client.$queryRawUnsafe('SELECT 1')"),
-        'src/app/db/shop/schema.prisma': schema('mysql'),
-        ...STUB_CLIENT,
-        'node_modules/@prisma/adapter-mariadb/package.json': '{ "main": "index.js" }',
-        'node_modules/@prisma/adapter-mariadb/index.js': `
-            exports.PrismaMariaDb = class { constructor(url) { this.loadedWith = url; } };
+it.each([
+    ['mysql', 'adapter-mariadb', 'PrismaMariaDb', '(url)', 'url'],
+    ['postgresql', 'adapter-pg', 'PrismaPg', '({ connectionString })', 'connectionString'],
+])(
+    '운영 번들이 %s 의 어댑터를 번들 옆의 node_modules 에서 싣는다',
+    async (provider, name, exported, params, url) => {
+        const file = await bundle(name, 'production', {
+            'main.js': main("client.$queryRawUnsafe('SELECT 1')"),
+            'src/app/db/shop/schema.prisma': schema(provider),
+            ...STUB_CLIENT,
+            [`node_modules/@prisma/${name}/package.json`]: '{ "main": "index.js" }',
+            [`node_modules/@prisma/${name}/index.js`]: `
+            exports.${exported} = class { constructor${params} { this.loadedWith = ${url}; } };
         `,
-    });
-    expect(run(file, 'SHOP__KUSTO_RDB_URL=mysql://u@h/db\n')).toBe(
-        '[{"loadedWith":"mysql://u@h/db"}]',
-    );
-}, 60000);
+        });
+        expect(run(file, `SHOP__KUSTO_RDB_URL=${provider}://u@h/db\n`)).toBe(
+            `[{"loadedWith":"${provider}://u@h/db"}]`,
+        );
+    },
+    60000,
+);

@@ -9,9 +9,13 @@
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 
 const router = new ExpressRouter();
-router.CRUD('default', 'post');
+router.CRUD('default', 'post', { only: ['index', 'show'] });
 export default router.build();
 ```
+
+**여는 액션은 반드시 적습니다.** `only` 도 `except` 도 없으면 타입 검사와 부팅이 실패합니다. 한 줄로 인증 없는 삭제까지 열리지 않게 하기 위해서입니다. 쓰기를 열 때는 [인증 가이드](./15-authentication.md)의 CRUD 보호를 함께 보세요.
+
+이 문서의 나머지 예제는 설명하는 옵션만 보이려고 액션을 생략합니다.
 
 ### 만들어지는 엔드포인트
 
@@ -188,7 +192,17 @@ router.CRUD('default', 'user', {
 | `afterCreate` / `afterUpdate` / `afterRecover` | 저장된 행 | 그 값으로 응답 |
 | `beforeDestroy` / `afterDestroy` / `beforeRecover` | id | (무시) |
 
-아무것도 돌려주지 않으면 원래 값(훅이 직접 고쳤다면 고친 값)을 씁니다. 훅에서 `HttpRejection` 을 던지면 그 상태와 코드로 답합니다. `/atomic` 에서는 모든 `before` 훅이 저장 전에, `after` 훅은 커밋된 뒤에 돕니다. 범위 밖이거나 이미 삭제된 행에 대해서는 `before` 훅을 부르지 않습니다.
+아무것도 돌려주지 않으면 원래 값(훅이 직접 고쳤다면 고친 값)을 씁니다. `before` 훅에서 `HttpRejection` 을 던지면 그 상태와 코드로 답하고 저장하지 않습니다. `/atomic` 에서는 모든 `before` 훅이 저장 전에, `after` 훅은 커밋된 뒤에 돕니다. 범위 밖이거나 이미 삭제된 행에 대해서는 `before` 훅을 부르지 않습니다.
+
+**`after` 훅은 저장이 끝난 뒤에 돌므로 실패해도 요청은 성공입니다.** 되돌릴 수 없는 저장을 실패로 답하면 클라이언트가 다시 보내 두 번 저장하기 때문입니다. `HttpRejection` 을 던져도 같습니다.
+
+- 상태 코드는 평소와 같고(201·200·204), 본문이 있으면 `meta.afterCommitFailed: true` 가 붙습니다.
+- 훅이 감추려던 필드가 나가지 않게, `data` 에는 `type`·`id`·`links` 만 담깁니다.
+- 서버에는 `CRUD after hook failed` 오류 로그가 남습니다.
+- 저장한 뒤 `serialize` 함수가 던지거나, 훅이 `id` 없는 값을 돌려줘 응답을 만들지 못할 때도 같습니다(로그는 `CRUD response failed`).
+- `/atomic` 에서는 그 작업의 결과에만 표시되고 나머지 `after` 훅은 계속 돕니다.
+
+막아야 하는 검사는 `before` 훅에 두고, 메일처럼 반드시 처리돼야 하는 일은 `after` 훅에서 바로 하지 말고 재시도할 수 있는 작업으로 남기세요.
 
 ### Atomic Operations
 

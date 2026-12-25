@@ -41,7 +41,7 @@ router
     .WITH('authJwtRequired')                                // guards ONLY the next route (POST)
     .POST(createHandler)
     .WITH('authRateLimiterDefault', { maxRequests: 100 })  // before CRUD(): guards every CRUD route
-    .CRUD('default', 'User', { softDelete: { enabled: true, field: 'deletedAt' } });
+    .CRUD('default', 'user', { except: [], softDelete: { enabled: true, field: 'deletedAt' } });
 
 export default router.build();
 ```
@@ -69,7 +69,8 @@ Five parameters are injected automatically, and `req.validatedData` holds the va
 `router.CRUD()` converts the client's `?include=author,comments.author` into a Prisma `include` and loads relations in a single query (since Prisma itself does not support lazy loading, there is no structural N+1 risk). However, allowing this without limit poses a DoS / information-exposure risk, so the policy can be enforced through the following 4 options.
 
 ```typescript
-router.CRUD('default', 'Post', {
+router.CRUD('default', 'post', {
+    only: ['index', 'show'],           // required: the actions to open
     maxIncludeCount: 5,                // upper limit on the number of ?include= items
     maxIncludeDepth: 3,                // upper limit on dot-path depth (a.b.c → 3)
     allowedIncludes: ['author', 'comments.author'],  // whitelist

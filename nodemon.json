@@ -1,0 +1,10 @@
+{
+    "watch": ["src", ".env*"],
+    "ext": "ts,js,json,env,prisma",
+    "ignore": ["src/app/db/*/client/**/*", "**/*.test.ts", "**/*.spec.ts", "**/node_modules/**"],
+    "exec": "npm run db -- generate --all && npm run generate && ts-node ./src/index.ts",
+    "env": {
+        "NODE_ENV": "development"
+    },
+    "delay": 1000
+}

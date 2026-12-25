@@ -54,3 +54,4 @@ import { repositoryManager } from '@lib/data/database/repositoryManager';
 ## 📖 문서 네비게이션
 
 **◀️ 이전**: [🔐 인증 가이드](./15-authentication.md)
+**▶️ 다음**: [📦 npm 패키지로 전환](./17-migration-npm-package.md)

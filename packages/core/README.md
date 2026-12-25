@@ -2,7 +2,9 @@
 
 [Express.js-Kusto](https://github.com/taxi-tabby/express.js-kusto) 프레임워크의 코어입니다. `src/core` 를 프로젝트에 복사하는 대신 npm 으로 설치합니다.
 
-> 아직 정식 배포 전입니다. `src/core` 를 쓰는 기존 프로젝트의 전환 도구는 들어 있지 않습니다.
+> 아직 정식 배포 전입니다.
+
+`src/core` 를 쓰는 기존 프로젝트는 `npx @expressjs-kusto/core migrate` 로 바꿉니다. 기본은 미리보기이고 `--apply` 를 붙여야 파일을 바꿉니다. [전환 안내](https://github.com/taxi-tabby/express.js-kusto/blob/main/docs/17-migration-npm-package.md)
 
 ## 설치
 

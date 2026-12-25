@@ -19,6 +19,9 @@ jobs:
                 os: [ubuntu-latest, windows-latest]
         steps:
             - uses: actions/checkout@v4
+              with:
+                  # 전환 도구가 쓰는 원본 파일 해시를 git 기록 전체에서 뽑는다.
+                  fetch-depth: 0
             - uses: actions/setup-node@v4
               with:
                   node-version: '22'
@@ -31,3 +34,26 @@ jobs:
             # 저장소 밖의 새 프로젝트에 설치해 타입 검사·jest·`kusto` 명령·개발 서버·운영 번들을 실행한다. 배포하지 않는다.
             - name: Build, install and use the package
               run: node packages/core/smoke.js ${{ matrix.package-manager }}
+
+    migrate:
+        name: migrate a project (${{ matrix.template }}, ${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            matrix:
+                template: [HEAD, framework-v0.2.13]
+                os: [ubuntu-latest, windows-latest]
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+                  cache: 'npm'
+            - name: Install dependencies
+              run: npm ci
+            # `src/core` 방식의 새 프로젝트를 만들어 `kusto migrate` 로 전환하고 빌드해서 켠다.
+            - name: Migrate a new project
+              run: node packages/core/smoke-migrate.js ${{ matrix.template }}

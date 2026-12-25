@@ -68,13 +68,15 @@ export default router.build();
 
 ## 작성자: 확장 만들기
 
-확장은 `defineExtension(...)` 으로 정의한 `KustoExtension` 객체를 default export 하는 별도 패키지입니다.
+확장은 `KustoExtension` 객체를 만들어 주는 별도 패키지입니다.
+
+> **확장 패키지는 코어를 실행 중에 import 하지 않습니다.** 운영 빌드에서 코어는 번들 안에, 확장은 번들 밖에 있으므로, 확장이 코어를 부르면 코어가 두 벌 실행되어 등록 정보와 DB 연결이 갈라집니다. 필요한 것은 `ctx` 로 받고, 코어에서는 `import type` 만 쓰세요. 프로젝트의 `src/app/extensions/` 에 직접 쓰는 확장은 `@core/index` 의 `defineExtension` 을 써도 됩니다.
 
 ```typescript
-import { defineExtension } from '@core/index';
+import type { KustoExtension } from '@expressjs-kusto/core';
 
-export function react(options?: ReactExtensionOptions) {
-  return defineExtension({
+export function react(options?: ReactExtensionOptions): KustoExtension {
+  return {
     name: '@expressjs-kusto/react',
     version: '0.1.0',
 
@@ -100,7 +102,7 @@ export function react(options?: ReactExtensionOptions) {
       // ctx: { rootDir, appDir, isProduction, log }
       // 예: TSX 번들
     },
-  });
+  };
 }
 ```
 
@@ -118,7 +120,7 @@ declare module '<코어 안정 모듈 specifier>' {
 }
 ```
 
-> `<코어 안정 모듈 specifier>` 는 `ExpressRouter` 가 선언된 모듈입니다. 이 저장소 기준으로는 `@lib/http/routing/expressRouter`, 배포 패키지 기준으로는 그에 대응하는 공개 타입 경로입니다. 이 specifier 는 공개 계약으로 고정되며, 변경 시 메이저로 취급합니다.
+> `<코어 안정 모듈 specifier>` 는 `ExpressRouter` 가 선언된 모듈입니다. `@lib/http/routing/expressRouter` 를 쓰세요. 코어를 `src/core` 에 두든 npm 으로 설치하든 프로젝트의 별칭이 같은 이름을 가리킵니다. 이 specifier 는 공개 계약으로 고정되며, 변경 시 메이저로 취급합니다.
 
 ## 동작 방식 / 부팅 순서
 

@@ -9,14 +9,17 @@ Builds `src/core` into the npm package `@expressjs-kusto/core`. The source stays
 - When you document a new `@core/`, `@lib/` or `@ext/` import path, add it to `PUBLIC_PATHS` (`tests/unit/core-package/public-paths.test.ts`).
 
 ### build.js
-- **Responsibility**: `node packages/core/build.js [outDir]` (default `.kusto/package`). Compiles without `.kusto/generated`, so no project names leak into the declarations; rewrites `@core`/`@lib`/`@ext` imports to relative paths; copies the generator scripts, `README.md` and `LICENSE`; writes `package.json` (`bin`: `kusto` -> `cli/kusto.js`). Compiled files sit at the package root with the layout of `src/core`, so subpaths work without `exports` support.
+- **Responsibility**: `node packages/core/build.js [outDir]` (default `.kusto/package`). Compiles without `.kusto/generated`, so no project names leak into the declarations; rewrites `@core`/`@lib`/`@ext` imports to relative paths; copies the generator scripts, `README.md` and `LICENSE`; writes `migration.json` for `kusto migrate`: the hashes of every version of the framework files in the git history (so a full clone is required) and the packaged `src/index.ts` and `webpack.config.js`; writes `package.json` (`bin`: `kusto` -> `cli/kusto.js`). Compiled files sit at the package root with the layout of `src/core`, so subpaths work without `exports` support.
 - Replaces `outDir` only when it is empty or holds a previous build. Fails when a packaged file imports an unpackaged one, when an imported package (including the `@types/*` of a declaration) is not declared, or when a public path is missing.
-- **Exports**: `build(outDir)`, `manifest()`.
+- **Exports**: `build(outDir)`, `manifest()`, `packagedEntry(source)` (`src/index.ts` with the core imported from the package).
 
 ### smoke.js
 - **Responsibility**: `node packages/core/smoke.js [npm|pnpm] [--keep]`. Packs the build, installs it in a new project outside the repository, and runs (CI: `.github/workflows/package.yml`) the type check (right and wrong code), declaration check, jest, the installed `kusto` command (`generate`, `db generate/migrate/seed/execute`, `extensions build`, `update`, `monitor`, also from subfolders), the development server and the production bundle, both with SQLite CRUD. `migrate -t dev` is not covered (Prisma requires a terminal); the migration is written with `-t diff` and applied with `-t deploy`. It reuses this repository's `src/index.ts` and webpack, tsconfig and jest configuration with only the core location changed. `--keep` leaves the project on disk; a failure always does.
 
+### smoke-migrate.js
+- **Responsibility**: `node packages/core/smoke-migrate.js [<git ref>] [--keep]` (CI: same workflow). Creates a project from `git archive <ref>` (default `HEAD`; CI also uses `framework-v0.2.13`; what `create-kusto-app` downloads, so commit first), checks that `kusto migrate` refuses a modified core and that the preview changes nothing, then applies it and starts the development server and the production bundle.
+
 ### README.md
-- The package's npm page: installation, aliases, the `kusto` command, bundling.
+- The package's npm page: installation, aliases, the `kusto` command, migration, bundling.
 
 **Depends on**: root `package.json`, `tsconfig.json`, `LICENSE`; `typescript`. Nothing depends on this folder except its test and CI.

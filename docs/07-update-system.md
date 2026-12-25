@@ -1,6 +1,7 @@
 # 🔄 업데이트 시스템
 
 프레임워크 코어(`src/core`) 파일을 GitHub 릴리스에서 받아 안전하게 갱신하는 자체 업데이터.
+코어를 `src/core` 에 두는 프로젝트에만 해당한다. npm 패키지로 설치했다면 `npm install @expressjs-kusto/core@latest` 로 갱신한다([전환 안내](./17-migration-npm-package.md)).
 구현은 **`src/core/updater/`** 에 있으며, 통합 `kusto` CLI 의 `update` 서브커맨드로 노출된다.
 
 > 업데이터가 쓰거나 지우는 파일은 허용 목록뿐이다: `src/core/**`(업데이터 자신인 `src/core/updater/` 와

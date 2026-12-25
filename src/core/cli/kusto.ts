@@ -46,7 +46,9 @@ const kusto = new Command('kusto')
 // 패키지로 설치하면 하위 폴더에서도 실행할 수 있다. 모든 명령이 cwd 를 프로젝트 루트로 보므로 여기서 옮긴다.
 // 이 훅은 옵션을 읽은 뒤에 돈다 — 파일 경로 옵션은 사용자가 있던 폴더를 기준으로 이미 풀려 있다.
 kusto.hook('preAction', (_kusto, command) => {
-    if (!IS_PACKAGE) return;
+    // migrate 는 아직 패키지를 쓰지 않는 프로젝트에서 돈다.
+    const isMigrate = command.name() === 'migrate' && command.parent === kusto;
+    if (!IS_PACKAGE || isMigrate) return;
     const root = findDependentProject(manifest.name, process.cwd());
     if (root) process.chdir(root);
     // monitor 는 주소만 있으면 된다.
@@ -78,6 +80,21 @@ function packageUpdateCommand(): Command {
 }
 
 kusto.addCommand(IS_PACKAGE ? packageUpdateCommand() : require('./zipUpdate').updateCommand);
+
+// ── migrate: `src/core` 방식의 프로젝트를 npm 패키지로 전환 (패키지에만 있다) ──────
+if (IS_PACKAGE) {
+    kusto
+        .command('migrate')
+        .description('Move a project from src/core to this npm package (preview by default)')
+        .option('--apply', 'Change the files and install the package')
+        .option(
+            '--core <spec>',
+            'Package to install: a version, a tag or a .tgz file (default: this one)',
+        )
+        .action((opts) => {
+            process.exitCode = require('./migrate').runMigrate(process.cwd(), CORE_DIR, opts);
+        });
+}
 
 // ── monitor: 실행 중인 dev 서버의 실시간 상태(htop 형) ───────────────────────
 kusto

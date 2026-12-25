@@ -130,6 +130,7 @@ npm create kusto-app@latest my-app -- --react
 | 14 | [0.2.13 마이그레이션](./docs/14-migration-0.2.13.md) |
 | 15 | [인증 가이드](./docs/15-authentication.md) |
 | 16 | [코어 등록 방식 전환](./docs/16-migration-core-register.md) |
+| 17 | [npm 패키지로 전환](./docs/17-migration-npm-package.md) |
 
 > 일괄 포맷 커밋이 `git blame`을 가리지 않도록: `git config blame.ignoreRevsFile .git-blame-ignore-revs`
 

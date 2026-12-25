@@ -11,7 +11,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const assert = require('assert/strict');
-const { build } = require('./build');
+const { build, packagedEntry } = require('./build');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PACKAGE = '@expressjs-kusto/core';
@@ -92,7 +92,7 @@ async function pack() {
     const unexpected = files.filter(
         (file) =>
             !/\.(js|js\.map|d\.ts)$/.test(file) &&
-            !['package.json', 'README.md', 'LICENSE'].includes(file),
+            !['package.json', 'migration.json', 'README.md', 'LICENSE'].includes(file),
     );
     assert.deepEqual(unexpected, []);
     // 빌드한 PC 의 경로가 남아 있으면 안 된다.
@@ -171,10 +171,7 @@ function createProject(tarball) {
         'pnpm-workspace.yaml':
             "dangerouslyAllowAllBuilds: true\npublicHoistPattern: ['@prisma/client-runtime-utils']\n",
         '.env': `NODE_ENV=development\nAUTO_DOCS=true\nDEFAULT__KUSTO_RDB_URL=file:${path.join(project, 'dev.db').replace(/\\/g, '/')}\n`,
-        'src/index.ts': fs
-            .readFileSync(path.join(ROOT, 'src/index.ts'), 'utf8')
-            .replaceAll("'./core/", `'${PACKAGE}/`)
-            .replaceAll("'./core'", `'${PACKAGE}'`),
+        'src/index.ts': packagedEntry(fs.readFileSync(path.join(ROOT, 'src/index.ts'), 'utf8')),
         'src/app/db/default/schema.prisma': `
 generator client {
   provider = "prisma-client-js"
@@ -305,7 +302,7 @@ async function migrate() {
         'src/app/db/default/migrations/migration_lock.toml': 'provider = "sqlite"\n',
         'src/app/db/default/migrations/20260101000000_init/migration.sql': sql,
     });
-    await kusto('db migrate -d default -t deploy'.split(' '));
+    await kusto('db migrate -d default -t deploy'.split(' '), path.join(project, 'src/app'));
     fs.copyFileSync(path.join(project, 'dev.db'), path.join(project, 'empty.db'));
 }
 

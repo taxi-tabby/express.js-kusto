@@ -9,6 +9,7 @@ Because it is operator-facing terminal output, it is **exempt** from the runtime
 ```
 cli/
 ├── kusto.ts            # commander root: db / update / monitor (top) / generate / extensions
+├── migrate.ts          # `kusto migrate`: src/core project -> npm package (registered only in the npm package)
 ├── zipUpdate.ts        # `kusto update` for projects that keep the core in src/core (not in the npm package)
 └── monitor/            # `kusto monitor` htop-style TUI (zero runtime deps)
     ├── monitorTui.ts   # I/O: polls GET /__kusto/metrics, handles resize/keys/cleanup
@@ -24,10 +25,17 @@ cli/
 - **Commands**:
   - `kusto db <...>` — mounts the `program` exported by `@core/scripts/kusto-db-cli` (renamed `db`).
   - `kusto update check | apply [--dry-run] [-y|--yes] [--package <zip>] [--keep-backup] | build` — from `./zipUpdate`, required only when the core is in `src/core`. In the npm package `kusto update` changes nothing, prints the `npm install` command and exits 1.
+  - `kusto migrate [--apply] [--core <spec>]` — `runMigrate` (`./migrate`, lazy); only in the npm package.
   - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — loads the `.env` files like the server (`loadEnvFiles`), then `runMonitor` (`./monitor/monitorTui`). Port: `--port`, then an exported `PORT`, then `PORT` from `.env`, then 3000.
   - `kusto generate [--build]` — spawns `node src/core/scripts/generate.js` (child process, inherits stdio, exits with its status).
   - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook. In the npm package it first registers the project's aliases and `ts-node`, because activation files are TypeScript.
 - **Exports**: none (side-effecting entry module).
+
+### migrate.ts
+- **Responsibility**: moves a project that keeps the core in `src/core` to the npm package. Preview by default, `--apply` changes files, `--core <spec>` installs another version or a tarball. Run in the project root (no project lookup).
+- **Never loses user work**: refuses to start with uncommitted, untracked-by-git or hidden (skip-worktree) project files, Express 4, a workspace package, or `src/core` files whose content was never released (`migration.json`, written by `packages/core/build.js` from the git history; CRLF checkouts match too). Deletes only unmodified framework files: `src/core`, `bin/kusto.js`, `tsconfig.core-strict.json` and the framework's own `tests/**/*.test.ts`. Ignored files are deleted only when they are regenerated (`tmp/`, `generated-*`); others, such as backups of the old updater, stay and are listed. The package is installed and checked first, so a failed install leaves the core alone.
+- `src/index.ts` and `webpack.config.js` are replaced only when unmodified; when modified or missing, the lines to carry over are printed, the build is skipped and the exit code is 1. Then `build` and `typecheck` run.
+- **Exports**: `runMigrate(root, coreDir, options)` (returns the exit code), `rewriteTsconfig`, `rewritePackageJson`, `packageSpec` (a bare version or tag means the core, not an npm package of that name), `blobIds`, types `MigrationData`, `MigrateOptions`.
 
 ### zipUpdate.ts
 - **Responsibility**: the `update` command tree over `runUpdateCheck` (`@core/updater/compare`), `runUpdate` (`@core/updater/update`) and `generateAndCompress` (`@core/updater/generate`). Left out of the npm package together with the updater, so `kusto.ts` must not import it statically.

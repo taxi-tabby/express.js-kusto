@@ -213,7 +213,7 @@ const program = new Command();
 
 // Setup basic program info
 program
-    .name('kusto-db')
+    .name('kusto db')
     .description('CLI tool for managing Prisma databases in express.js-kusto project')
     .version('1.0.0');
 
@@ -337,10 +337,10 @@ export function displayMigrations(dbName: string): void {
     });
 
     console.log('💡 사용법:');
-    console.log(`   - 번호로 지정:    kusto-db rollback -d ${dbName} -t 1`);
-    console.log(`   - 이름으로 지정:   kusto-db rollback -d ${dbName} -t "migration_name"`);
-    console.log(`   - 미리보기:       kusto-db rollback -d ${dbName} -t 1 --preview`);
-    console.log(`   - 자세한 도움말:   kusto-db help -c rollback\n`);
+    console.log(`   - 번호로 지정:    kusto db rollback -d ${dbName} -t 1`);
+    console.log(`   - 이름으로 지정:   kusto db rollback -d ${dbName} -t "migration_name"`);
+    console.log(`   - 미리보기:       kusto db rollback -d ${dbName} -t 1 --preview`);
+    console.log(`   - 자세한 도움말:   kusto db help -c rollback\n`);
 }
 
 /**
@@ -392,7 +392,7 @@ export function validateMigrationTarget(dbName: string, target: string): string 
     migrations.forEach((migration, index) => {
         console.log(`   ${index + 1}. ${migration}`);
     });
-    console.log('\n📚 자세한 도움말: kusto-db help -c rollback');
+    console.log('\n📚 자세한 도움말: kusto db help -c rollback');
 
     return null;
 }
@@ -802,9 +802,9 @@ program
 
             if (options.type === 'dev' && options.createOnly) {
                 console.log(`   📝 Migration file created but not applied. Review and apply with:`);
-                console.log(`      kusto-db migrate -d ${db} -t dev -n "continue_${options.name}"`);
+                console.log(`      kusto db migrate -d ${db} -t dev -n "continue_${options.name}"`);
             } else if (options.type === 'dev' || options.type === 'push') {
-                console.log(`   🔄 Regenerate the client: kusto-db generate -d ${db}`);
+                console.log(`   🔄 Regenerate the client: kusto db generate -d ${db}`);
             }
         });
     });
@@ -917,10 +917,10 @@ program
             fail('❌ Target migration is required for rollback.');
             console.log('\n💡 사용법:');
             console.log(
-                '   1. 먼저 마이그레이션 목록 확인: kusto-db rollback -d ' + dbName + ' --list',
+                '   1. 먼저 마이그레이션 목록 확인: kusto db rollback -d ' + dbName + ' --list',
             );
-            console.log('   2. 롤백할 대상 지정: kusto-db rollback -d ' + dbName + ' -t <target>');
-            console.log('\n📚 자세한 도움말: kusto-db help -c rollback\n');
+            console.log('   2. 롤백할 대상 지정: kusto db rollback -d ' + dbName + ' -t <target>');
+            console.log('\n📚 자세한 도움말: kusto db help -c rollback\n');
             displayMigrations(dbName);
             return;
         }
@@ -1069,7 +1069,7 @@ async function performDownRollback(
     console.log(`\n⚠️  IMPORTANT: Please review the generated rollback SQL!`);
     console.log(`   The auto-generated SQL may need manual adjustments.`);
     console.log(`\n🚀 To apply: undo the same change in schema.prisma, then run`);
-    console.log(`   kusto-db migrate -d ${dbName} -t deploy`);
+    console.log(`   kusto db migrate -d ${dbName} -t deploy`);
 
     console.log(`\n✅ Down migration created for ${dbName}`);
     console.log(`   📝 Review the SQL file before applying`);
@@ -1164,7 +1164,7 @@ program
             console.log(`✅ Schema pull completed for ${db}`);
             if (options.print) return;
             console.log(`   📝 Prisma schema has been updated`);
-            console.log(`   🔄 Regenerate the client: kusto-db generate -d ${db}`);
+            console.log(`   🔄 Regenerate the client: kusto db generate -d ${db}`);
         });
     });
 
@@ -1199,7 +1199,7 @@ program
         await forEachDatabase(dbs, 'Schema push failed', async (db) => {
             await executePrismaCommand(db, buildPushArgs(options));
             console.log(`✅ Schema push completed for ${db}`);
-            console.log(`   🔄 Regenerate the client: kusto-db generate -d ${db}`);
+            console.log(`   🔄 Regenerate the client: kusto db generate -d ${db}`);
         });
     });
 
@@ -1442,20 +1442,20 @@ function showGeneralHelp(lang: 'en' | 'ko') {
                 { cmd: 'help', desc: 'Show this help or help for specific commands' },
             ],
             quickExamples: [
-                'kusto-db list                              # Show all databases',
-                'kusto-db migrate -d testdb1 -t dev -n "initial_migration"  # Create first migration',
-                'kusto-db migrate -d testdb1 -t status     # Check migration status',
-                'kusto-db rollback -d testdb1 --list       # List migrations for rollback',
-                'kusto-db rollback -d testdb1 -t 2 --preview  # Preview rollback to migration #2',
-                'kusto-db pull -d testdb1                  # Pull schema from database (DANGEROUS)',
-                'kusto-db push -d testdb1                  # Push schema to database (DANGEROUS)',
-                'kusto-db seed -d testdb1                  # Run database seeding (direct seed.ts)',
-                'kusto-db execute -d testdb1 -c "SELECT * FROM users"  # Execute SQL',
-                'kusto-db validate -a                      # Validate all schemas',
-                'kusto-db generate -a                      # Generate all clients',
-                'kusto-db studio -d testdb1                # Open database studio',
-                'kusto-db version                          # Show Prisma version',
-                'kusto-db debug -d testdb1                 # Show debug information',
+                'kusto db list                              # Show all databases',
+                'kusto db migrate -d testdb1 -t dev -n "initial_migration"  # Create first migration',
+                'kusto db migrate -d testdb1 -t status     # Check migration status',
+                'kusto db rollback -d testdb1 --list       # List migrations for rollback',
+                'kusto db rollback -d testdb1 -t 2 --preview  # Preview rollback to migration #2',
+                'kusto db pull -d testdb1                  # Pull schema from database (DANGEROUS)',
+                'kusto db push -d testdb1                  # Push schema to database (DANGEROUS)',
+                'kusto db seed -d testdb1                  # Run database seeding (direct seed.ts)',
+                'kusto db execute -d testdb1 -c "SELECT * FROM users"  # Execute SQL',
+                'kusto db validate -a                      # Validate all schemas',
+                'kusto db generate -a                      # Generate all clients',
+                'kusto db studio -d testdb1                # Open database studio',
+                'kusto db version                          # Show Prisma version',
+                'kusto db debug -d testdb1                 # Show debug information',
             ],
         },
         ko: {
@@ -1482,20 +1482,20 @@ function showGeneralHelp(lang: 'en' | 'ko') {
                 { cmd: 'help', desc: '이 도움말 또는 특정 명령어 도움말 표시' },
             ],
             quickExamples: [
-                'kusto-db list                              # 모든 데이터베이스 표시',
-                'kusto-db migrate -d testdb1 -t dev -n "initial_migration"  # 첫 번째 마이그레이션 생성',
-                'kusto-db migrate -d testdb1 -t status     # 마이그레이션 상태 확인',
-                'kusto-db rollback -d testdb1 --list       # 롤백 가능한 마이그레이션 목록',
-                'kusto-db rollback -d testdb1 -t 2 --preview  # 마이그레이션 #2로 롤백 미리보기',
-                'kusto-db pull -d testdb1                  # 데이터베이스에서 스키마 가져오기 (위험)',
-                'kusto-db push -d testdb1                  # 스키마를 데이터베이스에 푸시 (위험)',
-                'kusto-db seed -d testdb1                  # 데이터베이스 시딩 실행 (직접 seed.ts)',
-                'kusto-db execute -d testdb1 -c "SELECT * FROM users"  # SQL 실행',
-                'kusto-db validate -a                      # 모든 스키마 검증',
-                'kusto-db generate -a                      # 모든 클라이언트 생성',
-                'kusto-db studio -d testdb1                # 데이터베이스 스튜디오 열기',
-                'kusto-db version                          # Prisma 버전 표시',
-                'kusto-db debug -d testdb1                 # 디버그 정보 표시',
+                'kusto db list                              # 모든 데이터베이스 표시',
+                'kusto db migrate -d testdb1 -t dev -n "initial_migration"  # 첫 번째 마이그레이션 생성',
+                'kusto db migrate -d testdb1 -t status     # 마이그레이션 상태 확인',
+                'kusto db rollback -d testdb1 --list       # 롤백 가능한 마이그레이션 목록',
+                'kusto db rollback -d testdb1 -t 2 --preview  # 마이그레이션 #2로 롤백 미리보기',
+                'kusto db pull -d testdb1                  # 데이터베이스에서 스키마 가져오기 (위험)',
+                'kusto db push -d testdb1                  # 스키마를 데이터베이스에 푸시 (위험)',
+                'kusto db seed -d testdb1                  # 데이터베이스 시딩 실행 (직접 seed.ts)',
+                'kusto db execute -d testdb1 -c "SELECT * FROM users"  # SQL 실행',
+                'kusto db validate -a                      # 모든 스키마 검증',
+                'kusto db generate -a                      # 모든 클라이언트 생성',
+                'kusto db studio -d testdb1                # 데이터베이스 스튜디오 열기',
+                'kusto db version                          # Prisma 버전 표시',
+                'kusto db debug -d testdb1                 # 디버그 정보 표시',
             ],
         },
     };
@@ -1516,8 +1516,8 @@ function showGeneralHelp(lang: 'en' | 'ko') {
     });
 
     console.log(`\n💡 ${h.moreHelp}`);
-    console.log(`  kusto-db help -c <command> [--lang ko]`);
-    console.log(`  kusto-db help --lang ko                 # Korean help`);
+    console.log(`  kusto db help -c <command> [--lang ko]`);
+    console.log(`  kusto db help --lang ko                 # Korean help`);
     console.log('');
 }
 
@@ -1530,27 +1530,27 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
             list: {
                 title: '📋 List Command',
                 description: 'Lists all available databases in src/app/db directory',
-                usage: 'Usage: kusto-db list',
-                examples: ['kusto-db list                    # Show all databases'],
+                usage: 'Usage: kusto db list',
+                examples: ['kusto db list                    # Show all databases'],
             },
             generate: {
                 title: '🔧 Generate Command',
                 description: 'Generate Prisma client for one or all databases',
-                usage: 'Usage: kusto-db generate [options]',
+                usage: 'Usage: kusto db generate [options]',
                 options: [
                     '-d, --db <database>    Generate for specific database',
                     '-a, --all             Generate for all databases (default)',
                 ],
                 examples: [
-                    'kusto-db generate -d testdb1     # Generate for testdb1 only',
-                    'kusto-db generate -a             # Generate for all databases',
-                    'kusto-db generate                # Same as --all',
+                    'kusto db generate -d testdb1     # Generate for testdb1 only',
+                    'kusto db generate -a             # Generate for all databases',
+                    'kusto db generate                # Same as --all',
                 ],
             },
             migrate: {
                 title: '🔄 Migrate Command',
                 description: 'Manage Prisma migrations with various operations',
-                usage: 'Usage: kusto-db migrate [options]',
+                usage: 'Usage: kusto db migrate [options]',
                 options: [
                     '-d, --db <database>           Target specific database',
                     '-a, --all                     Target all databases',
@@ -1567,29 +1567,29 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '--rolled-back <migration>     Mark as rolled back (resolve only)',
                 ],
                 examples: [
-                    'kusto-db migrate -d testdb1 -t dev -n "add_users"      # Create and apply migration',
-                    'kusto-db migrate -d testdb1 -t dev -n "test" --create-only  # Create only',
-                    'kusto-db migrate -a -t deploy                         # Deploy all databases',
-                    'kusto-db migrate -d testdb1 -t status                 # Check migration status',
-                    'kusto-db migrate -d testdb1 -t reset                  # Reset database (dev only)',
-                    'kusto-db migrate -d testdb1 -t diff --from-empty      # Show schema diff',
+                    'kusto db migrate -d testdb1 -t dev -n "add_users"      # Create and apply migration',
+                    'kusto db migrate -d testdb1 -t dev -n "test" --create-only  # Create only',
+                    'kusto db migrate -a -t deploy                         # Deploy all databases',
+                    'kusto db migrate -d testdb1 -t status                 # Check migration status',
+                    'kusto db migrate -d testdb1 -t reset                  # Reset database (dev only)',
+                    'kusto db migrate -d testdb1 -t diff --from-empty      # Show schema diff',
                 ],
             },
             studio: {
                 title: '🖥️ Studio Command',
                 description: 'Open Prisma Studio for database management and data viewing',
-                usage: 'Usage: kusto-db studio -d <database>',
+                usage: 'Usage: kusto db studio -d <database>',
                 options: ['-d, --db <database>    Database to open in Prisma Studio (required)'],
                 examples: [
-                    'kusto-db studio -d testdb1       # Open Prisma Studio for testdb1',
-                    'kusto-db studio -d testdb2       # Open Prisma Studio for testdb2',
+                    'kusto db studio -d testdb1       # Open Prisma Studio for testdb1',
+                    'kusto db studio -d testdb2       # Open Prisma Studio for testdb2',
                 ],
             },
             pull: {
                 title: '📥 Pull Command (DANGEROUS)',
                 description:
                     'Pull schema from database to update Prisma schema. This overwrites your current schema!',
-                usage: 'Usage: kusto-db pull [options]',
+                usage: 'Usage: kusto db pull [options]',
                 options: [
                     '-d, --db <database>    Pull schema for specific database',
                     '-a, --all             Pull schema for all databases',
@@ -1597,10 +1597,10 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '--print               Print the schema instead of writing to file',
                 ],
                 examples: [
-                    'kusto-db pull -d testdb1         # Pull schema from testdb1 (requires confirmation)',
-                    'kusto-db pull -a                 # Pull schema for all databases',
-                    'kusto-db pull -d testdb1 --print # Show schema without writing to file',
-                    'kusto-db pull -d testdb1 --force # Force pull without additional warnings',
+                    'kusto db pull -d testdb1         # Pull schema from testdb1 (requires confirmation)',
+                    'kusto db pull -a                 # Pull schema for all databases',
+                    'kusto db pull -d testdb1 --print # Show schema without writing to file',
+                    'kusto db pull -d testdb1 --force # Force pull without additional warnings',
                 ],
                 warning:
                     '🚨 This command requires double security confirmation as it overwrites your schema!',
@@ -1608,7 +1608,7 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
             push: {
                 title: '📤 Push Command (DANGEROUS)',
                 description: 'Push Prisma schema changes to database. This can cause data loss!',
-                usage: 'Usage: kusto-db push [options]',
+                usage: 'Usage: kusto db push [options]',
                 options: [
                     '-d, --db <database>        Push schema for specific database',
                     '-a, --all                 Push schema for all databases',
@@ -1616,9 +1616,9 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '--force-reset             Force reset the database before push',
                 ],
                 examples: [
-                    'kusto-db push -d testdb1                    # Push schema to testdb1 (requires confirmation)',
-                    'kusto-db push -a                           # Push schema for all databases',
-                    'kusto-db push -d testdb1 --accept-data-loss # Push accepting potential data loss',
+                    'kusto db push -d testdb1                    # Push schema to testdb1 (requires confirmation)',
+                    'kusto db push -a                           # Push schema for all databases',
+                    'kusto db push -d testdb1 --accept-data-loss # Push accepting potential data loss',
                 ],
                 warning:
                     '🚨 This command requires double security confirmation as it can cause data loss!',
@@ -1626,14 +1626,14 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
             seed: {
                 title: '🌱 Seed Command',
                 description: 'Run database seeding scripts to populate database with initial data',
-                usage: 'Usage: kusto-db seed [options]',
+                usage: 'Usage: kusto db seed [options]',
                 options: [
                     '-d, --db <database>    Seed specific database',
                     '-a, --all             Seed all databases',
                 ],
                 examples: [
-                    'kusto-db seed -d testdb1         # Run seeding for testdb1 (direct seed.ts)',
-                    'kusto-db seed -a                 # Run seeding for all databases (direct seed.ts)',
+                    'kusto db seed -d testdb1         # Run seeding for testdb1 (direct seed.ts)',
+                    'kusto db seed -a                 # Run seeding for all databases (direct seed.ts)',
                 ],
                 notes: [
                     '📄 Executes seed.ts files directly using ts-node',
@@ -1643,46 +1643,46 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
             execute: {
                 title: '🗃️ Execute Command',
                 description: 'Execute raw SQL commands against database',
-                usage: 'Usage: kusto-db execute [options]',
+                usage: 'Usage: kusto db execute [options]',
                 options: [
                     '-d, --db <database>       Target database (required)',
                     '-f, --file <file>         SQL file to execute',
                     '-c, --command <command>   SQL command to execute',
                 ],
                 examples: [
-                    'kusto-db execute -d testdb1 -c "SELECT * FROM users"     # Execute SQL command',
-                    'kusto-db execute -d testdb1 -f ./scripts/cleanup.sql     # Execute SQL file',
-                    'kusto-db execute -d testdb1 -c "UPDATE users SET active = true"  # Update query',
+                    'kusto db execute -d testdb1 -c "SELECT * FROM users"     # Execute SQL command',
+                    'kusto db execute -d testdb1 -f ./scripts/cleanup.sql     # Execute SQL file',
+                    'kusto db execute -d testdb1 -c "UPDATE users SET active = true"  # Update query',
                 ],
             },
             validate: {
                 title: '🔍 Validate Command',
                 description: 'Validate Prisma schema files for syntax and consistency',
-                usage: 'Usage: kusto-db validate [options]',
+                usage: 'Usage: kusto db validate [options]',
                 options: [
                     '-d, --db <database>    Validate specific database schema',
                     '-a, --all             Validate all database schemas (default)',
                 ],
                 examples: [
-                    'kusto-db validate -d testdb1     # Validate testdb1 schema only',
-                    'kusto-db validate -a             # Validate all schemas',
-                    'kusto-db validate                # Same as --all',
+                    'kusto db validate -d testdb1     # Validate testdb1 schema only',
+                    'kusto db validate -a             # Validate all schemas',
+                    'kusto db validate                # Same as --all',
                 ],
             },
             version: {
                 title: '📦 Version Command',
                 description: 'Show Prisma CLI version information',
-                usage: 'Usage: kusto-db version',
-                examples: ['kusto-db version                 # Show Prisma CLI version info'],
+                usage: 'Usage: kusto db version',
+                examples: ['kusto db version                 # Show Prisma CLI version info'],
             },
             debug: {
                 title: '🔧 Debug Command',
                 description: 'Show debug information for troubleshooting',
-                usage: 'Usage: kusto-db debug [options]',
+                usage: 'Usage: kusto db debug [options]',
                 options: ['-d, --db <database>    Show debug info for specific database'],
                 examples: [
-                    'kusto-db debug                   # Show general debug information',
-                    'kusto-db debug -d testdb1        # Show debug info for testdb1',
+                    'kusto db debug                   # Show general debug information',
+                    'kusto db debug -d testdb1        # Show debug info for testdb1',
                 ],
             },
             rollback: {
@@ -1690,7 +1690,7 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 description: 'Rollback database migrations (DANGEROUS - can cause data loss)',
                 warning:
                     '⚠️  WARNING: This operation can cause data loss! Always backup your database first.',
-                usage: 'Usage: kusto-db rollback -d <database> [options]',
+                usage: 'Usage: kusto db rollback -d <database> [options]',
                 options: [
                     '-d, --db <database>       Specific database to rollback (required)',
                     '-t, --target <target>     Target migration (number, name, or partial name)',
@@ -1705,26 +1705,26 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '⏰ point-in-time  Reset to specific migration (backup future migrations)',
                 ],
                 examples: [
-                    'kusto-db rollback -d testdb1 --list                    # List available migrations',
-                    'kusto-db rollback -d testdb1 -t 2 --preview            # Preview rollback to migration #2',
-                    'kusto-db rollback -d testdb1 -t 20241215123456_add_users -m manual  # Manual rollback',
-                    'kusto-db rollback -d testdb1 -t "add_users" -m down    # Create down migration',
-                    'kusto-db rollback -d testdb1 -t 3 -m point-in-time     # Point-in-time rollback',
+                    'kusto db rollback -d testdb1 --list                    # List available migrations',
+                    'kusto db rollback -d testdb1 -t 2 --preview            # Preview rollback to migration #2',
+                    'kusto db rollback -d testdb1 -t 20241215123456_add_users -m manual  # Manual rollback',
+                    'kusto db rollback -d testdb1 -t "add_users" -m down    # Create down migration',
+                    'kusto db rollback -d testdb1 -t 3 -m point-in-time     # Point-in-time rollback',
                 ],
             },
             help: {
                 title: '❓ Help Command',
                 description: 'Show usage information and examples for commands',
-                usage: 'Usage: kusto-db help [options]',
+                usage: 'Usage: kusto db help [options]',
                 options: [
                     '-l, --lang <language>     Language for help (en|ko, default: en)',
                     '-c, --command <command>   Show help for specific command',
                 ],
                 examples: [
-                    'kusto-db help                    # Show general help in English',
-                    'kusto-db help --lang ko          # Show general help in Korean',
-                    'kusto-db help -c migrate         # Show migrate command help',
-                    'kusto-db help -c migrate --lang ko  # Show migrate help in Korean',
+                    'kusto db help                    # Show general help in English',
+                    'kusto db help --lang ko          # Show general help in Korean',
+                    'kusto db help -c migrate         # Show migrate command help',
+                    'kusto db help -c migrate --lang ko  # Show migrate help in Korean',
                 ],
             },
         },
@@ -1732,27 +1732,27 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
             list: {
                 title: '📋 List 명령어',
                 description: 'src/app/db 디렉토리의 모든 사용 가능한 데이터베이스를 나열합니다',
-                usage: '사용법: kusto-db list',
-                examples: ['kusto-db list                    # 모든 데이터베이스 표시'],
+                usage: '사용법: kusto db list',
+                examples: ['kusto db list                    # 모든 데이터베이스 표시'],
             },
             generate: {
                 title: '🔧 Generate 명령어',
                 description: '하나 또는 모든 데이터베이스용 Prisma 클라이언트를 생성합니다',
-                usage: '사용법: kusto-db generate [옵션]',
+                usage: '사용법: kusto db generate [옵션]',
                 options: [
                     '-d, --db <database>    특정 데이터베이스용 생성',
                     '-a, --all             모든 데이터베이스용 생성 (기본값)',
                 ],
                 examples: [
-                    'kusto-db generate -d testdb1     # testdb1만 생성',
-                    'kusto-db generate -a             # 모든 데이터베이스 생성',
-                    'kusto-db generate                # --all과 동일',
+                    'kusto db generate -d testdb1     # testdb1만 생성',
+                    'kusto db generate -a             # 모든 데이터베이스 생성',
+                    'kusto db generate                # --all과 동일',
                 ],
             },
             migrate: {
                 title: '🔄 Migrate 명령어',
                 description: '다양한 작업으로 Prisma 마이그레이션을 관리합니다',
-                usage: '사용법: kusto-db migrate [옵션]',
+                usage: '사용법: kusto db migrate [옵션]',
                 options: [
                     '-d, --db <database>           특정 데이터베이스 대상',
                     '-a, --all                     모든 데이터베이스 대상',
@@ -1769,29 +1769,29 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '--rolled-back <migration>     롤백된 것으로 표시 (resolve만)',
                 ],
                 examples: [
-                    'kusto-db migrate -d testdb1 -t dev -n "add_users"      # 마이그레이션 생성 및 적용',
-                    'kusto-db migrate -d testdb1 -t dev -n "test" --create-only  # 생성만',
-                    'kusto-db migrate -a -t deploy                         # 모든 데이터베이스 배포',
-                    'kusto-db migrate -d testdb1 -t status                 # 마이그레이션 상태 확인',
-                    'kusto-db migrate -d testdb1 -t reset                  # 데이터베이스 리셋 (개발만)',
-                    'kusto-db migrate -d testdb1 -t diff --from-empty      # 스키마 차이점 표시',
+                    'kusto db migrate -d testdb1 -t dev -n "add_users"      # 마이그레이션 생성 및 적용',
+                    'kusto db migrate -d testdb1 -t dev -n "test" --create-only  # 생성만',
+                    'kusto db migrate -a -t deploy                         # 모든 데이터베이스 배포',
+                    'kusto db migrate -d testdb1 -t status                 # 마이그레이션 상태 확인',
+                    'kusto db migrate -d testdb1 -t reset                  # 데이터베이스 리셋 (개발만)',
+                    'kusto db migrate -d testdb1 -t diff --from-empty      # 스키마 차이점 표시',
                 ],
             },
             studio: {
                 title: '🖥️ Studio 명령어',
                 description: '데이터베이스 관리 및 데이터 보기를 위한 Prisma Studio를 엽니다',
-                usage: '사용법: kusto-db studio -d <database>',
+                usage: '사용법: kusto db studio -d <database>',
                 options: ['-d, --db <database>    Prisma Studio에서 열 데이터베이스 (필수)'],
                 examples: [
-                    'kusto-db studio -d testdb1       # testdb1용 Prisma Studio 열기',
-                    'kusto-db studio -d testdb2       # testdb2용 Prisma Studio 열기',
+                    'kusto db studio -d testdb1       # testdb1용 Prisma Studio 열기',
+                    'kusto db studio -d testdb2       # testdb2용 Prisma Studio 열기',
                 ],
             },
             pull: {
                 title: '📥 Pull 명령어 (위험)',
                 description:
                     'Prisma 스키마를 업데이트하기 위해 데이터베이스에서 스키마를 가져옵니다. 현재 스키마를 덮어씁니다!',
-                usage: '사용법: kusto-db pull [옵션]',
+                usage: '사용법: kusto db pull [옵션]',
                 options: [
                     '-d, --db <database>    특정 데이터베이스 스키마 가져오기',
                     '-a, --all             모든 데이터베이스 스키마 가져오기',
@@ -1799,10 +1799,10 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '--print               파일에 쓰지 않고 스키마만 출력',
                 ],
                 examples: [
-                    'kusto-db pull -d testdb1         # testdb1에서 스키마 가져오기 (확인 필요)',
-                    'kusto-db pull -a                 # 모든 데이터베이스 스키마 가져오기',
-                    'kusto-db pull -d testdb1 --print # 파일에 쓰지 않고 스키마만 표시',
-                    'kusto-db pull -d testdb1 --force # 추가 경고 없이 강제 가져오기',
+                    'kusto db pull -d testdb1         # testdb1에서 스키마 가져오기 (확인 필요)',
+                    'kusto db pull -a                 # 모든 데이터베이스 스키마 가져오기',
+                    'kusto db pull -d testdb1 --print # 파일에 쓰지 않고 스키마만 표시',
+                    'kusto db pull -d testdb1 --force # 추가 경고 없이 강제 가져오기',
                 ],
                 warning: '🚨 이 명령어는 스키마를 덮어쓰므로 이중 보안 확인이 필요합니다!',
             },
@@ -1810,7 +1810,7 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 title: '📤 Push 명령어 (위험)',
                 description:
                     'Prisma 스키마 변경사항을 데이터베이스에 푸시합니다. 데이터 손실이 발생할 수 있습니다!',
-                usage: '사용법: kusto-db push [옵션]',
+                usage: '사용법: kusto db push [옵션]',
                 options: [
                     '-d, --db <database>        특정 데이터베이스에 스키마 푸시',
                     '-a, --all                 모든 데이터베이스에 스키마 푸시',
@@ -1818,9 +1818,9 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '--force-reset             푸시 전 데이터베이스 강제 리셋',
                 ],
                 examples: [
-                    'kusto-db push -d testdb1                    # testdb1에 스키마 푸시 (확인 필요)',
-                    'kusto-db push -a                           # 모든 데이터베이스에 스키마 푸시',
-                    'kusto-db push -d testdb1 --accept-data-loss # 잠재적 데이터 손실 허용하고 푸시',
+                    'kusto db push -d testdb1                    # testdb1에 스키마 푸시 (확인 필요)',
+                    'kusto db push -a                           # 모든 데이터베이스에 스키마 푸시',
+                    'kusto db push -d testdb1 --accept-data-loss # 잠재적 데이터 손실 허용하고 푸시',
                 ],
                 warning:
                     '🚨 이 명령어는 데이터 손실을 야기할 수 있으므로 이중 보안 확인이 필요합니다!',
@@ -1829,14 +1829,14 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 title: '🌱 Seed 명령어',
                 description:
                     '초기 데이터로 데이터베이스를 채우기 위해 데이터베이스 시딩 스크립트를 실행합니다',
-                usage: '사용법: kusto-db seed [옵션]',
+                usage: '사용법: kusto db seed [옵션]',
                 options: [
                     '-d, --db <database>    특정 데이터베이스 시딩',
                     '-a, --all             모든 데이터베이스 시딩',
                 ],
                 examples: [
-                    'kusto-db seed -d testdb1         # testdb1 시딩 실행 (직접 seed.ts)',
-                    'kusto-db seed -a                 # 모든 데이터베이스 시딩 실행 (직접 seed.ts)',
+                    'kusto db seed -d testdb1         # testdb1 시딩 실행 (직접 seed.ts)',
+                    'kusto db seed -a                 # 모든 데이터베이스 시딩 실행 (직접 seed.ts)',
                 ],
                 notes: [
                     '📄 ts-node를 사용하여 seed.ts 파일을 직접 실행합니다',
@@ -1846,46 +1846,46 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
             execute: {
                 title: '🗃️ Execute 명령어',
                 description: '데이터베이스에 대해 원시 SQL 명령을 실행합니다',
-                usage: '사용법: kusto-db execute [옵션]',
+                usage: '사용법: kusto db execute [옵션]',
                 options: [
                     '-d, --db <database>       대상 데이터베이스 (필수)',
                     '-f, --file <file>         실행할 SQL 파일',
                     '-c, --command <command>   실행할 SQL 명령',
                 ],
                 examples: [
-                    'kusto-db execute -d testdb1 -c "SELECT * FROM users"     # SQL 명령 실행',
-                    'kusto-db execute -d testdb1 -f ./scripts/cleanup.sql     # SQL 파일 실행',
-                    'kusto-db execute -d testdb1 -c "UPDATE users SET active = true"  # 업데이트 쿼리',
+                    'kusto db execute -d testdb1 -c "SELECT * FROM users"     # SQL 명령 실행',
+                    'kusto db execute -d testdb1 -f ./scripts/cleanup.sql     # SQL 파일 실행',
+                    'kusto db execute -d testdb1 -c "UPDATE users SET active = true"  # 업데이트 쿼리',
                 ],
             },
             validate: {
                 title: '🔍 Validate 명령어',
                 description: '구문과 일관성을 위해 Prisma 스키마 파일을 검증합니다',
-                usage: '사용법: kusto-db validate [옵션]',
+                usage: '사용법: kusto db validate [옵션]',
                 options: [
                     '-d, --db <database>    특정 데이터베이스 스키마 검증',
                     '-a, --all             모든 데이터베이스 스키마 검증 (기본값)',
                 ],
                 examples: [
-                    'kusto-db validate -d testdb1     # testdb1 스키마만 검증',
-                    'kusto-db validate -a             # 모든 스키마 검증',
-                    'kusto-db validate                # --all과 동일',
+                    'kusto db validate -d testdb1     # testdb1 스키마만 검증',
+                    'kusto db validate -a             # 모든 스키마 검증',
+                    'kusto db validate                # --all과 동일',
                 ],
             },
             version: {
                 title: '📦 Version 명령어',
                 description: 'Prisma CLI 버전 정보를 표시합니다',
-                usage: '사용법: kusto-db version',
-                examples: ['kusto-db version                 # Prisma CLI 버전 정보 표시'],
+                usage: '사용법: kusto db version',
+                examples: ['kusto db version                 # Prisma CLI 버전 정보 표시'],
             },
             debug: {
                 title: '🔧 Debug 명령어',
                 description: '문제 해결을 위한 디버그 정보를 표시합니다',
-                usage: '사용법: kusto-db debug [옵션]',
+                usage: '사용법: kusto db debug [옵션]',
                 options: ['-d, --db <database>    특정 데이터베이스의 디버그 정보 표시'],
                 examples: [
-                    'kusto-db debug                   # 일반 디버그 정보 표시',
-                    'kusto-db debug -d testdb1        # testdb1의 디버그 정보 표시',
+                    'kusto db debug                   # 일반 디버그 정보 표시',
+                    'kusto db debug -d testdb1        # testdb1의 디버그 정보 표시',
                 ],
             },
             rollback: {
@@ -1893,7 +1893,7 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                 description: '데이터베이스 마이그레이션을 롤백합니다 (위험 - 데이터 손실 가능)',
                 warning:
                     '⚠️  경고: 이 작업은 데이터 손실을 야기할 수 있습니다! 항상 데이터베이스를 먼저 백업하세요.',
-                usage: '사용법: kusto-db rollback -d <database> [옵션]',
+                usage: '사용법: kusto db rollback -d <database> [옵션]',
                 options: [
                     '-d, --db <database>       롤백할 특정 데이터베이스 (필수)',
                     '-t, --target <target>     대상 마이그레이션 (번호, 이름, 또는 부분 이름)',
@@ -1908,26 +1908,26 @@ function showCommandHelp(command: string, lang: 'en' | 'ko') {
                     '⏰ point-in-time  특정 마이그레이션으로 리셋 (이후 마이그레이션 백업)',
                 ],
                 examples: [
-                    'kusto-db rollback -d testdb1 --list                    # 사용 가능한 마이그레이션 목록',
-                    'kusto-db rollback -d testdb1 -t 2 --preview            # 마이그레이션 #2로 롤백 미리보기',
-                    'kusto-db rollback -d testdb1 -t 20241215123456_add_users -m manual  # 수동 롤백',
-                    'kusto-db rollback -d testdb1 -t "add_users" -m down    # 다운 마이그레이션 생성',
-                    'kusto-db rollback -d testdb1 -t 3 -m point-in-time     # 특정 시점 롤백',
+                    'kusto db rollback -d testdb1 --list                    # 사용 가능한 마이그레이션 목록',
+                    'kusto db rollback -d testdb1 -t 2 --preview            # 마이그레이션 #2로 롤백 미리보기',
+                    'kusto db rollback -d testdb1 -t 20241215123456_add_users -m manual  # 수동 롤백',
+                    'kusto db rollback -d testdb1 -t "add_users" -m down    # 다운 마이그레이션 생성',
+                    'kusto db rollback -d testdb1 -t 3 -m point-in-time     # 특정 시점 롤백',
                 ],
             },
             help: {
                 title: '❓ Help 명령어',
                 description: '명령어의 사용 정보와 예시를 표시합니다',
-                usage: '사용법: kusto-db help [옵션]',
+                usage: '사용법: kusto db help [옵션]',
                 options: [
                     '-l, --lang <language>     도움말 언어 (en|ko, 기본값: en)',
                     '-c, --command <command>   특정 명령어 도움말 표시',
                 ],
                 examples: [
-                    'kusto-db help                    # 영어로 일반 도움말 표시',
-                    'kusto-db help --lang ko          # 한국어로 일반 도움말 표시',
-                    'kusto-db help -c migrate         # migrate 명령어 도움말 표시',
-                    'kusto-db help -c migrate --lang ko  # 한국어로 migrate 도움말 표시',
+                    'kusto db help                    # 영어로 일반 도움말 표시',
+                    'kusto db help --lang ko          # 한국어로 일반 도움말 표시',
+                    'kusto db help -c migrate         # migrate 명령어 도움말 표시',
+                    'kusto db help -c migrate --lang ko  # 한국어로 migrate 도움말 표시',
                 ],
             },
         },

@@ -9,6 +9,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { builtinModules } = require('module');
 const ts = require('typescript');
 const {
@@ -35,6 +36,7 @@ function build(outDir) {
     const used = new Set();
     for (const file of files) rewriteImports(file, outDir, used);
     copyScripts(outDir);
+    fs.writeFileSync(path.join(outDir, 'migration.json'), JSON.stringify(migrationData()));
     checkDependencies(used);
     checkPublicPaths(outDir);
     fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify(manifest(), null, 4) + '\n');
@@ -160,6 +162,43 @@ function checkDependencies(used) {
     if (missing.length) throw new Error(`Undeclared packages are imported: ${missing.join(', ')}`);
 }
 
+/**
+ * `kusto migrate` 가 쓰는 자료(`src/core/cli/migrate.ts` 의 MigrationData). 배포한 적 있는 내용은 모두 git 기록에
+ * 있으므로, 거기 없는 파일은 사용자가 고친 것이다.
+ */
+function migrationData() {
+    const git = (args, input) =>
+        execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28, input });
+    if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+        throw new Error('The full git history is required (git fetch --unshallow)');
+    }
+    const owned = ['src/core', 'tests', 'bin/kusto.js', 'tsconfig.core-strict.json'];
+    const replaced = ['src/index.ts', 'webpack.config.js'];
+    const paths = [...owned, ...replaced];
+    const objects = git(['rev-list', '--objects', '--full-history', 'HEAD', '--', ...paths]);
+    // 커밋하지 않은 지금 내용도 넣어야 배포 전에 시험할 수 있다.
+    const current = git(['ls-files', '-z', '--', ...paths])
+        .split('\0')
+        .filter((file) => file && fs.existsSync(path.join(ROOT, file)));
+    const hashes = git(['hash-object', '--stdin-paths'], current.join('\n')).split('\n');
+    const blobs = objects
+        .split('\n')
+        .filter((line) => line.includes(' '))
+        .concat(hashes.filter(Boolean))
+        .map((line) => line.slice(0, 12));
+    const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+    return {
+        blobs: [...new Set(blobs)].sort(),
+        files: {
+            'src/index.ts': packagedEntry(read('src/index.ts')),
+            'webpack.config.js': read('webpack.config.js'),
+        },
+    };
+}
+
+/** 이 저장소의 `src/index.ts` 를 설치된 코어를 쓰도록 바꾼 것. */
+const packagedEntry = (source) => source.replace(/(['"])\.\/core(?=[/'"])/g, `$1${NAME}`);
+
 function checkPublicPaths(outDir) {
     for (const name of PUBLIC_PATHS) {
         for (const extension of ['.js', '.d.ts']) {
@@ -218,7 +257,7 @@ function manifest() {
     };
 }
 
-module.exports = { build, manifest };
+module.exports = { build, manifest, packagedEntry };
 
 if (require.main === module) {
     const outDir = path.resolve(process.argv[2] ?? path.join(ROOT, '.kusto/package'));

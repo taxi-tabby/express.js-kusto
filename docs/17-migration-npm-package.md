@@ -81,4 +81,4 @@ npm install @expressjs-kusto/core@latest
 
 ## 📖 문서 네비게이션
 
-**◀️ 이전**: [⬆️ 코어 등록 방식 전환](./16-migration-core-register.md)
+**◀️ 이전**: [⬆️ 0.3.0 마이그레이션](./16-migration-core-register.md)

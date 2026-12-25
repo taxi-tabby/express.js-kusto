@@ -1,6 +1,8 @@
-# 코어 등록 방식 전환 가이드
+# 0.3.0 마이그레이션 가이드
 
-> **0.2.13 다음 버전으로 올릴 때.** `npm run dev`, `npm start`, `npm run build` 는 고칠 것 없이 동작합니다. CI, 서버 밖에서 코어를 쓰는 스크립트, 소스로 실행하는 컨테이너는 아래를 확인하세요.
+> **`kusto update` 로 0.2.13 에서 0.3.0 으로 올릴 때.** `npm run dev`, `npm start`, `npm run build` 는 고칠 것 없이 동작합니다. CI, 서버 밖에서 코어를 쓰는 스크립트, 소스로 실행하는 컨테이너는 아래를 확인하세요.
+>
+> 0.3.0 부터는 코어를 `src/core` 에 복사하는 대신 npm 패키지로 설치할 수도 있습니다. zip 업데이트는 0.4.0 이 마지막입니다. 바꾸는 방법은 [npm 패키지로 전환](./17-migration-npm-package.md)에 있고, 지금 하지 않아도 됩니다.
 
 코어는 이제 `src/app` 을 직접 읽지 않습니다. `npm run generate` 가 만든 `.kusto/generated/` 가 모듈·저장소·DB 의 목록과 타입을 코어에 등록합니다. 전에는 `src/core/lib/types/generated-*.ts` 에 있었고 git 에 커밋했지만, 새 폴더는 커밋하지 않습니다.
 

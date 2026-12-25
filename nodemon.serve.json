@@ -1,0 +1,10 @@
+{
+    "watch": ["src", ".env*"],
+    "ext": "ts,js,json,env",
+    "ignore": ["**/*.test.ts", "**/*.spec.ts", "**/node_modules/**"],
+    "exec": "npm run generate -- --build && npm run serve",
+    "env": {
+        "NODE_ENV": "development"
+    },
+    "delay": 1000
+}

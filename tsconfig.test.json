@@ -1,0 +1,10 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "rootDir": ".",
+        "types": ["node", "jest"],
+        "noEmit": true
+    },
+    "include": ["src/**/*.ts", "tests/**/*.ts", ".kusto/generated/**/*.ts"],
+    "exclude": ["node_modules", "dist"]
+}

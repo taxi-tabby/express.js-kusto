@@ -1,0 +1,8 @@
+dist/
+coverage/
+node_modules/
+.kusto/
+src/app/db/*/client/
+package-lock.json
+pnpm-lock.yaml
+*.md

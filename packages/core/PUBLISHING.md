@@ -1,0 +1,39 @@
+# `@expressjs-kusto/core` 배포
+
+시험판은 `1.2.3-beta.4` 형식으로 `beta` 태그에, 정식 버전은 `latest` 태그에 올립니다. 정식 버전은 루트 `package.json` 의 버전과 같아야 합니다. 시험판을 내려고 루트 버전을 바꾸지 마세요. zip 업데이트까지 배포됩니다.
+
+npm 에 올린 버전 번호는 지워도 다시 쓸 수 없습니다.
+
+## 첫 배포 (사람이 직접, 한 번)
+
+npm 의 자동 배포 설정은 패키지 설정 화면에 있어서, 패키지가 먼저 있어야 합니다. `@expressjs-kusto` 조직에 배포할 수 있는 계정으로, 최신 `main` 을 받은 깨끗한 폴더에서 실행합니다.
+
+```bash
+npm ci
+npm login
+node packages/core/build.js .kusto/package 0.3.0-beta.0
+npm publish ./.kusto/package --tag beta --dry-run
+npm publish ./.kusto/package --tag beta
+```
+
+처음 올린 버전은 `--tag beta` 로 올려도 `latest` 가 될 수 있습니다. `npm view @expressjs-kusto/core dist-tags` 로 확인하세요. 정식 버전을 내면 `latest` 가 그 버전으로 바뀝니다.
+
+## 자동 배포 연결 (한 번)
+
+npmjs.com 의 패키지 설정 → Trusted publishing → GitHub Actions 에 다음을 적습니다. 대소문자를 구분합니다.
+
+| 항목 | 값 |
+|---|---|
+| Organization or user | `taxi-tabby` |
+| Repository | `express.js-kusto` |
+| Workflow filename | `npm-publish.yml` |
+| Environment name | 비움 |
+| Allowed actions | `npm publish` 를 켬 |
+
+연결하고 2일 안에 이 방식으로 한 번 배포해야 합니다. 지나면 설정이 만료되어 다시 만들어야 합니다.
+
+배포에 성공하면 Publishing access 를 "Require two-factor authentication and disallow tokens" 로 바꿉니다. 저장된 토큰으로는 배포할 수 없게 됩니다.
+
+## 그다음부터
+
+GitHub 의 Actions → Publish npm package → Run workflow 에서 `main` 을 고르고 버전을 적습니다. 패키지를 새 프로젝트에 설치해 시험한 뒤 배포합니다. npm 토큰은 쓰지 않습니다.

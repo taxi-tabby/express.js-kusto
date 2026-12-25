@@ -139,9 +139,11 @@ extensions
     .option('--production', 'Build in production mode')
     .action(async (opts) => {
         // `src/core` 방식은 CLI 자체가 ts-node 와 별칭 위에서 돈다. 패키지는 JS 라 여기서 준비한다.
+        // 타입 검사는 하지 않는다. 활성화 파일의 `declare module '@lib/...'` 는 코어의 타입을 누가 먼저 읽어야
+        // 통과하는데 여기서는 아무도 읽지 않는다. 검사는 `npm run typecheck` 가 한다.
         if (IS_PACKAGE) {
             registerModuleAliases(process.cwd());
-            require(require.resolve('ts-node/register', { paths: [process.cwd()] }));
+            require(require.resolve('ts-node/register/transpile-only', { paths: [process.cwd()] }));
         }
         // 활성화 파일이 `injected`/`repo` 타입을 쓸 수 있도록 프로젝트 등록 파일을 먼저 싣는다.
         const generated = path.resolve(process.cwd(), '.kusto/generated/index.ts');

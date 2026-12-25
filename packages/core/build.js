@@ -1,7 +1,7 @@
 /**
  * `src/core` 를 npm 패키지 `@expressjs-kusto/core` 로 만든다.
  *
- *   node packages/core/build.js [출력 폴더]     (기본: .kusto/package)
+ *   node packages/core/build.js [출력 폴더] [버전]     (기본: .kusto/package, 루트 package.json 의 버전)
  *
  * 컴파일한 파일을 `src/core` 와 같은 구조로 패키지 최상위에 둔다. 그래서 프로젝트의 별칭은 앞부분만
  * 바꾸면 되고(`@lib/*` → `node_modules/@expressjs-kusto/core/lib/*`), `exports` 를 읽지 않는 모듈
@@ -29,7 +29,8 @@ const rootPackage = require(path.join(ROOT, 'package.json'));
 /** 코어 자신의 별칭 → `src/core` 안의 위치. 배포물에서는 모두 상대 경로가 된다. */
 const ALIASES = { '@core/': '', '@lib/': 'lib/', '@ext/': 'external/' };
 
-function build(outDir) {
+function build(outDir, version = rootPackage.version) {
+    checkVersion(version);
     assertReplaceable(outDir);
     fs.rmSync(outDir, { recursive: true, force: true });
     const files = compile(outDir);
@@ -39,9 +40,25 @@ function build(outDir) {
     fs.writeFileSync(path.join(outDir, 'migration.json'), JSON.stringify(migrationData()));
     checkDependencies(used);
     checkPublicPaths(outDir);
-    fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify(manifest(), null, 4) + '\n');
+    fs.writeFileSync(
+        path.join(outDir, 'package.json'),
+        JSON.stringify(manifest(version), null, 4) + '\n',
+    );
     fs.copyFileSync(path.join(__dirname, 'README.md'), path.join(outDir, 'README.md'));
     fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(outDir, 'LICENSE'));
+}
+
+/**
+ * 시험판(`0.3.0-beta.1`)은 zip 배포와 따로 낼 수 있다. 루트 버전을 바꾸면 zip 도 배포되기 때문이다.
+ * 정식 버전은 zip 과 같아야 한다.
+ */
+function checkVersion(version) {
+    if (!/^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(version)) {
+        throw new Error(`Invalid version '${version}': use 1.2.3 or 1.2.3-beta.4`);
+    }
+    if (!version.includes('-') && version !== rootPackage.version) {
+        throw new Error(`${version} is not the version in package.json (${rootPackage.version})`);
+    }
 }
 
 /** 비어 있거나 예전에 만든 패키지일 때만 지운다. 경로를 잘못 적으면 소스를 지울 수 있다. */
@@ -209,7 +226,7 @@ function checkPublicPaths(outDir) {
     }
 }
 
-function manifest() {
+function manifest(version = rootPackage.version) {
     const range = (name) => {
         const found =
             EXTRA_RANGES[name] ??
@@ -223,7 +240,7 @@ function manifest() {
     const entry = (file) => ({ types: `./${file}.d.ts`, default: `./${file}.js` });
     return {
         name: NAME,
-        version: rootPackage.version,
+        version,
         description: 'Express.js-Kusto framework core',
         license: rootPackage.license,
         repository: {
@@ -261,6 +278,6 @@ module.exports = { build, manifest, packagedEntry };
 
 if (require.main === module) {
     const outDir = path.resolve(process.argv[2] ?? path.join(ROOT, '.kusto/package'));
-    build(outDir);
+    build(outDir, process.argv[3]);
     console.log(outDir);
 }

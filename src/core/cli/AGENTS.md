@@ -28,7 +28,7 @@ cli/
   - `kusto migrate [--apply] [--core <spec>]` — `runMigrate` (`./migrate`, lazy); only in the npm package.
   - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — loads the `.env` files like the server (`loadEnvFiles`), then `runMonitor` (`./monitor/monitorTui`). Port: `--port`, then an exported `PORT`, then `PORT` from `.env`, then 3000.
   - `kusto generate [--build]` — spawns `node src/core/scripts/generate.js` (child process, inherits stdio, exits with its status).
-  - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook. In the npm package it first registers the project's aliases and `ts-node`, because activation files are TypeScript.
+  - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook. In the npm package it first registers the project's aliases and `ts-node` in transpile-only mode, because activation files are TypeScript and their `declare module '@lib/...'` cannot be resolved without the core's types in the program.
 - **Exports**: none (side-effecting entry module).
 
 ### migrate.ts

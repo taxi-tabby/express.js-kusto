@@ -21,7 +21,7 @@ npx @expressjs-kusto/core migrate
 | `Commit or discard these changes first` | 커밋하거나 되돌립니다. 되돌릴 수 있게 하려면 작업 폴더가 깨끗해야 합니다. |
 | `Git does not track ...`, `Git is told to ignore changes ...` | git 으로 되돌릴 수 없는 상태입니다. 파일을 커밋하거나 `skip-worktree`·`assume-unchanged` 표시를 풉니다. |
 | `This project uses Express 4` | 먼저 0.2.13 으로 올립니다. |
-| `... this is a workspace package` | 모노레포 안의 패키지는 지원하지 않습니다. 이 문서의 2·3번 항목을 직접 하고, 별칭은 코어가 실제로 설치된 `node_modules` 를 가리키게 하세요. |
+| `... this is a workspace package` | 모노레포 안의 패키지는 지원하지 않습니다. 이 문서의 2·3번 항목을 직접 하고, `package.json`·`tsconfig*.json` 의 별칭과 `clean` 스크립트의 경로는 코어가 실제로 설치된 `node_modules` 를 가리키게 하세요. |
 | `These files in src/core are ... your changes` | 배포한 적 없는 내용의 파일입니다. [직접 고친 코어](#4-코어를-직접-고쳤다면)를 보세요. |
 
 ## 2. 전환
@@ -43,7 +43,7 @@ npx @expressjs-kusto/core migrate --apply
 
 도구가 바꾸지 않고 `You need to do` 로 알려 주는 것입니다. 있으면 빌드를 건너뛰고 종료 코드 1 로 끝나므로, 고친 뒤 `npm run build` 를 실행하세요.
 
-- **고쳤거나 다른 이름을 쓰는 `src/index.ts`**: `./core` 로 시작하는 import 를 `@expressjs-kusto/core` 로 바꿉니다. 별칭은 아직 등록되기 전이라 여기서는 쓸 수 없습니다. 0.2.13 이하에서 왔다면 `ensureGenerated`, `../.kusto/generated`, `../.kusto/build` 를 읽는 줄도 추가합니다. 위치는 `bootEnv` 다음, 나머지 코어 import 앞입니다.
+- **고쳤거나 다른 이름을 쓰는 `src/index.ts`**: `./core` 로 시작하는 import 를 `@expressjs-kusto/core` 로 바꿉니다. 별칭을 등록하기 전의 import 에는 별칭을 쓸 수 없습니다. `is not exported` 오류가 나는 경로는 계속 지원하지 않는 내부 파일입니다. `@expressjs-kusto/core` 에서 가져올 수 있는지 먼저 보세요. 0.2.13 이하에서 왔다면 `ensureGenerated`, `../.kusto/generated`, `../.kusto/build` 를 읽는 줄도 추가합니다. 위치는 `bootEnv` 다음, 나머지 코어 import 앞입니다.
 - **고쳤거나 다른 이름을 쓰는 `webpack.config.js`**: 코어를 번들에 넣습니다. 빠뜨리면 운영 서버가 시작되지 않습니다.
 
   ```js
@@ -51,6 +51,7 @@ npx @expressjs-kusto/core migrate --apply
   ```
 
 - **`../core/...` 처럼 상대 경로로 코어를 쓰는 파일**: 패키지 이름이나 별칭으로 바꿉니다.
+- **서버를 거치지 않고 코어를 쓰는 스크립트와 테스트**: `No project is registered` 오류가 나면 [16번 문서 2절](./16-migration-core-register.md)대로 등록 파일을 먼저 import 합니다. 도구가 찾아 주지 않습니다.
 
 `Notes` 는 서버를 켜는 데는 영향이 없지만 확인이 필요합니다.
 

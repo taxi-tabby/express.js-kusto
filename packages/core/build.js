@@ -196,6 +196,7 @@ function manifest() {
         publishConfig: { access: 'public' },
         main: './index.js',
         types: './index.d.ts',
+        bin: { kusto: 'cli/kusto.js' },
         exports: {
             '.': entry('index'),
             ...Object.fromEntries(

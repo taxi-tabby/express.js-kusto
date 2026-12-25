@@ -4,8 +4,12 @@
 // 경로 별칭(@lib 등)을 ts-node 런타임에서 해석할 수 있도록 등록. (앱 진입점 src/index.ts 와 동일)
 import * as path from 'path';
 import { registerModuleAliases } from '../external/moduleAliases';
+import { isInstalledPackage, resolveProjectRoot } from '../external/projectRoot';
 
-registerModuleAliases(path.resolve(__dirname, '../../..'));
+const CORE_DIR = path.resolve(__dirname, '..');
+const IS_PACKAGE = isInstalledPackage(CORE_DIR);
+// npm 패키지의 import 는 이미 상대 경로다.
+if (!IS_PACKAGE) registerModuleAliases(resolveProjectRoot(CORE_DIR));
 
 import { Command } from 'commander';
 import * as fs from 'fs';
@@ -23,6 +27,9 @@ function fail(message: string): void {
     console.error(message);
     process.exitCode = 1;
 }
+
+/** 파일 경로 옵션. 패키지의 `kusto` 는 프로젝트 루트로 옮겨 가므로, 그 전에 사용자가 있던 폴더를 기준으로 푼다. */
+const filePath = (value: string): string => (IS_PACKAGE ? path.resolve(value) : value);
 
 const errorMessage = (error: unknown): string =>
     error instanceof Error ? error.message : String(error);
@@ -714,9 +721,13 @@ program
     )
     .option('--create-only', 'Create migration file without applying (for dev)')
     .option('--from-empty', 'Diff source: an empty database')
-    .option('--from-schema <file>', 'Diff source: a schema file')
+    .option('--from-schema <file>', 'Diff source: a schema file', filePath)
     .option('--from-config-datasource', 'Diff source: the configured database')
-    .option('--to-schema <file>', "Diff target: a schema file (default: the database's schema)")
+    .option(
+        '--to-schema <file>',
+        "Diff target: a schema file (default: the database's schema)",
+        filePath,
+    )
     .option('--to-config-datasource', 'Diff target: the configured database')
     .option('--script', 'Output executable script instead of a summary (for diff)')
     .option('--applied <migration>', 'Mark a migration as applied (for resolve)')
@@ -1246,7 +1257,7 @@ program
     .command('execute')
     .description('Execute raw SQL commands against database')
     .option('-d, --db <database>', 'Specific database to execute against')
-    .option('-f, --file <file>', 'SQL file to execute')
+    .option('-f, --file <file>', 'SQL file to execute', filePath)
     .option('-c, --command <command>', 'SQL command to execute')
     .action(async (options) => {
         if (!options.db) {

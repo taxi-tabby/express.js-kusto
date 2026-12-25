@@ -54,6 +54,18 @@ function runProcess(
     });
 }
 
+describe('kusto CLI (src/core)', () => {
+    it('kusto update 는 zip 업데이터의 명령을 보여 준다', async () => {
+        const { stdout, exitCode } = await runProcess(
+            'node',
+            ['bin/kusto.js', 'update', 'apply', '--help'],
+            { timeout: 60000 },
+        );
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain('--dry-run');
+    }, 90000);
+});
+
 describe('kusto-db CLI e2e smoke', () => {
     it('--help 인자로 호출될 때 stdout 에 사용법이 출력되고 exit 0 으로 종료한다', async () => {
         const result = await runProcess('npm', ['run', 'db', '--', '--help'], {

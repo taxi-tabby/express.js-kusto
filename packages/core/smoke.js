@@ -5,7 +5,7 @@
  *
  * 이 저장소의 `src/index.ts`, webpack·tsconfig·jest 설정을 그대로 가져가고 코어의 위치만 바꾼다.
  */
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -22,20 +22,30 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'kusto-package-'));
 const project = path.join(work, 'project');
 const children = new Set();
 
+/** 명령을 실행해 표준 출력을 돌려준다. 실패하면 출력 전체를 담아 던진다. */
 function run(command, args, { cwd = project, env = {}, shell = false } = {}) {
-    const result = spawnSync(command, args, {
-        cwd,
-        encoding: 'utf8',
-        shell,
-        env: { ...process.env, ...env },
-        maxBuffer: 1 << 26,
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, args, {
+            cwd,
+            shell,
+            env: { ...process.env, ...env },
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        children.add(child);
+        let stdout = '';
+        let stderr = '';
+        child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+        child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+        child.once('error', reject);
+        child.once('close', (code) => {
+            children.delete(child);
+            if (code === 0) return resolve(stdout);
+            const error = new Error(
+                `${command} ${args.join(' ')} failed (${code})\n${stdout}\n${stderr}`,
+            );
+            reject(Object.assign(error, { stdout }));
+        });
     });
-    if (result.status !== 0) {
-        throw new Error(
-            `${command} ${args.join(' ')} failed (${result.status ?? result.error})\n${result.stdout}\n${result.stderr}`,
-        );
-    }
-    return result.stdout;
 }
 /** npm·pnpm 은 Windows 에서 `.cmd` 라 셸이 필요하다. */
 const runPackageManager = (name, args, cwd) =>
@@ -44,6 +54,13 @@ const runPackageManager = (name, args, cwd) =>
         : run(name, args, { cwd });
 const bin = (pkg, file) => path.join(project, 'node_modules', pkg, file);
 const node = (args, env) => run(process.execPath, args, { env });
+/** 설치된 `kusto` 명령. Windows 에서는 `.cmd` 라 셸이 필요하다(인자에 공백을 쓰지 않는다). */
+const kusto = (args, cwd = project) => {
+    const command = bin('.bin', 'kusto');
+    return process.platform === 'win32'
+        ? run([`"${command}.cmd"`, ...args].join(' '), [], { cwd, shell: true })
+        : run(command, args, { cwd });
+};
 
 async function step(name, action) {
     const started = Date.now();
@@ -59,10 +76,10 @@ function write(files) {
     }
 }
 
-function pack() {
+async function pack() {
     const source = path.join(work, 'package');
     build(source);
-    runPackageManager('npm', ['pack', '--pack-destination', '..'], source);
+    await runPackageManager('npm', ['pack', '--pack-destination', '..'], source);
     const files = [];
     const walk = (dir) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -191,6 +208,8 @@ export default class UserRepository extends BaseRepository<'default'> {
 }
 `,
         'src/app/extensions/ping.ts': `
+import * as fs from 'fs';
+import * as path from 'path';
 import { defineExtension } from '@core/index';
 declare module '@lib/http/routing/expressRouter' {
     interface ExpressRouter { GET_PING(path: string): this }
@@ -202,7 +221,24 @@ export default defineExtension({
             ctx.router.get(path, (_req: any, res: any) => res.send('pong'));
         },
     },
+    onBuild({ rootDir, isProduction }) {
+        fs.writeFileSync(path.join(rootDir, 'extension-build.txt'), String(isProduction));
+    },
 });
+`,
+        // 프로젝트 등록 파일과 코어를 모두 쓴다.
+        'src/app/db/default/seed.ts': `
+import * as path from 'path';
+import { registerModuleAliases } from '@expressjs-kusto/core/external/moduleAliases';
+registerModuleAliases(path.resolve(__dirname, '../../../..'));
+import '../../../../.kusto/generated';
+import { prismaManager } from '@lib/data/database/prismaManager';
+(async () => {
+    await prismaManager.initialize();
+    const client = await prismaManager.getClient('default');
+    await client.user.create({ data: { name: 'Seed' } });
+    await prismaManager.disconnectAll();
+})().catch((error) => { console.error(error); process.exit(1); });
 `,
         'src/app/routes/probe/route.ts': `
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
@@ -261,13 +297,29 @@ it('loads the packaged core', () => {
     });
 }
 
-/** 테이블을 직접 만든다. 패키지 시험에 마이그레이션은 필요 없다. */
-function createDatabase() {
-    node([
-        '-e',
-        `new (require('better-sqlite3'))('dev.db').exec('DROP TABLE IF EXISTS User; CREATE TABLE User (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)')`,
-    ]);
+/** 마이그레이션을 만들어 적용한다. `migrate -t dev` 는 터미널이 있어야 해서 쓰지 않는다. */
+async function migrate() {
+    const output = await kusto('db migrate -d default -t diff --from-empty --script'.split(' '));
+    const sql = output.slice(output.indexOf('-- CreateTable'), output.lastIndexOf(';') + 1);
+    write({
+        'src/app/db/default/migrations/migration_lock.toml': 'provider = "sqlite"\n',
+        'src/app/db/default/migrations/20260101000000_init/migration.sql': sql,
+    });
+    await kusto('db migrate -d default -t deploy'.split(' '));
+    fs.copyFileSync(path.join(project, 'dev.db'), path.join(project, 'empty.db'));
 }
+
+/** 마이그레이션만 적용된 상태로 되돌린다. */
+const resetDatabase = () =>
+    fs.copyFileSync(path.join(project, 'empty.db'), path.join(project, 'dev.db'));
+
+const userNames = async () =>
+    JSON.parse(
+        await node([
+            '-p',
+            `JSON.stringify(new (require('better-sqlite3'))('dev.db').prepare('SELECT name FROM User ORDER BY id').pluck().all())`,
+        ]),
+    );
 
 function freePort() {
     return new Promise((resolve, reject) => {
@@ -312,6 +364,35 @@ async function serve(args, env, check) {
     }
 }
 
+/** `kusto monitor` 가 하위 폴더에서도 프로젝트 `.env` 의 포트를 읽어 이 서버의 화면을 그리는지. */
+async function checkMonitor(url) {
+    fs.appendFileSync(path.join(project, '.env'), `PORT=${new URL(url).port}\n`);
+    const env = { ...process.env };
+    delete env.PORT;
+    const child = spawn(process.execPath, [bin(PACKAGE, 'cli/kusto.js'), 'monitor'], {
+        cwd: path.join(project, 'src/app'),
+        env,
+    });
+    children.add(child);
+    let output = '';
+    child.stderr.on('data', (chunk) => (output += chunk));
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    await new Promise((resolve, reject) => {
+        const fail = (reason) => reject(new Error(`kusto monitor ${reason}\n${output}`));
+        const timer = setTimeout(() => fail('did not show the server'), 20000);
+        child.once('exit', () => fail('exited'));
+        child.stdout.on('data', (chunk) => {
+            output += chunk;
+            if (!output.includes('READY')) return;
+            clearTimeout(timer);
+            resolve();
+        });
+    });
+    child.kill();
+    await exited;
+    children.delete(child);
+}
+
 async function checkServer(url) {
     const probe = await fetch(`${url}/probe`);
     assert.equal(probe.status, 200);
@@ -351,35 +432,71 @@ async function checkServer(url) {
 async function main() {
     const core = bin(PACKAGE, '');
     let tarball;
-    await step('build and pack', () => (tarball = pack()));
-    await step(`install with ${packageManager}`, () => {
+    await step('build and pack', async () => (tarball = await pack()));
+    await step(`install with ${packageManager}`, async () => {
         createProject(tarball);
         const quiet = packageManager === 'npm' ? ['--no-audit', '--no-fund'] : [];
-        runPackageManager(packageManager, ['install', '--prefer-offline', ...quiet], project);
+        await runPackageManager(packageManager, ['install', '--prefer-offline', ...quiet], project);
     });
-    await step('generate types', () => {
-        const prisma = bin('prisma', 'build/index.js');
-        node([prisma, 'generate', '--schema', 'src/app/db/default/schema.prisma']);
-        node([path.join(core, 'scripts/generate.js')]);
+    await step('generate types', async () => {
+        await kusto(['db', 'generate', '--all']);
+        await kusto(['generate']);
+        assert.ok(fs.existsSync(path.join(project, '.kusto/generated/index.ts')));
     });
-    await step('typecheck', () => {
-        node([bin('typescript', 'bin/tsc'), '-p', 'tsconfig.webpack.json', '--noEmit']);
+    // `migrate -t deploy` 는 30초를 기다리므로 서로 상관없는 검사를 함께 돌린다.
+    await Promise.all([
+        step('migrate', migrate),
+        step('typecheck', () =>
+            node([bin('typescript', 'bin/tsc'), '-p', 'tsconfig.webpack.json', '--noEmit']),
+        ),
+        step('jest', () => node([bin('jest', 'bin/jest.js'), '--rootDir', project])),
+    ]);
+    await Promise.all([
+        step('typecheck the declarations', async () => {
+            // 평소에는 skipLibCheck 가 가리는 코어 `.d.ts` 자체의 오류. 다른 패키지의 오류는 상관없다.
+            const args = ['-p', '.', '--noEmit', '--skipLibCheck', 'false'];
+            const output = await node([bin('typescript', 'bin/tsc'), ...args]).catch((error) => {
+                if (!error.stdout) throw error;
+                return error.stdout;
+            });
+            const errors = output
+                .split('\n')
+                .filter((line) => /@expressjs-kusto.core.*error/.test(line));
+            assert.deepEqual(errors, []);
+        }),
+        step('kusto db seed', async () => {
+            await kusto(['db', 'seed', '-d', 'default']);
+            assert.deepEqual(await userNames(), ['Seed']);
+        }),
+        step('kusto update', async () => {
+            assert.equal((await kusto(['--version'])).trim(), rootPackage.version);
+            const read = () => fs.readFileSync(path.join(project, 'package.json'), 'utf8');
+            const before = read();
+            for (const args of [['update'], ['update', 'check'], ['update', 'apply', '--yes']]) {
+                await assert.rejects(kusto(args), /npm install @expressjs-kusto\/core@latest/);
+            }
+            assert.equal(read(), before);
+        }),
+    ]);
+    await step('kusto in a subfolder', async () => {
+        // Prisma 가 만든 client 폴더에는 다른 package.json 이 있다.
+        const folder = path.join(project, 'src/app/db/default/client');
+        assert.match(await kusto(['db', 'list'], folder), /- default/);
+        const generated = path.join(project, '.kusto/generated/index.ts');
+        fs.rmSync(generated);
+        await kusto(['generate'], folder);
+        assert.ok(fs.existsSync(generated));
+        await kusto(['extensions', 'build', '--production'], folder);
+        assert.equal(fs.readFileSync(path.join(project, 'extension-build.txt'), 'utf8'), 'true');
+        // 파일 옵션은 실행한 폴더가 기준이다.
+        write({ 'src/app/add.sql': "INSERT INTO User (name) VALUES ('Sql');" });
+        await kusto('db execute -d default -f add.sql'.split(' '), path.join(project, 'src/app'));
+        assert.deepEqual(await userNames(), ['Seed', 'Sql']);
+        assert.ok(!fs.existsSync(path.join(project, 'prisma.config.default.ts')));
+        await assert.rejects(kusto(['db', 'list'], work), /No project found/);
     });
-    await step('typecheck the declarations', () => {
-        // 평소에는 skipLibCheck 가 가리는 코어 `.d.ts` 자체의 오류. 다른 패키지의 오류는 상관없다.
-        const { stdout } = spawnSync(
-            process.execPath,
-            [bin('typescript', 'bin/tsc'), '-p', '.', '--noEmit', '--skipLibCheck', 'false'],
-            { cwd: project, encoding: 'utf8' },
-        );
-        const errors = stdout
-            .split('\n')
-            .filter((line) => /@expressjs-kusto.core.*error/.test(line));
-        assert.deepEqual(errors, []);
-    });
-    await step('jest', () => node([bin('jest', 'bin/jest.js'), '--rootDir', project]));
     await step('development server', async () => {
-        createDatabase();
+        resetDatabase();
         // 서버가 스스로 다시 만들어야 한다.
         fs.rmSync(path.join(project, '.kusto'), { recursive: true });
         await serve(['-r', 'ts-node/register', 'src/index.ts'], {}, async (url) => {
@@ -387,13 +504,14 @@ async function main() {
             const openapi = await (await fetch(`${url}/docs/openapi.json`)).json();
             assert.match(openapi.info.title, /smoke-app/);
             assert.equal(openapi.info.version, '3.2.1');
+            await checkMonitor(url);
         });
     });
     await step('production bundle', async () => {
-        createDatabase();
-        node([path.join(core, 'scripts/generate.js'), '--build']);
-        node([bin('webpack-cli', 'bin/cli.js'), '--mode', 'production']);
-        node([path.join(core, 'scripts/clean-tmp.js')]);
+        resetDatabase();
+        await kusto(['generate', '--build']);
+        await node([bin('webpack-cli', 'bin/cli.js'), '--mode', 'production']);
+        await node([path.join(core, 'scripts/clean-tmp.js')]);
         // 코어가 번들 안에 있다면 설치된 사본 없이도 뜬다.
         fs.renameSync(core, `${core}-hidden`);
         await serve(['dist/server.js'], { NODE_ENV: 'production' }, checkServer);

@@ -65,16 +65,16 @@ scripts/
 - **Exports**: `assertUniqueNames`, `toIdentifier`, `toPropertyKey`, `analyzeWordType`, `smartSplit`, `toCamelCase`, `toPascalCase`.
 
 ### kusto-db-cli.ts
-- **Responsibility**: the Prisma management CLI. Registers module aliases first, then defines commands `studio`, `list`, `generate`, `migrate`, `rollback`, `pull`, `push`, `seed`, `execute`, `validate`, `version`, `debug`, `help` over the per-folder databases in `src/app/db/`.
+- **Responsibility**: the Prisma management CLI. Registers module aliases first (not needed in the npm package), then defines commands `studio`, `list`, `generate`, `migrate`, `rollback`, `pull`, `push`, `seed`, `execute`, `validate`, `version`, `debug`, `help` over the per-folder databases in `src/app/db/`.
   - **Failure**: every failure sets exit code 1. A command over several databases continues with the others and names the failed ones. A cancelled or unanswered security code is also exit code 1.
   - **Running Prisma**: Prisma's JS entry runs with `process.execPath` and an argument array, never through a shell; user SQL goes via stdin. A temporary `prisma.config.<db>.ts` (removed afterwards) names the schema and migrations; the DB URL is passed in the child environment and never written to disk.
   - **DB URL**: `loadEnvFiles` + `resolveDatabaseUrl`, the same rules as the server.
-  - **Options**: only those Prisma 7 accepts (`migrate -t diff` takes `--from-*`/`--to-*`, `migrate -t resolve` needs `--applied` or `--rolled-back`).
+  - **Options**: only those Prisma 7 accepts (in the npm package, file paths are resolved while parsing, before `kusto` moves to the project root; `migrate -t diff` takes `--from-*`/`--to-*`, `migrate -t resolve` needs `--applied` or `--rolled-back`).
   - **rollback**: checks the URL and the connection before touching files, moves the removed migrations to `src/app/db/<db>/migrations-backup/<timestamp>/`, resets, and puts them back if the reset fails. Generated down SQL keeps quoted names, reverses the statement order, and lists what it cannot reverse as `-- NOT REVERSED:` comments. The plan is printed before the security code is asked; `--preview` asks for no code. A name that matches several migrations is refused (`matchMigration`: exact name first).
 - **Exports**: `program` (mounted by `cli/kusto.ts` as `kusto db`) plus testable helpers (`buildExecuteArgs`, `generateSecurityCode`, `promptSecurityCode`, `checkSecurityConfirmation`, `getDatabaseDirs`, `getSchemaPath`, `cleanupClientSchemaFiles`, `getMigrationsPath`, `getMigrationDirectories`, `parseMigrationName`, `displayMigrations`, `validateMigrationTarget`, `generateRollbackSQL`, `getDatabaseEnvVarName`, `getDatabaseUrl`, `commandNeedsDatabaseUrl`, `createTempPrismaConfig`, `removeTempPrismaConfig`).
 
 ## Dependency direction
 
-- **Outbound**: the `.js` generators depend only on Node built-ins (and `./fnCamelConvert`, `./generatedOutput`; `generate-injectable-types.js` also on `typescript`); they read `src/app/**` and `package.json` and write `.kusto/{generated,build}/*`. `kusto-db-cli.ts` depends on `@ext/moduleAliases`, `@lib/data/database/{dbNaming,databaseUrl}`, `@lib/config/envFiles`, `commander`, and the Prisma CLI (child process).
+- **Outbound**: the `.js` generators depend only on Node built-ins (and `./fnCamelConvert`, `./generatedOutput`; `generate-injectable-types.js` also on `typescript`); they read `src/app/**` and `package.json` and write `.kusto/{generated,build}/*`. `kusto-db-cli.ts` depends on `@ext/moduleAliases`, `@ext/projectRoot`, `@lib/data/database/{dbNaming,databaseUrl}`, `@lib/config/envFiles`, `commander`, and the Prisma CLI (child process).
 - **Inbound**: npm scripts (`generate`, `clean`, `db`, `build`), `@core/cli/kusto` (`kusto db`, `kusto generate`). `src/index.ts` imports `ensureGenerated.ts`; no core runtime module imports this folder.
 - Generated files are do-not-edit: change the generator (or the `src/app` source) and regenerate.

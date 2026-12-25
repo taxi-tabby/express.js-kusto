@@ -8,7 +8,7 @@ The leaf tier that provides the logging subsystem — a wrapper around a third-p
 external/
 ├── winston.ts   # logging subsystem: custom levels/colors/emojis, env-aware console level, safe serialization + sensitive-data masking, log singleton
 ├── moduleAliases.ts  # registerModuleAliases(projectRoot): module-alias registration with an explicit base (workspace/monorepo safe)
-├── projectRoot.ts    # resolveProjectRoot(coreDir): project root for a source or npm-installed core
+├── projectRoot.ts    # project root for a source or npm-installed core
 ├── nodeRequire.ts    # Node's real require, invisible to webpack and TypeScript
 └── util.ts      # general-purpose helpers: slash normalization, elapsed-time formatting, timeout race, pluralize/singularize, pagination cursor
 ```
@@ -52,7 +52,9 @@ Main exports:
 ## projectRoot.ts — project root of a core folder (leaf)
 
 - `resolveProjectRoot(coreDir)`: the project root for a core folder. Two levels above `src/core`; the cwd when `coreDir` has its own `package.json` (installed as the npm package).
-- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins/`module-alias`. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`, `core/updater/*`) compute the root from their own location and call it before any `@...` import.
+- `isInstalledPackage(coreDir)`: whether that `package.json` exists.
+- `findDependentProject(packageName, from)`: the first folder from `from` upward whose `package.json` lists the package in `dependencies` or `devDependencies`, or `undefined`. Other `package.json` files on the way (Prisma writes one into each generated client) are skipped.
+- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins/`module-alias`. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`, `core/updater/*`) compute the root from their own location and call it before any `@...` import. In the npm package the two CLI files skip this, because the imports there are already relative.
 
 ## Import rules / layering
 

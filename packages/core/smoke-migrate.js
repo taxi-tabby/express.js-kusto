@@ -258,7 +258,12 @@ async function createFromTemplate(tarball) {
         buildTemplate(project, built);
         fs.copyFileSync(path.join(project, '.env.template'), path.join(project, '.env'));
         git('init', '-q');
-        runManager(manager, [manager === 'npm' ? 'install' : 'add', tarball]);
+        // 이 버전은 아직 npm 에 없으므로 만든 파일을 가리키게 한다.
+        const file = path.join(project, 'package.json');
+        const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+        pkg.dependencies[PACKAGE] = `file:${tarball.replace(/\\/g, '/')}`;
+        fs.writeFileSync(file, JSON.stringify(pkg, null, 4) + '\n');
+        runManager(manager, ['install']);
         git('add', '-A');
         git('commit', '-qm', 'init');
     });

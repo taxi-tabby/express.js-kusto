@@ -56,5 +56,5 @@ npx create-kusto-app my-app --ref template-beta
 정식 버전은 다음 순서로 냅니다.
 
 1. 시험판의 `template-beta` 로 만든 프로젝트가 동작하는지 확인합니다.
-2. 루트 `package.json` 의 버전을 올리는 PR 을 병합합니다. 이때 zip 업데이트가 자동으로 배포됩니다.
+2. 루트 `package.json` 의 버전을 올리는 PR 을 병합합니다. 이때 0.4.0 까지는 zip 업데이트가 자동으로 배포됩니다. 그 뒤로는 zip 없는 GitHub 릴리스만 생기고, 예전 업데이터가 0.4.0 을 계속 찾을 수 있도록 GitHub 의 Latest 표시는 0.4.0 에 남습니다. 직접 옮기지 마세요.
 3. 같은 버전으로 이 워크플로를 실행합니다.

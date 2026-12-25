@@ -20,9 +20,8 @@ db/
 - **One folder = One database**: the folder name is the database identifier (`prismaManager.getWrap('default')`)
 - **`schema.prisma` required**: a folder is only recognized if it contains a Prisma schema file
 - **`client/` auto-generated**: running `npm run db -- generate --all` generates a type-safe Prisma client in each folder
-- **Connection via environment variable** (2 modes):
-  1. `url = env("VAR_NAME")` in `schema.prisma` → uses that environment variable
-  2. `url` omitted → the `{FOLDER_NAME}__KUSTO_RDB_URL` convention is applied automatically (camelCase → UPPER_SNAKE_CASE conversion)
+- **Connection via environment variable**: `{FOLDER_NAME}__KUSTO_RDB_URL` (camelCase → UPPER_SNAKE_CASE, e.g. `myData` → `MY_DATA__KUSTO_RDB_URL`). Do not write `url` in `schema.prisma`: Prisma 7 rejects it
+- **Prisma 7 only**: Prisma 8 is a different ORM without `PrismaClient`. Keep `prisma` and `@prisma/*` on version 7, and do not run `npm audit fix --force`, which installs 8
 - **Provider auto-detection**: based on the `datasource.provider` value in `schema.prisma`, the appropriate driver adapter is loaded dynamically (postgresql, mysql, sqlite)
 
 ## Type Generation

@@ -1,6 +1,11 @@
 # pnpm 을 쓸 때만 읽는다. npm 과 yarn 을 쓴다면 지워도 된다.
 # src/app/db 에 생성된 Prisma 클라이언트가 이 패키지를 프로젝트 최상위에서 찾는다.
 publicHoistPattern: ['@prisma/client-runtime-utils']
+# 하위 패키지의 보안 수정. package.json 의 overrides 는 npm 만 읽는다.
+overrides:
+    '@prisma/config>effect': ^3.22.1
+    'nodemon>minimatch': ^11.0.8
+    'prisma>mysql2': ^3.24.7
 # 설치할 때 스크립트를 실행해야 동작하는 패키지.
 allowBuilds:
     '@parcel/watcher': true

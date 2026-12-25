@@ -26,7 +26,12 @@ yarn create kusto-app my-app
 
 | 플래그 | 설명 |
 |--------|------|
-| `--react` | React 확장(`@expressjs-kusto/react`) 사전 통합 |
+| `--react` | React 프론트엔드 (SSR/CSR) |
+| `--socket` | WebSocket 라우트 |
+| `--schedule` | 예약 작업 (cron) |
+| `--queue` | 백그라운드 작업 큐 (Redis 또는 PostgreSQL) |
+| `--rate-limit` | 요청 횟수 제한 |
+| `--metrics` | Prometheus 지표 (Node.js 22, 24 또는 26 이상) |
 | `--no-install` | 의존성 설치 건너뛰기 |
 | `--no-git` | git 저장소 초기화 건너뛰기 |
 | `--pm <npm\|pnpm\|yarn>` | 패키지 매니저 지정 (기본: 자동 감지) |

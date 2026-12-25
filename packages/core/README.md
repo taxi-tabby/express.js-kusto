@@ -7,11 +7,13 @@
 ## 설치
 
 ```bash
-npm install @expressjs-kusto/core express @prisma/client
-npm install -D prisma typescript ts-node @types/node @types/express
+npm install @expressjs-kusto/core express@5 @prisma/client@7
+npm install -D prisma@7 typescript@5 ts-node @types/node @types/express
 ```
 
-DB 어댑터는 쓰는 것만 설치합니다: `@prisma/adapter-pg`, `@prisma/adapter-mariadb`, `@prisma/adapter-better-sqlite3`.
+**Prisma 는 7 을 씁니다.** 버전을 적지 않으면 8 이 설치되는데, 8 은 `PrismaClient` 가 없는 다른 ORM 이라 이 프레임워크에서 동작하지 않습니다. `npm audit fix --force` 도 8 로 바꾸므로 쓰지 마세요.
+
+DB 어댑터는 쓰는 것만 설치합니다: `@prisma/adapter-pg@7`, `@prisma/adapter-mariadb@7`, `@prisma/adapter-better-sqlite3@7`.
 
 pnpm 을 쓰면 `pnpm-workspace.yaml` 에 다음을 추가하세요. `src/app/db` 에 생성된 Prisma 클라이언트가 이 패키지를 프로젝트 최상위에서 찾습니다.
 

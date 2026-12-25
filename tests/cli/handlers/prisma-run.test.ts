@@ -104,6 +104,18 @@ describe('kusto db — Prisma 실행', () => {
         fs.rmSync(root, { recursive: true, force: true });
     });
 
+    it('Prisma 8 은 실행하지 않고 7 을 설치하라고 알린다', async () => {
+        const manifest = path.join(root, 'node_modules/prisma/package.json');
+        const write = (version: string): void =>
+            fs.writeFileSync(manifest, JSON.stringify({ version, bin: { prisma: 'stub.js' } }));
+        write('8.0.1');
+        expect(await run('generate', '-d', 'default')).toBe(1);
+        expect(output).toContain('npm install -D prisma@7');
+        expect(calls()).toEqual([]);
+        write('7.10.1');
+        expect(await run('generate', '-d', 'default')).toBe(0);
+    });
+
     describe('실패를 숨기지 않는다', () => {
         it.each([
             [['generate', '-d', 'default']],

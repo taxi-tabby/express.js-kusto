@@ -105,17 +105,24 @@ it('운영 번들이 sqlite 데이터베이스를 연다', async () => {
     expect(run(file, `SHOP__KUSTO_RDB_URL=${url}\n`)).toBe('[{"id":1,"name":"real row"}]');
 }, 120000);
 
-it('운영 번들이 mariadb 어댑터를 번들 옆의 node_modules 에서 싣는다', async () => {
-    const file = await bundle('mariadb', 'production', {
-        'main.js': main("client.$queryRawUnsafe('SELECT 1')"),
-        'src/app/db/shop/schema.prisma': schema('mysql'),
-        ...STUB_CLIENT,
-        'node_modules/@prisma/adapter-mariadb/package.json': '{ "main": "index.js" }',
-        'node_modules/@prisma/adapter-mariadb/index.js': `
-            exports.PrismaMariaDb = class { constructor(url) { this.loadedWith = url; } };
+it.each([
+    ['mysql', 'adapter-mariadb', 'PrismaMariaDb', '(url)', 'url'],
+    ['postgresql', 'adapter-pg', 'PrismaPg', '({ connectionString })', 'connectionString'],
+])(
+    '운영 번들이 %s 의 어댑터를 번들 옆의 node_modules 에서 싣는다',
+    async (provider, name, exported, params, url) => {
+        const file = await bundle(name, 'production', {
+            'main.js': main("client.$queryRawUnsafe('SELECT 1')"),
+            'src/app/db/shop/schema.prisma': schema(provider),
+            ...STUB_CLIENT,
+            [`node_modules/@prisma/${name}/package.json`]: '{ "main": "index.js" }',
+            [`node_modules/@prisma/${name}/index.js`]: `
+            exports.${exported} = class { constructor${params} { this.loadedWith = ${url}; } };
         `,
-    });
-    expect(run(file, 'SHOP__KUSTO_RDB_URL=mysql://u@h/db\n')).toBe(
-        '[{"loadedWith":"mysql://u@h/db"}]',
-    );
-}, 60000);
+        });
+        expect(run(file, `SHOP__KUSTO_RDB_URL=${provider}://u@h/db\n`)).toBe(
+            `[{"loadedWith":"${provider}://u@h/db"}]`,
+        );
+    },
+    60000,
+);

@@ -7,7 +7,8 @@ The leaf tier that provides the logging subsystem — a wrapper around a third-p
 ```
 external/
 ├── winston.ts   # logging subsystem: custom levels/colors/emojis, env-aware console level, safe serialization + sensitive-data masking, log singleton
-├── moduleAliases.ts  # registerModuleAliases(projectRoot): module-alias registration with an explicit base (workspace/monorepo safe); resolveProjectRoot(coreDir)
+├── moduleAliases.ts  # registerModuleAliases(projectRoot): module-alias registration with an explicit base (workspace/monorepo safe)
+├── projectRoot.ts    # resolveProjectRoot(coreDir): project root for a source or npm-installed core
 ├── nodeRequire.ts    # Node's real require, invisible to webpack and TypeScript
 └── util.ts      # general-purpose helpers: slash normalization, elapsed-time formatting, timeout race, pluralize/singularize, pagination cursor
 ```
@@ -47,6 +48,9 @@ Main exports:
 ## moduleAliases.ts — explicit-root module-alias registration (leaf)
 
 - `registerModuleAliases(projectRoot)` calls `require('module-alias')({ base: projectRoot })`, so `_moduleAliases` is read from `projectRoot/package.json` instead of the first `package.json` found upward from `process.cwd()` (which breaks under hoisted workspaces). Runs once per process (first root wins), so the `src/core/index.ts` barrel is a no-op when the entrypoint already registered. Does nothing in a webpack bundle: aliases are resolved at build time, and `module-alias` does not work when bundled.
+
+## projectRoot.ts — project root of a core folder (leaf)
+
 - `resolveProjectRoot(coreDir)`: the project root for a core folder. Two levels above `src/core`; the cwd when `coreDir` has its own `package.json` (installed as the npm package).
 - It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins/`module-alias`. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`, `core/updater/*`) compute the root from their own location and call it before any `@...` import.
 

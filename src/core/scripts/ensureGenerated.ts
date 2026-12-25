@@ -1,7 +1,7 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { resolveProjectRoot } from '../external/moduleAliases';
+import { resolveProjectRoot } from '../external/projectRoot';
 
 /**
  * `.kusto/generated/` 를 지금 소스에 맞춘다. `src/index.ts` 가 그 파일보다 먼저 import 한다.

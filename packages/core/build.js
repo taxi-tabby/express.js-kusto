@@ -20,6 +20,7 @@ const {
     UNPACKAGED,
 } = require('./manifest');
 
+const NAME = '@expressjs-kusto/core';
 const ROOT = path.resolve(__dirname, '../..');
 const CORE = path.join(ROOT, 'src/core');
 const rootPackage = require(path.join(ROOT, 'package.json'));
@@ -28,6 +29,7 @@ const rootPackage = require(path.join(ROOT, 'package.json'));
 const ALIASES = { '@core/': '', '@lib/': 'lib/', '@ext/': 'external/' };
 
 function build(outDir) {
+    assertReplaceable(outDir);
     fs.rmSync(outDir, { recursive: true, force: true });
     const files = compile(outDir);
     const used = new Set();
@@ -38,6 +40,14 @@ function build(outDir) {
     fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify(manifest(), null, 4) + '\n');
     fs.copyFileSync(path.join(__dirname, 'README.md'), path.join(outDir, 'README.md'));
     fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(outDir, 'LICENSE'));
+}
+
+/** 비어 있거나 예전에 만든 패키지일 때만 지운다. 경로를 잘못 적으면 소스를 지울 수 있다. */
+function assertReplaceable(outDir) {
+    if (!fs.existsSync(outDir) || fs.readdirSync(outDir).length === 0) return;
+    const file = path.join(outDir, 'package.json');
+    const name = fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).name;
+    if (name !== NAME) throw new Error(`Refusing to replace ${outDir}: not a built ${NAME}`);
 }
 
 function compile(outDir) {
@@ -173,7 +183,7 @@ function manifest() {
     const optional = Object.keys(OPTIONAL_PEERS);
     const entry = (file) => ({ types: `./${file}.d.ts`, default: `./${file}.js` });
     return {
-        name: '@expressjs-kusto/core',
+        name: NAME,
         version: rootPackage.version,
         description: 'Express.js-Kusto framework core',
         license: rootPackage.license,

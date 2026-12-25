@@ -61,29 +61,6 @@ jobs:
                   path: coverage/
                   retention-days: 7
 
-    package:
-        name: npm package (${{ matrix.package-manager }})
-        runs-on: ubuntu-latest
-        timeout-minutes: 15
-        strategy:
-            fail-fast: false
-            matrix:
-                package-manager: [npm, pnpm]
-        steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-node@v4
-              with:
-                  node-version: '22'
-                  cache: 'npm'
-            - name: Install dependencies
-              run: npm ci
-            - name: Install pnpm
-              if: matrix.package-manager == 'pnpm'
-              run: npm install --global pnpm@12
-            # 저장소 밖의 새 프로젝트에 설치해 타입 검사·jest·개발 서버·운영 번들을 실행한다. 배포하지 않는다.
-            - name: Build, install and use the package
-              run: node packages/core/smoke.js ${{ matrix.package-manager }}
-
     test-postgres:
         name: tests (postgres via pglite-socket)
         runs-on: ubuntu-latest

@@ -32,7 +32,7 @@ async function bundleRoutes(name: string, paths: string[], routes: Record<string
     return bundle(name, 'production', {
         'main.js': `
                 require('@core/register').registerProject({
-                    routes: () => import('./.kusto/generated/routes-map'),
+                    routes: () => import('./.kusto/build/routes-map'),
                 });
                 const loadRoutes = require('@lib/http/routing/loadRoutes_V6_Clean').default;
                 const app = require('express')();

@@ -37,6 +37,19 @@ describe('@core/register', () => {
         expect(getImplementationString()).toBe('my-api v1.4.0');
     });
 
+    it('등록하지 않고 모듈이나 저장소를 실으면 빈 채로 넘어가지 않고 던진다', async () => {
+        const { registerProject } = require('@core/register');
+        const { DependencyInjector } = require('@lib/data/di/dependencyInjector');
+        const { RepositoryManager } = require('@lib/data/database/repositoryManager');
+        const { log } = require('@ext/winston');
+        jest.spyOn(log, 'Error').mockImplementation(() => undefined);
+        for (const manager of [DependencyInjector.getInstance(), RepositoryManager.getInstance()]) {
+            await expect(manager.initialize()).rejects.toThrow(/No project is registered/);
+        }
+        registerProject({});
+        await expect(DependencyInjector.getInstance().initialize()).resolves.toBeUndefined();
+    });
+
     it('등록한 이름만 타입으로 받고, 없는 이름과 틀린 인자는 오류다', () => {
         const { config } = ts.readConfigFile(path.join(root, 'tsconfig.json'), ts.sys.readFile);
         const { options } = ts.parseJsonConfigFileContent(

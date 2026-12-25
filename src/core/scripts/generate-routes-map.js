@@ -3,11 +3,11 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { generatedDir, writeGenerated } = require('./generatedOutput');
+const { BUILD_DIR, outputPath, writeOutput } = require('./generatedOutput');
 
 // 라우트 디렉토리 패스 설정 (Windows 경로 처리)
 const ROUTES_DIR = path.resolve(process.cwd(), 'src', 'app', 'routes');
-const OUTPUT_FILE = path.join(generatedDir(), 'routes-map.ts');
+const OUTPUT_FILE = outputPath(BUILD_DIR, 'routes-map.ts');
 
 // 가상 파일 시스템 구조
 const virtualFileSystem = {
@@ -159,6 +159,6 @@ export const directoryStructure = ${JSON.stringify(virtualFileSystem.structure, 
 `;
 
 // 결과 저장
-writeGenerated('routes-map.ts', generatedCode);
+writeOutput(BUILD_DIR, 'routes-map.ts', generatedCode);
 
 console.log(`✅ Route map generated: ${OUTPUT_FILE}`);

@@ -148,8 +148,8 @@ describe('라우트 모듈 실패 → BootFailure', () => {
         const { routeModuleFromStack } = require('@lib/http/routing/loadRoutes_V6_Clean');
         const e = new Error('boom');
         e.stack = 'Error: boom\n    at r (/app/dist/server.js:1:2345)';
-        expect(routeModuleFromStack(e)).toBe('.kusto/generated/routes-map');
-        expect(routeModuleFromStack('not an error')).toBe('.kusto/generated/routes-map');
+        expect(routeModuleFromStack(e)).toBe('.kusto/build/routes-map');
+        expect(routeModuleFromStack('not an error')).toBe('.kusto/build/routes-map');
         const w = new Error('x');
         w.stack = 'Error: x\n    at C:\\proj\\src\\app\\routes\\a\\middleware.ts:3:1';
         expect(routeModuleFromStack(w)).toBe('src/app/routes/a/middleware.ts');

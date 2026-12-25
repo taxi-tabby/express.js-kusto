@@ -6,10 +6,10 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { generatedDir, writeGenerated } = require('./generatedOutput');
+const { BUILD_DIR, outputPath, writeOutput } = require('./generatedOutput');
 
 const EXTENSIONS_DIR = path.resolve(process.cwd(), 'src', 'app', 'extensions');
-const OUTPUT_FILE = path.join(generatedDir(), 'extensions-map.ts');
+const OUTPUT_FILE = outputPath(BUILD_DIR, 'extensions-map.ts');
 
 /**
  * 활성화 파일 판별 규칙: *.ts/*.js, .d.ts/index/AGENTS 제외.
@@ -80,7 +80,7 @@ function generateExtensionsMap() {
 
     const content = buildExtensionsMapContent(specifiers);
 
-    writeGenerated('extensions-map.ts', content);
+    writeOutput(BUILD_DIR, 'extensions-map.ts', content);
     console.log(`Extensions map generated: ${OUTPUT_FILE}`);
 
     return { specifiers, outputPath: OUTPUT_FILE };

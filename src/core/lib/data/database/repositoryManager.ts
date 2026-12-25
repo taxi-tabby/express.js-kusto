@@ -1,5 +1,5 @@
 ﻿import { log } from '@ext/winston';
-import { getProject, type GetRepositoryType, type RepositoryName } from '@core/register';
+import { requireProject, type GetRepositoryType, type RepositoryName } from '@core/register';
 import { PrismaManager } from '@lib/data/database/prismaManager';
 import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
 
@@ -52,7 +52,7 @@ export class RepositoryManager {
      */
     private async loadRepositories(failures: BootFailureItem[]): Promise<void> {
         for (const [repositoryName, repositoryLoader] of Object.entries(
-            getProject().repositories ?? {},
+            requireProject().repositories ?? {},
         )) {
             try {
                 const repositoryExports = await repositoryLoader();
@@ -152,7 +152,7 @@ export class RepositoryManager {
         try {
             delete this.repositories[name];
 
-            const repositoryLoader = getProject().repositories?.[name];
+            const repositoryLoader = requireProject().repositories?.[name];
             if (!repositoryLoader) {
                 throw new Error(`Repository ${name} not found in registry`);
             }

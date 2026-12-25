@@ -24,7 +24,7 @@ class RouteModuleLoadError extends Error {
 }
 
 /** 빌드 라우트 맵 import 실패에서, 원인 스택이 가리키는 라우트 모듈 경로를 고른다(없으면 맵 자체). */
-const ROUTES_MAP_MODULE = '.kusto/generated/routes-map';
+const ROUTES_MAP_MODULE = '.kusto/build/routes-map';
 export function routeModuleFromStack(error: unknown): string {
     const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
     const m = stack.match(

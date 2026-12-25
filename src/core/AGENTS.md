@@ -45,9 +45,11 @@ core/
 The core never imports `src/app` or generated files (guarded by `tests/unit/register/register.test.ts`). The direction is reversed: `npm run generate` writes `.kusto/generated/`, which
 
 - merges the project's types into the empty interfaces of `@core/register` (`ProjectDatabases`, `Injectable`, `Middleware`, `MiddlewareParams`, `MiddlewareParamMapping`, `RepositoryTypeMap`) with `declare module`, and
-- calls `registerProject({ app, modules, middlewares, middlewareParams, repositories, routes?, extensions? })`. `routes`/`extensions` exist only after `generate --build`.
+- calls `registerProject({ app, modules, middlewares, middlewareParams, repositories })`.
 
-`src/index.ts` imports it after `bootEnv` and before every other core module, because some modules read `getProject().app` when they are evaluated. A standalone script that uses the core must import `.kusto/generated` too, after `registerModuleAliases`; `Core.initialize()` warns when nothing is registered.
+Only the bundle also needs `routes`/`extensions`: `generate --build` writes `.kusto/build/`, which adds them, and `src/index.ts` requires it when `WEBPACK_BUILD` is set.
+
+`src/index.ts` imports it after `bootEnv` and before every other core module, because some modules read `getProject().app` when they are evaluated. A standalone script that uses the core must import `.kusto/generated` too, after `registerModuleAliases`; `RepositoryManager` and `DependencyInjector` throw when nothing is registered (`requireProject()`; a program without any calls `registerProject({})`).
 
 `DatabaseNamesUnion` comes from `ProjectDatabases`, not from `DatabaseClientMap`, because the latter has a string index signature.
 

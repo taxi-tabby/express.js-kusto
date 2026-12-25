@@ -64,7 +64,7 @@ export function bundledExtensionsToDiscovered(mod: unknown): DiscoveredExtension
  *   each activation file (ts-node transpiles `.ts`).
  * - **build** (`WEBPACK_BUILD === 'true'`): the runtime fs scan + `require` of raw source does
  *   NOT work in the webpack bundle (the activation files are never bundled), so a build-time
- *   codegen (`generate-extensions-map.js`) emits `.kusto/generated/extensions-map.ts` that statically
+ *   codegen (`generate-extensions-map.js`) emits `.kusto/build/extensions-map.ts` that statically
  *   imports the activations; webpack bundles it and the project registers it as `extensions`. This mirrors how
  *   routes use `routes-map.ts`. Without this, extension methods (e.g. `GET_REACT`) are never
  *   registered in the build and routes that call them fail with "X is not a function".

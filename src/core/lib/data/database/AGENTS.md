@@ -67,10 +67,10 @@ database/
 - **Caution**: `$createDistributedOperation()`/`$runDistributedTransaction()` are unreliable due to Prisma connection pool limitations, so avoid using them (see CLAUDE.md).
 
 ### `repositoryManager.ts`
-- **Responsibility**: Dynamically imports and instantiates every repository in `getProject().repositories` (injecting `PrismaManager` into the constructor) and provides lookup/reload by name. Singleton.
+- **Responsibility**: Dynamically imports and instantiates every repository in `requireProject().repositories` (injecting `PrismaManager` into the constructor) and provides lookup/reload by name. Singleton.
 - **Boot failure**: a repository that throws during load or whose export is not a constructor does not abort the loop; every failure is collected (`stage: 'repository'`) and, if any, `initialize()` throws `BootFailure` at the end and stays uninitialized.
 - **Main exports**: `class RepositoryManager` (`getInstance`, `initialize`, `getRepository`, `hasRepository`, `getLoadedRepositoryNames`, `reloadRepository`, `getStatus`), `const repositoryManager` (singleton).
-- **Dependencies**: `@lib/data/database/prismaManager` (singleton for injection), `@lib/data/bootFailure` (`BootFailure`/`BootFailureItem`), `@core/register` (`getProject`/`RepositoryName`/`GetRepositoryType`), `@ext/winston`.
+- **Dependencies**: `@lib/data/database/prismaManager` (singleton for injection), `@lib/data/bootFailure` (`BootFailure`/`BootFailureItem`), `@core/register` (`requireProject`/`RepositoryName`/`GetRepositoryType`), `@ext/winston`.
 
 ### `transactionCommitManager.ts`
 - **Responsibility**: A distributed transaction executor based on the Saga pattern + compensating transactions. Because true 2PC is impossible given Prisma connection pool constraints, it operates in the order Phase 1 (side-effect-free validation) → Phase 2 (sequential commit) → compensation on failure. Compensation runs in the exact reverse of the commit order (priority, then input order), and a participant's own `timeout` wins over `commitTimeout`. The `prepareTimeout` timer is cleared as soon as Phase 1 settles. It guarantees eventual consistency and Durability, but Atomicity/Isolation are only partially guaranteed.

@@ -3,12 +3,12 @@ const path = require('path');
 const { generateDatabaseTypes } = require('./generate-db-types');
 const { generateInjectableTypes } = require('./generate-injectable-types');
 const { generateRepositoryTypes } = require('./generate-repository-types');
-const { removeBuildMaps, replaceLegacyTypeFiles, writeIndex } = require('./generatedOutput');
+const { replaceLegacyTypeFiles, writeBuildIndex, writeIndex } = require('./generatedOutput');
 
 // 빌드 전용 스크립트
 const buildScripts = ['generate-routes-map.js', 'generate-extensions-map.js', 'build-routes.js'];
 
-/** `.kusto/generated/` 를 만든다. 하나라도 실패하면 던지고 `index.ts` 는 이전 그대로 둔다. */
+/** `.kusto/generated/`(와 `build` 면 `.kusto/build/`)를 만든다. 하나라도 실패하면 던지고 `index.ts` 는 이전 그대로 둔다. */
 function generateAll({ build = false } = {}) {
     console.log(`\n🚀 Generating framework types${build ? ' (build mode)' : ''}...\n`);
 
@@ -24,10 +24,9 @@ function generateAll({ build = false } = {}) {
                 throw new Error(`Failed: ${script}`);
             }
         }
-    } else {
-        removeBuildMaps();
+        writeBuildIndex();
     }
-    writeIndex(parts, { build });
+    writeIndex(parts);
     for (const file of replaceLegacyTypeFiles()) {
         console.log(`♻️ ${path.relative(process.cwd(), file)} now re-exports @core/register`);
     }

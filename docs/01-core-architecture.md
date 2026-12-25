@@ -30,9 +30,9 @@
 
 > **Codegen 주의사항**: `npm run dev`는 시작 시 자동으로 `npm run generate`를 실행합니다. 하지만 서버 실행 중 파일을 추가하면 서버를 재시작하거나 수동으로 `npm run generate`를 실행해야 합니다.
 >
-> 생성 결과는 `.kusto/generated/` 에 있고 git 에 커밋하지 않습니다. `npm install` 뒤와 `npm start`, `npm run typecheck` 앞에도 자동으로 생성됩니다. 편집기에서 `injected.*` 같은 자동완성이 나오지 않으면 `npm run generate` 를 실행하고, `tsconfig.json` 의 `include` 에 `.kusto/generated/**/*.ts` 가 있는지 확인하세요(점으로 시작하는 폴더는 `**/*.ts` 에 포함되지 않습니다).
+> 생성 결과는 `.kusto/generated/` 에 있고 git 에 커밋하지 않습니다. 소스로 서버를 켤 때마다 자동으로 갱신됩니다. 새 템플릿은 `npm install` 뒤와 `npm run typecheck` 앞에도 갱신하며, 업데이트한 프로젝트는 [전환 안내](./16-migration-core-register.md)의 스크립트를 추가해야 합니다. 편집기에서 `injected.*` 같은 자동완성이 나오지 않으면 `npm run generate` 를 실행하고, `tsconfig.json` 의 `include` 에 `.kusto/generated/**/*.ts` 가 있는지 확인하세요(점으로 시작하는 폴더는 `**/*.ts` 에 포함되지 않습니다).
 >
-> 서버 밖에서 코어를 쓰는 스크립트는 별칭을 등록한 뒤 코어보다 먼저 `.kusto/generated` 를 import 해야 모듈과 저장소가 등록됩니다.
+> 서버 밖에서 코어를 쓰는 스크립트는 별칭을 등록한 뒤 코어보다 먼저 `.kusto/generated` 를 import 해야 합니다. 등록하지 않고 모듈이나 저장소를 실으면 오류가 납니다.
 
 ### 자동화 우선
 

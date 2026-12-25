@@ -37,18 +37,20 @@ describe('generate.js — .kusto/generated', () => {
         expect(read('index.ts')).toContain('app: {"name":"my-api","version":"1.4.0"}');
     });
 
-    it('빌드용 맵은 --build 일 때만 등록하고, clean 과 다음 generate 가 지운다', () => {
+    it('빌드용 맵은 따로 두어, 빌드 도중의 일반 generate 가 지우지 않고 clean 만 지운다', () => {
         write('src/app/routes/route.ts', 'export default {};');
-        for (const [script, ...args] of [['clean-tmp.js'], ['generate.js']] as const) {
-            expect(run('generate.js', '--build')).toBe(0);
-            expect(read('index.ts')).toContain("routes: () => import('./routes-map')");
-            expect(read('routes-map.ts')).toContain("from '../../src/app/routes/route'");
+        const map = path.join(root, '.kusto/build/routes-map.ts');
 
-            expect(run(script, ...args)).toBe(0);
-            expect(read('index.ts')).not.toContain('routes-map');
-            expect(fs.existsSync(generated('routes-map.ts'))).toBe(false);
-            expect(fs.existsSync(generated('extensions-map.ts'))).toBe(false);
-        }
+        expect(run('generate.js', '--build')).toBe(0);
+        expect(run('generate.js')).toBe(0);
+        expect(fs.readFileSync(map, 'utf8')).toContain("from '../../src/app/routes/route'");
+        expect(fs.readFileSync(path.join(root, '.kusto/build/index.ts'), 'utf8')).toContain(
+            "routes: () => import('./routes-map')",
+        );
+
+        expect(run('clean-tmp.js')).toBe(0);
+        expect(fs.existsSync(map)).toBe(false);
+        expect(fs.existsSync(generated('index.ts'))).toBe(true);
     });
 
     it('0.2.x 의 생성 타입 파일은 재수출로 바꾸고, 없으면 만들지 않는다', () => {

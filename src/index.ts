@@ -8,9 +8,12 @@ registerModuleAliases(path.resolve(__dirname, '..'));
 // 로거는 import 되는 순간 LOG_* 와 NODE_ENV 를 읽는다 — .env 를 그보다 먼저 읽어야 한다.
 import './core/lib/config/bootEnv';
 
-// 이 프로젝트의 모듈·저장소 목록과 타입 — 코어보다 먼저 등록한다. 없으면 만든다.
+// 이 프로젝트의 모듈·저장소 목록과 타입 — 코어보다 먼저, 켤 때마다 지금 소스에 맞춰 등록한다.
 import './core/scripts/ensureGenerated';
 import '../.kusto/generated';
+// 번들에는 라우트·확장 파일이 따로 없으므로 `generate --build` 가 만든 목록을 함께 싣는다.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+if (process.env.WEBPACK_BUILD === 'true') require('../.kusto/build');
 
 import { EnvironmentLoader } from './core/lib/config/environmentLoader';
 import { Application, BootFailure, log } from './core';

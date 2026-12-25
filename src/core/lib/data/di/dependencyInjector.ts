@@ -1,6 +1,6 @@
 ﻿import { log } from '@ext/winston';
 import {
-    getProject,
+    requireProject,
     type Injectable,
     type Middleware,
     type MiddlewareName,
@@ -81,7 +81,7 @@ export class DependencyInjector {
      * Load all modules registered by the project
      */
     private async loadModules(failures: BootFailureItem[]): Promise<void> {
-        for (const [moduleName, moduleLoader] of Object.entries(getProject().modules ?? {})) {
+        for (const [moduleName, moduleLoader] of Object.entries(requireProject().modules ?? {})) {
             try {
                 const moduleExports = await moduleLoader();
 
@@ -112,7 +112,7 @@ export class DependencyInjector {
      * Load all middlewares registered by the project
      */
     private async loadMiddlewares(failures: BootFailureItem[]): Promise<void> {
-        const middlewareLoaders = getProject().middlewares ?? {};
+        const middlewareLoaders = requireProject().middlewares ?? {};
         const middlewareNames = Object.keys(middlewareLoaders);
 
         log.Debug(`Loading ${middlewareNames.length} middlewares: ${middlewareNames.join(', ')}`);

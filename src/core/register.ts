@@ -64,13 +64,13 @@ export interface ProjectRegistration {
     middlewares: Record<string, ProjectLoader>;
     middlewareParams: Record<string, string>;
     repositories: Record<string, ProjectLoader>;
-    /** `kusto generate --build` 일 때만. 확장이 등록된 뒤 읽도록 함수로 받는다. */
+    /** 번들에서만(`.kusto/build`). 확장이 등록된 뒤 읽도록 함수로 받는다. */
     routes?: (() => Promise<RouteMapModule>) | undefined;
-    /** `kusto generate --build` 일 때만. */
+    /** 번들에서만(`.kusto/build`). */
     extensions?: (() => unknown) | undefined;
 }
 
-let project: Partial<ProjectRegistration> = {};
+let project: Partial<ProjectRegistration> | undefined;
 
 /** 이 프로젝트의 목록을 코어에 알린다. 다시 부르면 바꿔 끼운다. */
 export function registerProject(registration: Partial<ProjectRegistration>): void {
@@ -79,5 +79,18 @@ export function registerProject(registration: Partial<ProjectRegistration>): voi
 
 /** 등록된 목록. 등록 전에는 비어 있다. */
 export function getProject(): Partial<ProjectRegistration> {
+    return project ?? {};
+}
+
+/**
+ * 등록된 목록. 등록하지 않았으면 던진다 — 모듈·저장소를 싣는 곳에서 쓴다. 빈 목록으로 넘어가면
+ * 빠진 항목이 한참 뒤 요청에서야 드러난다. 등록할 것이 없는 프로그램은 `registerProject({})` 를 부른다.
+ */
+export function requireProject(): Partial<ProjectRegistration> {
+    if (!project) {
+        throw new Error(
+            'No project is registered. Import .kusto/generated (created by `npm run generate`) before using the core.',
+        );
+    }
     return project;
 }

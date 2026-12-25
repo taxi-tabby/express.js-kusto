@@ -207,21 +207,21 @@ export default class UserRepository extends BaseRepository<'default'> {
         'src/app/extensions/ping.ts': `
 import * as fs from 'fs';
 import * as path from 'path';
-import { defineExtension } from '@core/index';
+// 코어를 import 하지 않는다. 확장의 README 대로 쓴 활성화 파일도 그렇다.
 declare module '@lib/http/routing/expressRouter' {
     interface ExpressRouter { GET_PING(path: string): this }
 }
-export default defineExtension({
+export default {
     name: 'ping',
     routerMethods: {
         GET_PING(ctx: any, path: string) {
             ctx.router.get(path, (_req: any, res: any) => res.send('pong'));
         },
     },
-    onBuild({ rootDir, isProduction }) {
+    onBuild({ rootDir, isProduction }: { rootDir: string; isProduction: boolean }) {
         fs.writeFileSync(path.join(rootDir, 'extension-build.txt'), String(isProduction));
     },
-});
+};
 `,
         // 프로젝트 등록 파일과 코어를 모두 쓴다.
         'src/app/db/default/seed.ts': `

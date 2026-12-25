@@ -1,0 +1,75 @@
+name: Publish npm package
+
+# `@expressjs-kusto/core` 를 npm 에 배포한다. 직접 실행할 때만 돈다(packages/core/PUBLISHING.md).
+# npm 의 Trusted publishing 이 이 파일 이름을 확인하므로 이름을 바꾸면 npm 의 설정도 바꿔야 한다.
+on:
+    workflow_dispatch:
+        inputs:
+            version:
+                description: '1.2.3-beta.4 (beta 태그) 또는 package.json 과 같은 1.2.3 (latest 태그)'
+                required: true
+
+permissions:
+    contents: read
+
+concurrency: npm-publish
+
+jobs:
+    # 의존성의 설치 스크립트가 도는 작업에는 배포 권한을 주지 않는다.
+    build:
+        if: github.repository == 'taxi-tabby/express.js-kusto' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  # 전환 도구가 쓰는 원본 파일 해시를 git 기록 전체에서 뽑는다.
+                  fetch-depth: 0
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+            - name: Install dependencies
+              run: npm ci
+            - name: Build, install and use the package
+              run: node packages/core/smoke.js npm
+            - name: Build the package
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: |
+                  node packages/core/build.js .kusto/package "$VERSION"
+                  npm pack ./.kusto/package
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: package
+                  path: expressjs-kusto-core-*.tgz
+                  if-no-files-found: error
+
+    publish:
+        needs: build
+        if: github.ref == 'refs/heads/main'
+        # 위 조건은 다른 브랜치에서 이 파일을 고치면 없앨 수 있다. 실제로 막는 것은 `main` 만 허용하는 이 환경과,
+        # 같은 환경 이름을 요구하는 npm 의 설정이다.
+        environment: npm-publish
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            # 저장된 토큰 대신 이 실행의 신원으로 배포한다.
+            id-token: write
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  name: package
+            - uses: actions/setup-node@v4
+              with:
+                  # Trusted publishing 은 npm 11.5.1 이상이 필요하다.
+                  node-version: '24'
+                  registry-url: 'https://registry.npmjs.org'
+            - name: Publish
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: |
+                  case "$VERSION" in
+                      *-*) tag=beta ;;
+                      *) tag=latest ;;
+                  esac
+                  npm publish "./expressjs-kusto-core-$VERSION.tgz" --tag "$tag"

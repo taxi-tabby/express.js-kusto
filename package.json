@@ -1,6 +1,6 @@
 {
     "name": "kusto-server",
-    "version": "0.2.12",
+    "version": "0.2.13",
     "description": "Express based custom server for simple backend service",
     "main": "index.js",
     "bin": {
@@ -36,7 +36,7 @@
         "format:check": "prettier --check ."
     },
     "author": "rkdmf0000@gmail.com",
-    "license": "ISC",
+    "license": "MIT",
     "engines": {
         "node": ">=20.19"
     },

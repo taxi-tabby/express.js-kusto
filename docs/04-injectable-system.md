@@ -38,167 +38,71 @@ DI 로더(`@lib/data/di/dependencyInjector`)는 세 유형을 서로 다르게 �
 
 ## 구현 예시
 
+> 로그인과 토큰 검증 예제는 [인증 가이드](./15-authentication.md)에 있습니다. 여기서는 파일 형식만 다룹니다.
+
 ### 1. Middleware Interface (`*.middleware.interface.ts`)
 
 ```typescript
-// auth/rateLimiter/option.middleware.interface.ts
-import { RepositoryName } from '@lib/types/generated-repository-types'
-
-export interface RateLimiterOptionMiddlewareParams {
-    /**
-     * 요청 제한을 위한 최대 요청 수
-     * - 기본값은 100
-     */
-    maxRequests: number;
-
-    /**
-     * 시간 윈도우 길이 (밀리초 단위)
-     * - 기본값은 60000 (1분)
-     */
-    windowMs: number;
-
-    /**
-     * 제한 초과 시 반환할 메시지
-     */
-    message?: string;
-
-    /**
-     * 사용할 레포지토리 이름
-     */
-    repositoryName: RepositoryName;
-}
-```
-
-```typescript
-// auth/guide.middleware.interface.ts
-export interface AuthTryMiddlewareParams {
-    requiredRoles: string[];
+// audit/option.middleware.interface.ts
+export interface AuditOptionMiddlewareParams {
+    /** 기록에 남길 동작 이름 */
+    action: string;
 }
 ```
 
 ### 2. Middleware Implementation (`*.middleware.ts`)
 
-> **요청별 값은 핸들러 안에 두세요.** `export default () => { ... }` 팩토리는 한 번만 실행되고, 그 안의 변수는 **모든 요청이 공유**합니다. 사용자나 토큰을 팩토리 변수에 넣으면 동시에 들어온 다른 요청이 그 값을 읽습니다. 다음 미들웨어로 넘길 값은 `res.locals` 에 넣습니다. 팩토리에는 `new JWTService()` 처럼 상태 없는 객체만 둡니다.
+> **요청별 값은 핸들러 안에 두세요.** `export default () => { ... }` 팩토리는 한 번만 실행되고, 그 안의 변수는 **모든 요청이 공유**합니다. 사용자나 토큰을 팩토리 변수에 넣으면 동시에 들어온 다른 요청이 그 값을 읽습니다. 다음 미들웨어로 넘길 값은 `res.locals` 에 넣습니다. 팩토리에는 상태 없는 객체만 둡니다.
 
 ```typescript
-// auth/jwt/noLoginOnly.middleware.ts
-import { Request, Response, NextFunction } from 'express';
-import JWTService from './export.module';
+// audit/log.middleware.ts
+import type { NextFunction, Request, Response } from 'express';
 
-export default () => {
-    const jwt = new JWTService();
-
-    const authenticate = (req: Request, res: Response, next: NextFunction) => {
-        const token = jwt.extractTokenFromHeader(req.headers.authorization);
-
-        // 토큰이 없으면 통과 (로그인하지 않은 상태여야 함)
-        if (token === null) {
-            return next();
-        }
-
-        try {
-            // 토큰이 유효하면 이미 로그인된 상태이므로 접근 거부
-            if (jwt.verifyAccessToken(token)) {
-                return res.status(403).json({ 
-                    error: 'Already logged in. Please logout first.' 
-                });
-            } else {
-                return next();
-            }
-        } catch (error) {
-            return next();
-        }
-    };
-
-    return {
-        authenticate,
-    };
-};
-```
-
-```typescript
-// auth/rateLimiter/default.middleware.ts
-import { Request, Response, NextFunction } from 'express';
-
-export default () => {
-    return [
-        (req: Request, res: Response, next: NextFunction) => {
-            const jwt = req.kusto.injectable.authJwtExport;
-            res.locals.token = jwt.extractTokenFromHeader(req.headers.authorization);
-            next();
-        },
-        async (req: Request, res: Response, next: NextFunction) => {
-            const jwt = req.kusto.injectable.authJwtExport;
-            const param = req.with.authRateLimiterOption;
-            const token: string | null = res.locals.token;
-
-            // Rate limiting 로직 구현...
-            next();
-        }
-    ];
+export default () => (req: Request, res: Response, next: NextFunction) => {
+    // WITH() 가 넘긴 값은 팩토리가 아니라 요청에서 읽는다
+    const action = req.with.auditOption?.action ?? 'unknown';
+    res.on('finish', () => {
+        req.kusto.injectable.auditWriter.write(action, res.statusCode);
+    });
+    next();
 };
 ```
 
 ### 3. Module Implementation (`*.module.ts`)
 
 ```typescript
-// auth/jwt/export.module.ts
-// 필요한 패키지를 import하여 사용 (npm install 필요)
+// audit/writer.module.ts
+import { log } from '@ext/winston';
 
-export default class JWTService {
-    /**
-     * 토큰에서 헤더 추출
-     */
-    public extractTokenFromHeader(authHeader?: string): string | null {
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
-            return null;
-        }
-        return authHeader.substring(7);
+export default class AuditWriter {
+    public write(action: string, status: number): void {
+        log.Info(`audit ${action}`, { status });
     }
-
-    // 비즈니스 로직 메서드 구현...
 }
 ```
 
 ## Route에서의 사용법
 
 ```typescript
-// app/routes/authorities/signin/route.ts
+// app/routes/reports/route.ts
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
+
 const router = new ExpressRouter();
 
 router
-.WITH('authRateLimiterDefault', {
-    repositoryName: 'accountUser', 
-    maxRequests: 3, 
-    windowMs: 1*60*1000, 
-    message: "로그인 요청이 너무 많습니다. 잠시 후 다시 시도해주세요."
-})
-.WITH('authJwtNoLoginOnly')
-.POST_VALIDATED(
-    // validation schema...
-    async (req, res, injected, repo, db) => {
-        // injected 파라미터를 통해 module에 접근
-        const jwt = injected.authJwtExport;                  
-        const userRepo = repo.getRepository('accountUser');   
-        const data = req.validatedData;
-        
-        // 비즈니스 로직...
-        
-        const accessToken = jwt.generateAccessToken({
-            uuid: userInfo.uuid,
-            email: userInfo.email,
-            role: roles
-        });
-        
-        return { accessToken };
-    }
-);
+    .WITH('authJwtRequired') // 인증 가이드의 미들웨어
+    .WITH('auditLog', { action: 'report.create' })
+    .POST(async (req, res, injected) => {
+        injected.auditWriter.write('report.queued', 202);
+        res.status(202).end();
+    });
+
+export default router.build();
 ```
 
 ### `WITH()` 의 적용 범위 (라우트 단위)
 
-`WITH()` 는 **바로 다음에 등록되는 라우트 1건**에만 미들웨어를 붙입니다(0.2.9 의 깨지는 변경 — 이전에는 파일 전체에 걸렸습니다). 위 예시의 두 `WITH()` 는 `POST_VALIDATED` 하나를 보호합니다.
+`WITH()` 는 **바로 다음에 등록되는 라우트 1건**에만 미들웨어를 붙입니다(0.2.9 의 깨지는 변경 — 이전에는 파일 전체에 걸렸습니다). 위 예시의 두 `WITH()` 는 `POST` 하나에 걸립니다.
 
 - 연속한 `WITH()` 는 순서대로 같은 다음 라우트에 붙습니다.
 - 여러 라우트를 보호하려면 각 라우트 앞에 `WITH()` 를 다시 씁니다.
@@ -256,21 +160,14 @@ async (req, res, injected, repo, db) => {
 ```
 src/app/injectable/
 ├── auth/
-│   ├── guide.middleware.interface.ts
-│   ├── try.middleware.ts
-│   ├── jsonWebToken.module.ts
-│   ├── jwt/
-│   │   ├── guide.middleware.interface.ts
-│   │   ├── role.middleware.ts
-│   │   ├── noLoginOnly.middleware.ts
-│   │   └── export.module.ts
-│   ├── rateLimiter/
-│   │   ├── option.middleware.interface.ts
-│   │   └── default.middleware.ts
-│   └── csrf/
-│       ├── referrer.middleware.ts
-│       ├── middleware.module.ts
-│       └── helper.module.ts
+│   ├── password.module.ts               → injected.authPassword
+│   └── jwt/
+│       ├── export.module.ts             → injected.authJwtExport
+│       └── required.middleware.ts       → WITH('authJwtRequired')
+└── audit/
+    ├── option.middleware.interface.ts   → req.with.auditOption
+    ├── log.middleware.ts                → WITH('auditLog', { action })
+    └── writer.module.ts                 → injected.auditWriter
 ```
 
 ## 타입 생성 및 자동 완성
@@ -279,8 +176,8 @@ src/app/injectable/
 Injectable 폴더의 파일명은 자동으로 camelCase로 변환되어 TypeScript 타입으로 생성됩니다:
 
 - `auth/jwt/export.module.ts` → `authJwtExport`
-- `auth/rateLimiter/default.middleware.ts` → `authRateLimiterDefault`
-- `auth/jwt/noLoginOnly.middleware.ts` → `authJwtNoLoginOnly`
+- `auth/jwt/required.middleware.ts` → `authJwtRequired`
+- `audit/log.middleware.ts` → `auditLog`
 
 ### 개발 환경 자동 적용
 ```bash
@@ -294,8 +191,8 @@ nodemon이 파일 변경을 감지하면 타입 생성 스크립트가 자동으
 ### IDE 자동 완성 예시
 ```typescript
 // WITH 메서드에서 자동 완성 (각 WITH 는 바로 뒤 라우트에 붙는다)
-router.WITH('authJwtNoLoginOnly').GET(handler)  // IDE가 자동 완성 제안
-router.WITH('authRateLimiterDefault', { ... }).POST(handler)
+router.WITH('authJwtRequired').GET(handler)  // IDE가 자동 완성 제안
+router.WITH('auditLog', { action: 'report.create' }).POST(handler)
 
 // injected 파라미터에서 자동 완성
 async (req, res, injected, repo, db) => {

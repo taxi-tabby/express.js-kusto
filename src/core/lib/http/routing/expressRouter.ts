@@ -211,6 +211,7 @@ export {
 // 내부 위임용 value import (P1-10b: private wrapMiddleware 가 단일 출처에 위임)
 import { reasonOrError, wrapMiddleware } from '@lib/http/routing/middlewareHelpers';
 
+import type { CrudActionChoice } from '@lib/crud/crudConstants';
 import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
 
 /**
@@ -2894,16 +2895,12 @@ export class ExpressRouter {
      *
      * @param databaseName 사용할 데이터베이스 이름
      * @param modelName 대상 모델 이름 (복수형 변환을 위해 단수형 사용)
-     * @param options CRUD 옵션 설정
+     * @param options CRUD 옵션 설정. 여는 액션(`only` 또는 `except`)은 반드시 적는다.
      */
     public CRUD<T extends DatabaseNamesUnion, M extends ModelNamesFor<T> = ModelNamesFor<T>>(
         databaseName: T,
         modelName: M,
-        options?: {
-            /** CRUD 액션 생성 및 설정 */
-            only?: ('index' | 'show' | 'create' | 'update' | 'destroy' | 'recover')[];
-            except?: ('index' | 'show' | 'create' | 'update' | 'destroy' | 'recover')[];
-
+        options: CrudActionChoice & {
             /** Primary key 필드명 지정(기본값: 'id') */
             primaryKey?: string;
 

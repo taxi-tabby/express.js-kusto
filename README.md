@@ -7,7 +7,7 @@ Express.js 기반 TypeScript 백엔드 프레임워크. **Convention over Config
 - **컨벤션 기반 라우팅** — `src/app/routes/` 폴더 구조가 그대로 URL 경로로 매핑되고, `ExpressRouter` 의 플루언트 API 로 핸들러를 정의
 - **멀티 DB (Prisma)** — `src/app/db/{name}/` 폴더마다 독립 DB, `npm run db` CLI 로 generate/migrate/studio 관리
 - **의존성 주입 & 리포지터리** — `src/app/injectable/`, `src/app/repos/` 자동 탐색 + 타입 생성
-- **JSON:API v1.1 CRUD 자동 생성** — `router.CRUD('db', 'model')` 한 줄로 필터·정렬·페이지네이션·관계 포함 엔드포인트 생성
+- **JSON:API v1.1 CRUD 자동 생성** — `router.CRUD('db', 'model', { only: [...] })` 로 필터·정렬·페이지네이션·관계 포함 엔드포인트 생성
 - **확장 시스템 (CoC)** — 코어 수정 없이 `ExpressRouter` 메서드 / 라이프사이클 / 빌드 훅 추가 ([공개된 확장](./docs/10-extension-system.md#공개된-확장))
 - **개발 도구** — `AUTO_DOCS` 활성화 시 `/docs` OpenAPI 문서, `kusto monitor` htop 형 실시간 대시보드, `/api/schema` 스키마 인트로스펙션
 
@@ -79,7 +79,7 @@ router
         res.json({ message: 'list users' });
     })
     // JSON:API v1.1 CRUD 엔드포인트 일괄 생성
-    .CRUD('default', 'User');
+    .CRUD('default', 'user', { only: ['index', 'show'] });
 
 export default router.build();
 ```
@@ -127,6 +127,8 @@ npm create kusto-app@latest my-app -- --react
 | 11 | [0.2.9 마이그레이션](./docs/11-migration-0.2.9.md) |
 | 12 | [0.2.11 마이그레이션](./docs/12-migration-0.2.11.md) |
 | 13 | [0.2.12 마이그레이션](./docs/13-migration-0.2.12.md) |
+| 14 | [0.2.13 마이그레이션](./docs/14-migration-0.2.13.md) |
+| 15 | [인증 가이드](./docs/15-authentication.md) |
 
 > 일괄 포맷 커밋이 `git blame`을 가리지 않도록: `git config blame.ignoreRevsFile .git-blame-ignore-revs`
 

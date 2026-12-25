@@ -11,10 +11,12 @@ import { atomicHandler } from '@lib/crud/crudAtomic';
 import { rejectFormBody, sendCrudError } from '@lib/crud/crudErrorResponse';
 import { CrudRuntime, type CrudOptions } from '@lib/crud/crudRuntime';
 import {
+    AFTER_COMMIT_FAILED,
     collectionDocument,
     linkageDocument,
     relatedDocument,
     resourceDocument,
+    savedDocument,
 } from '@lib/crud/crudResponses';
 import {
     prepareCreate,
@@ -93,6 +95,7 @@ export class CrudRouteBuilder {
 
     /** `ExpressRouter.CRUD()` 의 본문 */
     public build(databaseName: string, modelName: string, options?: CrudOptions): void {
+        const actions = this.getEnabledActions(`${databaseName}.${modelName}`, options);
         // Schema API 등록. 켜졌는지는 레지스트리가 판단한다. 경로는 build() 뒤에 정해지므로 함수로 준다.
         this.ctx.schemaRegistry.registerSchema(
             databaseName,
@@ -112,7 +115,6 @@ export class CrudRouteBuilder {
                 `CRUD ${databaseName}.${modelName}: schema.prisma could not be read; field checks fall back to serializer options only`,
             );
         }
-        const actions = this.getEnabledActions(options);
         const enabled = (action: string) => actions.includes(action);
 
         if (enabled('index')) this.setupIndexRoute(rt);
@@ -129,13 +131,23 @@ export class CrudRouteBuilder {
         if (enabled('update')) this.setupRelationWriteRoutes(rt);
     }
 
-    /** 켜진 액션 목록. `only` 가 `except` 보다 우선한다. */
-    private getEnabledActions(options?: CrudOptions): string[] {
-        if (options?.only && options.except) {
+    /** 켜진 액션 목록. `only` 가 `except` 보다 우선한다. 둘 다 없으면 부팅을 막는다. */
+    private getEnabledActions(target: string, options?: CrudOptions): string[] {
+        if (!options?.only && !options?.except) {
+            const all = CRUD_ACTIONS_WITH_RECOVER.map((action) => `'${action}'`).join(', ');
+            throw new Error(
+                `[kusto] CRUD ${target}: 여는 액션을 적어야 합니다. ` +
+                    `읽기만 열려면 { only: ['index', 'show'] }, ` +
+                    `전부 열려면 { only: [${all}] }, ` +
+                    `일부만 빼려면 { except: ['destroy'] } 처럼 적으세요. ` +
+                    '쓰기 액션을 연다면 인증도 확인하세요.',
+            );
+        }
+        if (options.only && options.except) {
             log.Warn('CRUD options "only" and "except" are both set; "except" is ignored');
         }
-        if (options?.only) return [...options.only];
-        return CRUD_ACTIONS_WITH_RECOVER.filter((action) => !options?.except?.includes(action));
+        if (options.only) return [...options.only];
+        return CRUD_ACTIONS_WITH_RECOVER.filter((action) => !options.except?.includes(action));
     }
 
     /**
@@ -337,8 +349,12 @@ export class CrudRouteBuilder {
         const { modelName } = rt;
         this.route(rt, 'create', 'post', '/', async (req, res) => {
             const { params, include } = await this.writeParams(rt, req);
-            const row = await runWrite(rt, await prepareCreate(rt, req, include));
-            res.status(201).json(await resourceDocument(rt, req, row, 'create', params));
+            const saved = await runWrite(rt, await prepareCreate(rt, req, include));
+            res.status(201).json(
+                await savedDocument(rt, req, saved, (row) =>
+                    resourceDocument(rt, req, row, 'create', params),
+                ),
+            );
         });
 
         this.ctx.registerDocumentation('POST', '/', {
@@ -358,8 +374,12 @@ export class CrudRouteBuilder {
         for (const verb of ['put', 'patch'] as const) {
             this.route(rt, 'update', verb, path, async (req, res) => {
                 const { params, include } = await this.writeParams(rt, req);
-                const row = await runWrite(rt, await prepareUpdate(rt, req, include));
-                res.json(await resourceDocument(rt, req, row, 'update', params));
+                const saved = await runWrite(rt, await prepareUpdate(rt, req, include));
+                res.json(
+                    await savedDocument(rt, req, saved, (row) =>
+                        resourceDocument(rt, req, row, 'update', params),
+                    ),
+                );
             });
             this.ctx.registerDocumentation(verb.toUpperCase(), path, {
                 summary: `Update ${modelName} by ${primaryKey} (JSON:API)`,
@@ -381,7 +401,7 @@ export class CrudRouteBuilder {
         const { modelName, primaryKey, softDeleteField } = rt;
         const path = `/:${primaryKey}`;
         this.route(rt, 'destroy', 'delete', path, async (req, res) => {
-            const row = await runWrite(rt, await prepareDestroy(rt, req));
+            const { row, afterFailed } = await runWrite(rt, await prepareDestroy(rt, req));
             if (!softDeleteField) {
                 res.status(204).end();
                 return;
@@ -393,6 +413,7 @@ export class CrudRouteBuilder {
                     operation: 'soft_delete',
                     timestamp,
                     [softDeleteField]: row[softDeleteField],
+                    ...(afterFailed && AFTER_COMMIT_FAILED),
                 },
                 metadata: {
                     operation: 'soft_delete',
@@ -431,13 +452,17 @@ export class CrudRouteBuilder {
         const { modelName, primaryKey, options } = rt;
         const path = `/:${primaryKey}/recover`;
         this.route(rt, 'recover', 'post', path, async (req, res) => {
-            const row = await runWrite(rt, await prepareRecover(rt, req));
-            const document = await resourceDocument(rt, req, row, 'recover');
-            res.json({
-                ...document,
-                meta: { operation: 'recover', timestamp: document.metadata.timestamp },
-                metadata: { ...document.metadata, wasSoftDeleted: true },
-            });
+            const saved = await runWrite(rt, await prepareRecover(rt, req));
+            res.json(
+                await savedDocument(rt, req, saved, async (row) => {
+                    const document = await resourceDocument(rt, req, row, 'recover');
+                    return {
+                        ...document,
+                        meta: { operation: 'recover', timestamp: document.metadata.timestamp },
+                        metadata: { ...document.metadata, wasSoftDeleted: true },
+                    };
+                }),
+            );
         });
 
         this.ctx.registerDocumentation('POST', path, {

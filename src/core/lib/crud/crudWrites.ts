@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'util';
 import type { Request } from 'express';
+import { log } from '@ext/winston';
 import { Validator } from '@lib/http/validation/validator';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { CrudClientError } from '@lib/crud/crudClientError';
@@ -35,8 +36,36 @@ export interface PreparedWrite {
  * 때로 미룬다. 개별 라우트면 undefined.
  */
 
+/** 저장이 끝난 쓰기. `row` 는 after 훅을 거친 결과, `stored` 는 훅이 손대기 전의 저장된 행이다. */
+export interface SavedWrite {
+    row: any;
+    stored: any;
+    afterFailed: boolean;
+}
+
+/**
+ * 커밋된 쓰기의 after 훅을 부른다. 훅이 실패해도 던지지 않는다: 저장은 되돌릴 수 없으므로
+ * 실패로 답하면 클라이언트가 다시 보내 두 번 저장한다.
+ */
+export async function finishWrite(
+    rt: CrudRuntime,
+    write: PreparedWrite,
+    result: any,
+): Promise<SavedWrite> {
+    const stored = isObject(result) ? { ...result } : result;
+    try {
+        return { row: await write.after(result), stored, afterFailed: false };
+    } catch (error) {
+        log.Error(`CRUD after hook failed for ${rt.modelName}; the write is already saved`, {
+            error,
+            id: stored?.[rt.primaryKey],
+        });
+        return { row: stored, stored, afterFailed: true };
+    }
+}
+
 /** 준비된 쓰기 하나를 실행한다 (개별 라우트용). */
-export async function runWrite(rt: CrudRuntime, write: PreparedWrite): Promise<any> {
+export async function runWrite(rt: CrudRuntime, write: PreparedWrite): Promise<SavedWrite> {
     let result: any;
     try {
         result = write.needsTransaction
@@ -45,7 +74,7 @@ export async function runWrite(rt: CrudRuntime, write: PreparedWrite): Promise<a
     } catch (error) {
         throw await write.explain(error);
     }
-    return write.after(result);
+    return finishWrite(rt, write, result);
 }
 
 const isObject = (value: unknown): value is Record<string, any> =>

@@ -108,7 +108,7 @@ describe('CRUD 관계 라우트 보호 (통합)', () => {
             const express = require('express');
             const { ExpressRouter } = require('@lib/http/routing/expressRouter');
             const router = new ExpressRouter();
-            router.CRUD('default', 'Post', {});
+            router.CRUD('default', 'Post', { except: [] });
             router.GET((_req: any, res: any) => res.json({ custom: true }), {
                 path: '/:id/manifest',
             });

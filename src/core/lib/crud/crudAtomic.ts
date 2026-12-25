@@ -4,14 +4,16 @@ import { serialize } from '@lib/http/serialization/serializer';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { DEFAULT_MAX_ATOMIC_OPERATIONS } from '@lib/crud/crudConstants';
 import { rejectFormBody, sendCrudError } from '@lib/crud/crudErrorResponse';
-import { resourceObject } from '@lib/crud/crudResponses';
+import { AFTER_COMMIT_FAILED, resourceObject, savedDocument } from '@lib/crud/crudResponses';
 import type { CrudRuntime } from '@lib/crud/crudRuntime';
 import {
+    finishWrite,
     prepareCreate,
     prepareDestroy,
     prepareRelationChange,
     prepareUpdate,
     type PreparedWrite,
+    type SavedWrite,
     type RelationChange,
 } from '@lib/crud/crudWrites';
 import {
@@ -256,12 +258,23 @@ export function atomicHandler(
                 }
             }
 
-            const results: { data?: unknown }[] = [];
-            for (const [index, { write, req: scoped, operation }] of prepared.entries()) {
-                current = index;
-                const result = await write.after(stored[index]);
-                const hasData = operation.action !== 'destroy' && !operation.relation;
-                results.push(hasData ? { data: await resourceObject(rt, scoped, result) } : {});
+            // 이미 커밋됐다. 한 작업의 훅이 실패해도 나머지 훅은 모두 부른다.
+            const saved: SavedWrite[] = [];
+            for (const [index, { write }] of prepared.entries()) {
+                saved.push(await finishWrite(rt, write, stored[index]));
+            }
+
+            const results: { data?: unknown; meta?: unknown }[] = [];
+            for (const [index, { req: scoped, operation }] of prepared.entries()) {
+                const write = saved[index]!;
+                if (operation.action === 'destroy' || operation.relation) {
+                    results.push(write.afterFailed ? { meta: AFTER_COMMIT_FAILED } : {});
+                    continue;
+                }
+                const { data, meta } = await savedDocument(rt, scoped, write, async (row) => ({
+                    data: await resourceObject(rt, scoped, row),
+                }));
+                results.push({ data, ...(meta && { meta }) });
             }
 
             res.setHeader('Content-Type', JSON_API_ATOMIC_CONTENT_TYPE);

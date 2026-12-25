@@ -20,8 +20,8 @@ type Hook = (value: any, req: Request) => any;
 
 /** 엔진이 읽는 CRUD 옵션. 사용자에게 보이는 (모델별로 강타입인) 선언은 `ExpressRouter.CRUD` 다. */
 export interface CrudOptions extends CrudFieldPolicyOptions {
-    only?: string[];
-    except?: string[];
+    only?: readonly string[] | undefined;
+    except?: readonly string[] | undefined;
     primaryKey?: string;
     primaryKeyParser?: (value: string) => any;
     resourceType?: string;

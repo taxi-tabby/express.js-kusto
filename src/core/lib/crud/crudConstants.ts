@@ -22,7 +22,14 @@ export const DEFAULT_MAX_PAGE_SIZE = 1000;
 export const DEFAULT_MAX_ATOMIC_OPERATIONS = 100;
 
 /** 기본 CRUD 액션 (recover 제외) */
-export const CRUD_ACTIONS: readonly string[] = ['index', 'show', 'create', 'update', 'destroy'];
+export const CRUD_ACTIONS = ['index', 'show', 'create', 'update', 'destroy'] as const;
 
 /** recover 포함 전체 CRUD 액션 (soft-delete 활성 시 라우트 생성 대상) */
-export const CRUD_ACTIONS_WITH_RECOVER: readonly string[] = [...CRUD_ACTIONS, 'recover'];
+export const CRUD_ACTIONS_WITH_RECOVER = [...CRUD_ACTIONS, 'recover'] as const;
+
+export type CrudAction = (typeof CRUD_ACTIONS_WITH_RECOVER)[number];
+
+/** 여는 액션. 둘 중 하나는 반드시 적는다 — 적지 않은 `CRUD()` 가 삭제까지 열지 않게. */
+export type CrudActionChoice =
+    | { only: readonly CrudAction[]; except?: readonly CrudAction[] }
+    | { only?: undefined; except: readonly CrudAction[] };

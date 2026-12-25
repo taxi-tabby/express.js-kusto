@@ -32,7 +32,9 @@ export function buildTestApp(
     app.use(express.json({ type: 'application/vnd.api+json' }));
 
     const router = new ExpressRouter();
-    router.CRUD('default' as any, modelName as any, options);
+    // 액션을 적지 않은 테스트는 전부 연다. 명시를 요구하는 규칙은 explicit-actions 테스트가 본다.
+    const actions = options.only || options.except ? {} : { except: [] };
+    router.CRUD('default' as any, modelName as any, { ...actions, ...options });
     app.use(mountPath, router.build());
 
     // 통합 테스트용 fallback error handler — handler 내부에서 next(err) 로 빠져나온

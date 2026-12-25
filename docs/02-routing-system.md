@@ -88,10 +88,8 @@ const router = new ExpressRouter();
 // 플루언트 방식으로 라우트 정의
 // WITH() 는 바로 다음에 등록되는 라우트 1건에만 붙는다 — 라우트마다 그 앞에 쓴다.
 router
-    .WITH('authRateLimiter', { maxRequests: 5 })
     .WITH('authJwtRequired')
     .GET_VALIDATED(requestConfig, responseConfig, handler)
-    .WITH('authRateLimiter', { maxRequests: 5 })
     .WITH('authJwtRequired')
     .POST_VALIDATED(requestConfig, responseConfig, handler);
 
@@ -185,7 +183,6 @@ router.GET_SLUG(["userId", "postId"], async (req, res, injected, repo, db) => {
 
 ```typescript
 router
-    .WITH('authRateLimiter', { maxRequests: 10 })
     .POST_VALIDATED(
         // 요청 검증 설정 - 이 스키마에 맞는 데이터만 허용
         {
@@ -284,13 +281,8 @@ router
 ```typescript
 router
     .WITH('corsHandler')                    // CORS 처리
-    .WITH('authRateLimiterDefault', {       // Rate Limiting
-        repositoryName: 'accountUser', 
-        maxRequests: 3, 
-        windowMs: 1*60*1000, 
-        message: "너무 많은 요청입니다."
-    })
-    .WITH('authJwtNoLoginOnly')             // JWT 인증 (로그인 안된 사용자만)
+    .WITH('auditLog', { action: 'create' }) // 파라미터를 받는 미들웨어
+    .WITH('authJwtRequired')                // JWT 인증 (인증 가이드 참고)
     // 참고: 프레임워크 기본 제공 CSRF 미들웨어는 제거되었습니다.
     // 쿠키 기반 인증(credentials)을 사용한다면 앱에서 직접 csrf 라이브러리를
     // (예: csrf-csrf double-submit 토큰) middleware.ts 에 등록하세요.
@@ -422,7 +414,6 @@ router.GET(async (req, res, injected, repo, db) => {
     
     // 모듈 접근
     const authModule = req.kusto.getModule('authJwtExport');
-    const rateLimiter = req.kusto.getModule('authRateLimiterDefault');
     
     // 데이터베이스 클라이언트 접근
     const userClient = req.kusto.db.getClient('user');
@@ -652,83 +643,9 @@ router.GET(async (req, res, injected, repo, db) => {
 export default router.build();
 ```
 
-### 4. 인증 라우트 (src/app/routes/authorities/signin/route.ts)
+### 4. 인증 라우트
 
-```typescript
-import { ExpressRouter } from '@lib/http/routing/expressRouter';
-
-const router = new ExpressRouter();
-
-router
-.WITH('authRateLimiterDefault', {
-    repositoryName: 'accountUser', 
-    maxRequests: 3, 
-    windowMs: 1*60*1000, 
-    message: "로그인 요청이 너무 많습니다. 잠시 후 다시 시도해주세요."
-})
-.WITH('authJwtNoLoginOnly')
-.POST_VALIDATED(
-    {
-        body: {
-            email: { type: 'email', required: true },
-            password: { type: 'string', required: true }
-        }
-    },
-    {
-        200: {
-            success: { type: 'boolean', required: true },
-            accessToken: { type: 'string', required: true },
-            refreshToken: { type: 'string', required: true },
-            uuid: { type: 'string', required: false },
-        },
-        400: {
-            success: { type: 'boolean', required: true, default: false },
-            error: { type: 'string', required: true }
-        },
-    },
-    async (req, res, injected, repo, db) => {
-        // req.kusto를 통한 통합 리소스 접근
-        const jwt = req.kusto.getModule('authJwtExport');
-        const userRepo = req.kusto.getRepository('accountUser');
-        const data = req.validatedData;
-
-        const _userInfo = await userRepo.findByEmail(data?.body.email);
-
-        if (!_userInfo) {
-            res.status(400);
-            return { error: '로그인에 실패했습니다' }
-        }
-
-        if (!await jwt.verifyPassword(data?.body.password, _userInfo?.passwordHash ?? '')) {
-            res.status(400);
-            return { error: '로그인에 실패했습니다' }
-        }
-
-        // 추가 검증 로직...
-
-        const accessToken = jwt.generateAccessToken({
-            uuid: _userInfo.uuid.toString(),
-            email: _userInfo.email,
-            role: withRoles?.roles.map((userRole: any) => userRole.role.uuid) ?? []
-        });
-
-        const refreshToken = jwt.generateRefreshToken({
-            uuid: _userInfo.uuid.toString(),
-            email: _userInfo.email,
-            role: withRoles?.roles.map((userRole: any) => userRole.role.uuid) ?? []
-        });
-
-        return {
-            success: true,
-            accessToken,
-            refreshToken,
-            uuid: _userInfo.uuid.toString()
-        }
-    }
-);
-
-export default router.build();
-```
+로그인과 토큰 검증, 라우트 보호 예제는 [인증 가이드](./15-authentication.md)에 있습니다.
 
 ## 주요 특징
 
@@ -740,10 +657,8 @@ export default router.build();
 ```typescript
 // 플루언트 API 예시 — 각 WITH() 는 바로 뒤 라우트를 보호한다
 router
-    .WITH('authRateLimiter', { maxRequests: 10 })
     .WITH('authJwtRequired')
     .GET_VALIDATED(requestConfig, responseConfig, handler)
-    .WITH('authRateLimiter', { maxRequests: 10 })
     .WITH('authJwtRequired')
     .POST_VALIDATED(postRequestConfig, postResponseConfig, postHandler);
 ```
@@ -1185,12 +1100,12 @@ import { ExpressRouter } from '@lib/http/routing/expressRouter'
 const router = new ExpressRouter();
 
 // CRUD 자동 생성 예시
-router.CRUD('user', 'User', {
-    only: ['index', 'show', 'create', 'update', 'destroy']
+router.CRUD('user', 'user', {
+    only: ['index', 'show'] // 필수: 여는 액션. 쓰기를 열면 인증도 거세요
 });
 ```
 
-- **`CRUD`** - 완전한 REST API CRUD 엔드포인트를 자동으로 생성합니다.
+- **`CRUD`** - CRUD 엔드포인트를 자동으로 생성합니다. `only` 나 `except` 로 여는 액션을 적어야 합니다([CRUD 라우터 가이드](./06-crud-router.md)).
 
 
 

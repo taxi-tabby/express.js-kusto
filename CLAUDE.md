@@ -185,7 +185,7 @@ Key method categories:
 - File uploads: `POST_SINGLE_FILE`, `POST_ARRAY_FILE`, `POST_FIELD_FILE` (multipart params decoded as UTF-8 — non-ASCII filenames preserved)
 - Middleware: `WITH(name, params?)`, `MIDDLEWARE(fn)`, `USE(fn)`. **`WITH()` is route-scoped:** it applies to the NEXT route registration only; consecutive `WITH()`s stack on that route in order; before `CRUD()`/an extension method it applies to every route that call generates; an unconsumed `WITH()` makes `build()` throw. **Fail closed:** a route registered without `WITH()` after a `WITH()`-guarded route in the same router makes `build()` throw (listing `METHOD path`), so pre-0.2.9 files that relied on file-wide `WITH()` cannot silently open routes; opt out with `new ExpressRouter({ withScope: 'route' })` when per-route scope is intended. For file-wide middleware use `USE()`/`MIDDLEWARE()` at the top of the file (applies to routes registered after it) or the folder's `middleware.ts`.
 - Proxy: `MIDDLE_PROXY_ROUTE`, `STATIC`
-- CRUD: `CRUD(dbName, modelName, options?)` — generates full JSON:API v1.1 REST endpoints
+- CRUD: `CRUD(dbName, modelName, options)` — generates JSON:API v1.1 REST endpoints. `only` or `except` is required (boot and type error otherwise)
 
 ### Multi-Database Layer
 
@@ -240,7 +240,7 @@ Avoid `$runDistributedTransaction()` — unreliable due to Prisma connection poo
 - `GET /` — index with filtering (`?filter[field_op]=value`), sorting (`?sort=-field`), pagination (`?page[number]=1&page[size]=10`), includes (`?include=relation`), field selection (`?select=field1,field2`)
 - `GET /:id`, `POST /`, `PUT|PATCH /:id`, `DELETE /:id`, `POST /:id/recover`
 
-Options: `primaryKey`, `primaryKeyParser`, `only`/`except`, per-operation `middleware`/`validation`/`hooks`, `scope` (row filter applied to every read and write), `serialize`/`serializeIncludes`, `allowedFilters`/`allowedSorts`/`allowedAttributes`/`allowedIncludes`, `maxPageSize` (default 1000), `softDelete` (`allowIncludeDeleted`), `atomic`, `maxAtomicOperations`. Relation GETs exist only with `show`, relationship writes only with `update`, and `POST /atomic` runs each operation through that action's own rules. See `docs/06-crud-router.md`.
+Options: `only`/`except` (one is required), `primaryKey`, `primaryKeyParser`, per-operation `middleware`/`validation`/`hooks`, `scope` (row filter applied to every read and write), `serialize`/`serializeIncludes`, `allowedFilters`/`allowedSorts`/`allowedAttributes`/`allowedIncludes`, `maxPageSize` (default 1000), `softDelete` (`allowIncludeDeleted`), `atomic`, `maxAtomicOperations`. Relation GETs exist only with `show`, relationship writes only with `update`, and `POST /atomic` runs each operation through that action's own rules. See `docs/06-crud-router.md`.
 
 ### Documentation Routes (Dev Mode)
 

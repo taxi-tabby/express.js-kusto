@@ -73,6 +73,7 @@ Tests run with Jest: `npm test` (all), `npm run test:ci` (CI mode with coverage)
 ```
 src/core/
 ├── index.ts              # public API barrel (curated re-exports)
+├── register.ts           # project <-> core contract (leaf): registerProject(), interfaces the project fills
 ├── bootstrap/            # lifecycle: Application, Core, expressAppSingleton(@deprecated)
 ├── external/             # 3rd-party wrappers (leaf, zero intra-core imports): winston, util
 ├── cli/                  # unified `kusto` CLI (commander) over db/update/generate
@@ -94,10 +95,10 @@ src/core/
     │   ├── schema-api/   # /api/schema introspection: crudSchema*, prismaSchemaAnalyzer
     │   └── monitor/      # `kusto monitor` metrics source: GET /__kusto/metrics (dev+localhost)
     ├── config/           # environmentLoader
-    └── types/            # express-extensions + generated-*.ts (do-not-edit codegen)
+    └── types/            # express-extensions + re-exports of @core/register at the old generated paths
 ```
 
-**Dependency direction (one-way):** `bootstrap` → tiers; within `lib`, higher tiers depend inward on lower ones; `external` and `config` are leaves. Do not introduce a back-edge (e.g. `data` importing `http`). `devtools` is dev-only and may depend on runtime tiers, never the reverse. `extensions` depends inward on `http/routing` (for `RouterContext` / `ExpressRouter.registerMethod`) and must not depend on `bootstrap`.
+**Dependency direction (one-way):** `bootstrap` → tiers; within `lib`, higher tiers depend inward on lower ones; `external` and `register.ts` are leaves, `config` depends only on them. Do not introduce a back-edge (e.g. `data` importing `http`). `devtools` is dev-only and may depend on runtime tiers, never the reverse. `extensions` depends inward on `http/routing` (for `RouterContext` / `ExpressRouter.registerMethod`) and must not depend on `bootstrap`.
 
 ### Initialization Flow
 
@@ -123,10 +124,10 @@ IDE type visibility comes from the extension package's own `.d.ts` (TypeScript *
 
 ### Auto-Generated Type Files
 
-`npm run generate` produces three files in `src/core/lib/types/` — **do not edit manually**:
-- `generated-db-types.ts` — DB client types from `src/app/db/` folders
-- `generated-injectable-types.ts` — Injectable module/middleware types from `src/app/injectable/`
-- `generated-repository-types.ts` — Repository types from `src/app/repos/`
+`npm run generate` writes `.kusto/generated/` (not committed) — **do not edit manually**:
+- `index.ts` — types and lists of the DB clients (`src/app/db/`), modules/middlewares (`src/app/injectable/`) and repositories (`src/app/repos/`), passed to the core with `registerProject()`; `src/index.ts` imports it before the core
+
+The core never imports `src/app`: these files merge their types into the empty interfaces of `@core/register` (`src/core/register.ts`). `src/index.ts` refreshes `.kusto/generated/` on every start from source; `postinstall` and `pretypecheck` also run it. `--build` adds `.kusto/build/` (route and extension maps for the bundle), removed by `npm run clean`.
 
 These provide type-safe access to `injected.*`, `repo.*`, `db.*` in route handlers.
 
@@ -286,7 +287,7 @@ Core is organized so that each piece of truth — a constant, a type, a mapping,
 - **One home per truth.** Before hardcoding a literal (HTTP status, JSON:API version, default `id`/`deletedAt`/page-size, a Prisma-code → status mapping, an env-mode check), look for an existing constant/helper and reference it. Add the constant to the tier that owns the concept (error mappings → `@lib/http/errors/errorCodes`, JSON:API constants → `@lib/crud/jsonApiConstants`, env decisions → `@lib/config/environmentLoader`, DB-folder→env naming → `@lib/data/database/dbNaming`).
 - **No parallel definitions.** A type and its OpenAPI/doc schema, or a runtime list and its literal-union type, must derive from one declaration — don't maintain two copies that can drift.
 - **Folders mirror responsibility.** A file's tier is its single conceptual home; cross-tier reuse happens by importing the owner, never by copying. Respect the one-way dependency direction (see Tier Layout).
-- **Generated = derived truth.** `src/core/lib/types/generated-*.ts` derive from `src/app/{db,injectable,repos}` — never hand-edit; change the source and regenerate.
+- **Generated = derived truth.** `.kusto/generated/*.ts` derive from `src/app/{db,injectable,repos}` — never hand-edit; change the source and regenerate.
 
 ## Key Environment Variables
 

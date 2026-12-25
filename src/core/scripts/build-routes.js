@@ -7,7 +7,7 @@ function buildRoutes() {
     try {
         console.log(`✅ Routes will be bundled into the virtual file system using routes-map.ts`);
         console.log(`📁 Source: src/app/routes/`);
-        console.log(`📁 Target: Generated in src/core/tmp/routes-map.ts (temporary)`);
+        console.log(`📁 Target: Generated in .kusto/build/routes-map.ts (temporary)`);
         console.log(`📄 Routes will be dynamically imported at runtime`);
         // 소스 라우트 파일 목록 표시
         const sourcePath = 'src/app/routes';

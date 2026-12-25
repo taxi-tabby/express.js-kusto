@@ -4,6 +4,6 @@
         "allowSyntheticDefaultImports": true,
         "sourceMap": false
     },
-    "include": ["src/**/*.ts"],
+    "include": ["src/**/*.ts", ".kusto/generated/**/*.ts"],
     "exclude": ["node_modules", "dist", "build", "src/app/db/*/client/**"]
 }

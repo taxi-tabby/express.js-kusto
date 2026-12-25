@@ -36,5 +36,5 @@ http/
 - The canonical import path drills deep into a single `@lib` root: `@lib/http/<sub-tier>/<file>`.
   - e.g.: `@lib/http/routing/expressRouter`, `@lib/http/validation/requestHandler`, `@lib/http/serialization/serializer`, `@lib/http/errors/errorCodes`.
 - **Layer direction (outbound)**: routing → validation → serialization, and routing/proxy/errors → errors (`errorCodes`/`errorHandler`/`errorFormatter`). validation depends one-way on serialization and on errors (`httpRejection` — the shared rejection envelope; `errorHandler`'s `GENERIC_SERVER_ERROR`); errors never depends back on validation or routing.
-- **External tier dependencies**: routing depends on `@lib/data/*` (DI/prismaManager/repositoryManager), `@lib/crud/*`, `@lib/devtools/*` (documentation/schema API, dev-only), `@lib/types/generated-*`, and `@ext/winston`.
+- **External tier dependencies**: routing depends on `@lib/data/*` (DI/prismaManager/repositoryManager), `@lib/crud/*`, `@lib/devtools/*` (documentation/schema API, dev-only), `@core/register`, and `@ext/winston`.
 - **Inbound**: `src/core/Core.ts` (bootstrap) consumes `loadRoutes`, and `src/app/routes/**/route.ts` consumes `ExpressRouter`. The devtools tier (`/docs`, `/api/schema`) is gated by `AUTO_DOCS`/`ENABLE_SCHEMA_API`.

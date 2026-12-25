@@ -3,7 +3,7 @@
  *
  * `'route'` 는 라우트 로더(`@lib/http/routing/loadRoutes_V6_Clean`)가 쓴다: `name` 은 실패한
  * `route.ts` · 폴더 `middleware.ts` 의 경로(빌드 모드에서는 라우트 맵 import 의 원인 모듈 또는
- * `@core/tmp/routes-map`)다. http 가 data 를 가리키는 방향이라 의존 방향을 어기지 않는다.
+ * `.kusto/generated/routes-map`)다. http 가 data 를 가리키는 방향이라 의존 방향을 어기지 않는다.
  *
  * 로더는 항목 하나가 실패해도 **나머지를 끝까지 싣고** 실패를 모은 뒤, 하나라도 있으면 이것을
  * `initialize()` 밖으로 던진다. `Core.initialize()` 가 그대로 다시 던지고, `src/index.ts` 의

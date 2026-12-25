@@ -5,32 +5,18 @@ import { projectRoot } from './_bundle';
 const toKey = (file: string): string => path.resolve(file).replace(/\\/g, '/').toLowerCase();
 
 /**
- * `npm run typecheck` 와 같은 설정으로 `src` 를 검사하되, 설치되지 않은 패키지와 다른 내용의 파일을
- * 디스크를 바꾸지 않고 흉내 낸다. `src/core` 에서 난 오류만 `파일: 메시지` 로 돌려준다.
+ * `npm run typecheck` 와 같은 설정으로 `src/core` 만 검사한다. 생성 파일을 넣지 않으므로 아무것도
+ * 등록하지 않은 프로젝트와 같다. 설치되지 않은 패키지도 흉내 낸다. 오류를 `파일: 메시지` 로 돌려준다.
  */
 export function typecheckCore({
     missingPackages = [],
-    replace = {},
-}: {
-    missingPackages?: string[];
-    replace?: Record<string, string>;
-}): string[] {
+}: { missingPackages?: string[] } = {}): string[] {
     const { config } = ts.readConfigFile(
         path.join(projectRoot, 'tsconfig.webpack.json'),
         ts.sys.readFile,
     );
     const { options, fileNames } = ts.parseJsonConfigFileContent(config, ts.sys, projectRoot);
-    const overrides = new Map(
-        Object.entries(replace).map(([file, text]) => [toKey(path.join(projectRoot, file)), text]),
-    );
     const host = ts.createCompilerHost({ ...options, noEmit: true });
-    const readSource = host.getSourceFile.bind(host);
-    host.getSourceFile = (file, languageVersion, ...rest) => {
-        const text = overrides.get(toKey(file));
-        return text === undefined
-            ? readSource(file, languageVersion, ...rest)
-            : ts.createSourceFile(file, text, languageVersion);
-    };
     host.resolveModuleNameLiterals = (literals, containingFile, redirected, compilerOptions) =>
         literals.map(({ text }) =>
             missingPackages.includes(text)

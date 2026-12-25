@@ -5,6 +5,5 @@
         "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true
     },
-    "include": ["src/core/**/*.ts"],
-    "exclude": ["src/core/lib/types/generated-*.ts"]
+    "include": ["src/core/**/*.ts", ".kusto/generated/**/*.ts"]
 }

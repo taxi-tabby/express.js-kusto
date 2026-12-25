@@ -7,6 +7,7 @@ const {
     toPascalCase,
     toPropertyKey,
 } = require('./fnCamelConvert');
+const { CONTRACT_MODULE } = require('./generatedOutput');
 
 /**
  * Extract the names of the named `export interface` declarations of a TypeScript file.
@@ -135,17 +136,10 @@ function scanDirectory(dirPath, basePath = '', modules = []) {
     return modules;
 }
 
-/**
- * Generate TypeScript types for injectable modules
- */
+/** The injectable part of `.kusto/generated/index.ts`: types and lists of modules and middlewares. */
 function generateInjectableTypes() {
     const injectablePath = path.join(process.cwd(), 'src', 'app', 'injectable');
 
-    if (!fs.existsSync(injectablePath)) {
-        console.log('Injectable directory not found, creating default types...');
-        generateDefaultTypes();
-        return;
-    }
     // Recursively scan for all TypeScript modules
     const modules = scanDirectory(injectablePath);
     console.log(
@@ -161,11 +155,6 @@ function generateInjectableTypes() {
         modules.filter((m) => m.type === 'middleware-interface').map((m) => m.modulePath),
     );
 
-    if (modules.length === 0) {
-        generateDefaultTypes();
-        return;
-    }
-
     const moduleEntries = modules.filter((m) => m.type === 'module');
     const middlewareEntries = modules.filter((m) => m.type === 'middleware');
     const middlewareInterfaceEntries = modules.filter((m) => m.type === 'middleware-interface');
@@ -179,73 +168,6 @@ function generateInjectableTypes() {
             entries.map((m) => ({ name: m.propertyName, file: m.modulePath })),
         );
     }
-
-    // Generate import statements
-    const imports = modules
-        .map((module) =>
-            module.type === 'middleware-interface'
-                ? `import { ${module.actualInterfaceName} as ${module.className} } from '@app/injectable/${module.importPath}';`
-                : `import ${module.className} from '@app/injectable/${module.importPath}';`,
-        )
-        .join('\n');
-    // Generate module type definitions
-    const moduleTypes = moduleEntries
-        .map((module) => {
-            return `type ${module.className}Type = InstanceType<typeof ${module.className}>;`;
-        })
-        .join('\n'); // Generate middleware type definitions (middlewares are functions, not classes)
-    const middlewareTypes = middlewareEntries
-        .map((middleware) => {
-            return `type ${middleware.className}Type = ReturnType<typeof ${middleware.className}>;`;
-        })
-        .join('\n');
-    // Combine all type definitions
-    const allTypes = [moduleTypes, middlewareTypes].filter((t) => t).join('\n');
-
-    // Generate Injectable interface for modules
-    const injectableProperties = moduleEntries
-        .map((module) => `  ${toPropertyKey(module.propertyName)}: ${module.className}Type;`)
-        .join('\n'); // Generate Middleware interface for middlewares
-    const middlewareProperties = middlewareEntries
-        .map(
-            (middleware) =>
-                `  ${toPropertyKey(middleware.propertyName)}: ${middleware.className}Type;`,
-        )
-        .join('\n');
-    // Generate MiddlewareParams interface for middleware parameters
-    const middlewareParamProperties = middlewareInterfaceEntries
-        .map(
-            (middlewareInterface) =>
-                `  ${toPropertyKey(middlewareInterface.propertyName)}: ${middlewareInterface.className};`,
-        )
-        .join('\n');
-
-    // Ensure MiddlewareParams interface is always present (even if empty)
-    const middlewareParamsInterface = middlewareParamProperties
-        ? `// Middleware parameters interface
-export interface MiddlewareParams {
-${middlewareParamProperties}
-}`
-        : `// Middleware parameters interface (empty - no middleware interfaces found)
-export interface MiddlewareParams {
-  // No middleware parameter interfaces found
-  // Add *.middleware.interface.ts files to src/app/injectable/ and regenerate types
-}`;
-
-    // Generate module registry for runtime loading
-    const moduleRegistry = moduleEntries
-        .map(
-            (module) =>
-                `  '${module.propertyName}': () => import('@app/injectable/${module.importPath}'),`,
-        )
-        .join('\n');
-    // Generate middleware registry for runtime loading
-    const middlewareRegistry = middlewareEntries
-        .map(
-            (middleware) =>
-                `  '${middleware.propertyName}': () => import('@app/injectable/${middleware.importPath}'),`,
-        )
-        .join('\n');
 
     // Middleware -> parameter interface: the interface with the same file name. Without one, the
     // folder's interface, but only when the folder has exactly one (otherwise it would be a guess).
@@ -263,175 +185,38 @@ export interface MiddlewareParams {
         }
     });
 
-    // Generate middleware parameter mapping export (always present)
-    const middlewareParamMappingExport =
-        Object.entries(middlewareParamMapping).length > 0
-            ? Object.entries(middlewareParamMapping)
-                  .map(([middlewareName, paramName]) => `  '${middlewareName}': '${paramName}',`)
-                  .join('\n')
-            : '  // No middleware parameter mappings found';
+    const lines = (entries, toLine) => entries.map((entry) => `${toLine(entry)}\n`).join('');
+    const importLine = (entry) =>
+        entry.type === 'middleware-interface'
+            ? `import type { ${entry.actualInterfaceName} as ${entry.className} } from '@app/injectable/${entry.importPath}';`
+            : `import type ${entry.className} from '@app/injectable/${entry.importPath}';`;
+    const property = (entry, type) => `    ${toPropertyKey(entry.propertyName)}: ${type};`;
+    const loader = (entry) =>
+        `  '${entry.propertyName}': () => import('@app/injectable/${entry.importPath}'),`;
 
-    const typeDefinition = `// Auto-generated file - DO NOT EDIT MANUALLY
-// Source: src/app/injectable/
+    return `// Source: src/app/injectable/
 
-${imports}
-
-// Type definitions
-${allTypes}
-
-// Injectable modules interface
-export interface Injectable {
-${injectableProperties}
+${lines(modules, importLine)}
+declare module '${CONTRACT_MODULE}' {
+  interface Injectable {
+${lines(moduleEntries, (m) => property(m, `InstanceType<typeof ${m.className}>`))}  }
+  interface Middleware {
+${lines(middlewareEntries, (m) => property(m, `ReturnType<typeof ${m.className}>`))}  }
+  interface MiddlewareParams {
+${lines(middlewareInterfaceEntries, (m) => property(m, m.className))}  }
+  interface MiddlewareParamMapping {
+${lines(Object.entries(middlewareParamMapping), ([name, params]) => `    '${name}': '${params}';`)}  }
 }
 
-// Middleware interface
-export interface Middleware {
-${middlewareProperties}
-}
+const modules = {
+${lines(moduleEntries, loader)}};
 
-${middlewareParamsInterface}
+const middlewares = {
+${lines(middlewareEntries, loader)}};
 
-// Module registry for dynamic loading
-export const MODULE_REGISTRY = {
-${moduleRegistry}
-} as const;
-
-// Middleware registry for dynamic loading
-export const MIDDLEWARE_REGISTRY = {
-${middlewareRegistry}
-} as const;
-
-// Middleware parameter mapping
-export const MIDDLEWARE_PARAM_MAPPING = {
-${middlewareParamMappingExport}
-} as const;
-
-// Module names type
-export type ModuleName = keyof typeof MODULE_REGISTRY;
-
-// Middleware names type
-export type MiddlewareName = keyof typeof MIDDLEWARE_REGISTRY;
-
-// Middleware parameter names type
-export type MiddlewareParamName = keyof MiddlewareParams;
-
-// Helper type for getting module type by name
-export type GetModuleType<T extends ModuleName> = T extends keyof Injectable ? Injectable[T] : never;
-
-// Helper type for getting middleware type by name
-export type GetMiddlewareType<T extends MiddlewareName> = T extends keyof Middleware ? Middleware[T] : never;
-
-// Helper type for getting middleware parameter type by name
-export type GetMiddlewareParamType<T extends MiddlewareParamName> = T extends keyof MiddlewareParams ? MiddlewareParams[T] : never;
+const middlewareParams = {
+${lines(Object.entries(middlewareParamMapping), ([name, params]) => `  '${name}': '${params}',`)}};
 `;
-
-    // Write the generated types to file
-    const outputPath = path.join(
-        process.cwd(),
-        'src',
-        'core',
-        'lib',
-        'types',
-        'generated-injectable-types.ts',
-    );
-
-    // Ensure directory exists
-    const outputDir = path.dirname(outputPath);
-    if (!fs.existsSync(outputDir)) {
-        fs.mkdirSync(outputDir, { recursive: true });
-    }
-
-    fs.writeFileSync(outputPath, typeDefinition, 'utf8');
-    console.log('Generated injectable types:', outputPath);
-}
-
-/**
- * Generate default types when no injectable modules exist
- */
-function generateDefaultTypes() {
-    const typeDefinition = `// Auto-generated file - DO NOT EDIT MANUALLY
-// Source: src/app/injectable/
-
-// Injectable modules interface (empty - no modules found)
-export interface Injectable {
-  // No injectable modules found
-  // Add TypeScript files to src/app/injectable/ and regenerate types
-}
-
-// Middleware interface (empty - no middlewares found)
-export interface Middleware {
-  // No middleware modules found
-  // Add *.middleware.ts files to src/app/injectable/ and regenerate types
-}
-
-// Middleware parameters interface (empty - no middleware interfaces found)
-export interface MiddlewareParams {
-  // No middleware parameter interfaces found
-  // Add *.middleware.interface.ts files to src/app/injectable/ and regenerate types
-}
-
-// Module registry for dynamic loading (empty)
-export const MODULE_REGISTRY = {
-  // No modules available
-} as const;
-
-// Middleware registry for dynamic loading (empty)
-export const MIDDLEWARE_REGISTRY = {
-  // No middlewares available
-} as const;
-
-// Middleware parameter mapping (empty)
-export const MIDDLEWARE_PARAM_MAPPING = {
-  // No middleware parameter mappings found
-} as const;
-
-// Module names type
-export type ModuleName = keyof typeof MODULE_REGISTRY;
-
-// Middleware names type
-export type MiddlewareName = keyof typeof MIDDLEWARE_REGISTRY;
-
-// Middleware parameter names type
-export type MiddlewareParamName = keyof MiddlewareParams;
-
-// Helper type for getting module type by name
-export type GetModuleType<T extends ModuleName> = T extends keyof Injectable ? Injectable[T] : never;
-
-// Helper type for getting middleware type by name
-export type GetMiddlewareType<T extends MiddlewareName> = T extends keyof Middleware ? Middleware[T] : never;
-
-// Helper type for getting middleware parameter type by name
-export type GetMiddlewareParamType<T extends MiddlewareParamName> = T extends keyof MiddlewareParams ? MiddlewareParams[T] : never;
-`;
-
-    const outputPath = path.join(
-        process.cwd(),
-        'src',
-        'core',
-        'lib',
-        'types',
-        'generated-injectable-types.ts',
-    );
-
-    // Ensure directory exists
-    const outputDir = path.dirname(outputPath);
-    if (!fs.existsSync(outputDir)) {
-        fs.mkdirSync(outputDir, { recursive: true });
-    }
-
-    fs.writeFileSync(outputPath, typeDefinition, 'utf8');
-    console.log('Generated default injectable types:', outputPath);
-}
-
-// Run the generator
-if (require.main === module) {
-    try {
-        generateInjectableTypes();
-        console.log('Injectable types generation completed successfully!');
-    } catch (error) {
-        console.error('Error generating injectable types:', error.message);
-        process.exit(1);
-    }
 }
 
 module.exports = { generateInjectableTypes };

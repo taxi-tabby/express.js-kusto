@@ -4,7 +4,7 @@
 구현은 **`src/core/updater/`** 에 있으며, 통합 `kusto` CLI 의 `update` 서브커맨드로 노출된다.
 
 > 업데이터가 쓰거나 지우는 파일은 허용 목록뿐이다: `src/core/**`(업데이터 자신인 `src/core/updater/` 와
-> 생성 타입 파일 3개는 제외), `docs/**`, `src/index.ts`, `bin/kusto.js`. 그 밖의 파일(`src/app/`, `.env`,
+> `src/core/lib/types/generated-*-types.ts` 3개는 제외), `docs/**`, `src/index.ts`, `bin/kusto.js`. 그 밖의 파일(`src/app/`, `.env`,
 > `package.json`, `Dockerfile`, eslint 설정 등)은 패키지에 들어 있어도 적용하지 않고 목록만 알려 준다.
 
 > ⚠️ **업데이터 자신은 `kusto update` 로 갱신되지 않는다.** 0.2.11 의 업데이터 수정(허용 목록, 빈 목록 거부,

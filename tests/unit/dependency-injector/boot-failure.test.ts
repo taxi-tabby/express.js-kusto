@@ -8,9 +8,9 @@ describe('boot loaders - an item failure refuses boot', () => {
         jest.restoreAllMocks();
     });
 
-    function loadInjector(registries: { MODULE_REGISTRY: object; MIDDLEWARE_REGISTRY: object }) {
+    function loadInjector(registries: { modules: object; middlewares: object }) {
         jest.resetModules();
-        jest.doMock('@lib/types/generated-injectable-types', () => registries);
+        require('@core/register').registerProject(registries);
         const { DependencyInjector } = require('@lib/data/di/dependencyInjector');
         const { BootFailure } = require('@lib/data/bootFailure');
         const di = DependencyInjector.getInstance();
@@ -20,7 +20,7 @@ describe('boot loaders - an item failure refuses boot', () => {
 
     it('모듈 생성자 · 미들웨어 팩토리의 예외를 모두 모아 BootFailure 로 던진다', async () => {
         const { di, BootFailure } = loadInjector({
-            MODULE_REGISTRY: {
+            modules: {
                 goodModule: async () => ({ default: class {} }),
                 bootProbeModule: async () => ({
                     default: class {
@@ -34,7 +34,7 @@ describe('boot loaders - an item failure refuses boot', () => {
                     throw new Error('Unable to compile TypeScript:\nsrc/x.ts(1,1): error TS2339');
                 },
             },
-            MIDDLEWARE_REGISTRY: {
+            middlewares: {
                 bootProbe: async () => ({
                     default: () => {
                         throw new Error('BOOT REFUSED — probe');
@@ -64,15 +64,15 @@ describe('boot loaders - an item failure refuses boot', () => {
     it('async 미들웨어 팩토리는 결과를 기다려 싣고, 거절은 부팅을 막는다', async () => {
         const guard = () => 'guard';
         const ready = loadInjector({
-            MODULE_REGISTRY: {},
-            MIDDLEWARE_REGISTRY: { auth: async () => ({ default: async () => guard }) },
+            modules: {},
+            middlewares: { auth: async () => ({ default: async () => guard }) },
         });
         await ready.di.initialize();
         expect(ready.di.getMiddleware('auth')).toBe(guard);
 
         const broken = loadInjector({
-            MODULE_REGISTRY: {},
-            MIDDLEWARE_REGISTRY: {
+            modules: {},
+            middlewares: {
                 auth: async () => ({ default: async () => Promise.reject(new Error('no key')) }),
             },
         });
@@ -81,8 +81,8 @@ describe('boot loaders - an item failure refuses boot', () => {
 
     it('실패가 없으면 그대로 초기화된다', async () => {
         const { di } = loadInjector({
-            MODULE_REGISTRY: { goodModule: async () => ({ default: class {} }) },
-            MIDDLEWARE_REGISTRY: { goodMiddleware: async () => ({ default: () => ({}) }) },
+            modules: { goodModule: async () => ({ default: class {} }) },
+            middlewares: { goodMiddleware: async () => ({ default: () => ({}) }) },
         });
 
         await expect(di.initialize()).resolves.toBeUndefined();
@@ -95,8 +95,8 @@ describe('boot loaders - an item failure refuses boot', () => {
         jest.doMock('@lib/data/database/prismaManager', () => ({
             PrismaManager: { getInstance: () => ({}) },
         }));
-        jest.doMock('@lib/types/generated-repository-types', () => ({
-            REPOSITORY_REGISTRY: {
+        require('@core/register').registerProject({
+            repositories: {
                 good: async () => ({ default: class {} }),
                 throwing: async () => ({
                     default: class {
@@ -107,7 +107,7 @@ describe('boot loaders - an item failure refuses boot', () => {
                 }),
                 notCtor: async () => ({ default: 42 }),
             },
-        }));
+        });
         const { RepositoryManager } = require('@lib/data/database/repositoryManager');
         const { BootFailure } = require('@lib/data/bootFailure');
         const manager = RepositoryManager.getInstance();

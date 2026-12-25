@@ -7,10 +7,7 @@ import * as path from 'path';
 import { nodeRequire } from '@ext/nodeRequire';
 import { withTimeout } from '@ext/util';
 import { log } from '@ext/winston';
-import {
-    PrismaManagerWrapOverloads,
-    PrismaManagerClientOverloads,
-} from '@lib/types/generated-db-types';
+import type { DatabaseClientMap, DatabaseNamesUnion } from '@core/register';
 import { loadEnvFiles } from '@lib/config/envFiles';
 import { buildFieldTypeMapFromSchema, FieldTypeInfo } from '@lib/data/database/fieldTypeMap';
 import { parsePrismaSchema } from '@lib/data/database/prismaSchemaParser';
@@ -142,7 +139,7 @@ export interface DatabaseHealth {
  * Prisma Manager Singleton Class
  * Manages multiple Prisma clients for different databases
  */
-export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerClientOverloads {
+export class PrismaManager {
     private static instance: PrismaManager;
     private databases: Map<string, any> = new Map(); // Store actual client instances
     private configs: Map<string, DatabaseConfig> = new Map();
@@ -788,6 +785,8 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
      * NOTE: This is the raw client without the lazy reconnect proxy. Use `getWrap()`
      * if you need the auto-reconnect behavior used in serverless environments.
      */
+    public getClient<T extends DatabaseNamesUnion>(databaseName: T): Promise<DatabaseClientMap[T]>;
+    public getClient<T = any>(databaseName: string): Promise<T>;
     public async getClient<T = any>(databaseName: string): Promise<T> {
         try {
             // Get caller information for hint tracking
@@ -913,6 +912,8 @@ export class PrismaManager implements PrismaManagerWrapOverloads, PrismaManagerC
      * 다시 보내도 안전한 요청만 재시도한다 — 규칙은 {@link createReconnectingClient} 에 있다.
      * Synchronous version for use in repositories
      */
+    public getWrap<T extends DatabaseNamesUnion>(databaseName: T): DatabaseClientMap[T];
+    public getWrap(databaseName: string): any;
     public getWrap(databaseName: string): any {
         try {
             if (!this.initialized) {

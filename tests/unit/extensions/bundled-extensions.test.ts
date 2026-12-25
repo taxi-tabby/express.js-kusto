@@ -2,11 +2,11 @@ import { bundledExtensionsToDiscovered } from '@lib/extensions/loadExtensions';
 
 /**
  * 회귀 (이 수정의 핵심 계약 — 빌드 분기):
- * 빌드(webpack)에서 loadExtensions 는 fs 스캔 대신 번들된 @core/tmp/extensions-map 의
+ * 빌드(webpack)에서 loadExtensions 는 fs 스캔 대신 등록된 `.kusto/build/extensions-map` 의
  * `{ extensions, extensionSources }` 를 읽어 등록한다. 그 매핑 로직(빈/누락 폴백, 진단 라벨)을
  * 순수 함수로 분리해 env/fs 변이 없이 고정한다 — 이게 틀어지면 빌드 서버에서
  * "GET_REACT is not a function" 회귀가 나지만 dev 경로 테스트로는 잡히지 않는다.
- * (require('@core/tmp/extensions-map') 배선 자체는 빌드+serve E2E 로 검증된다.)
+ * (`registerProject({ extensions })` 배선 자체는 빌드+serve E2E 로 검증된다.)
  */
 describe('bundledExtensionsToDiscovered — 빌드 맵 → 발견 목록 매핑', () => {
     it('extensions 가 있으면 extensionSources 를 source 라벨로 매핑한다', () => {

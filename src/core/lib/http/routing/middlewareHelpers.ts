@@ -3,7 +3,7 @@ import { DependencyInjector } from '@lib/data/di/dependencyInjector';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
 import { kustoManager } from '@lib/data/di/kustoManager';
-import { Injectable } from '@lib/types/generated-injectable-types';
+import type { Injectable } from '@core/register';
 import { ValidatedRequest } from '@lib/http/validation/requestHandler';
 
 export type MiddlewareHandlerFunction = (

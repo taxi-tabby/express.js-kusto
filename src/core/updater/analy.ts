@@ -126,7 +126,7 @@ function shouldIgnoreFile(filePath: string, patterns: string[]): boolean {
     return shouldIgnore;
 }
 
-/** 프로젝트마다 다시 생성되는 타입 파일 — 배포하면 설치 프로젝트의 생성 결과를 덮어쓴다. */
+/** 0.2.x 가 생성하던 타입 파일 — 이제 `kusto generate` 가 `@core/register` 재수출로 바꾼다. */
 const GENERATED_FILES = new Set([
     'src/core/lib/types/generated-db-types.ts',
     'src/core/lib/types/generated-injectable-types.ts',

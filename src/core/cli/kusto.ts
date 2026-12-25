@@ -3,6 +3,7 @@ import { registerModuleAliases } from '../external/moduleAliases';
 
 registerModuleAliases(path.resolve(__dirname, '../../..'));
 
+import * as fs from 'fs';
 import { Command } from 'commander';
 import { spawnSync } from 'child_process';
 import { program as dbProgram } from '@core/scripts/kusto-db-cli';
@@ -113,6 +114,10 @@ extensions
     .description("Run installed extensions' onBuild hooks (e.g. bundle client assets)")
     .option('--production', 'Build in production mode')
     .action(async (opts) => {
+        // 활성화 파일이 `injected`/`repo` 타입을 쓸 수 있도록 프로젝트 등록 파일을 먼저 싣는다.
+        const generated = path.resolve(process.cwd(), '.kusto/generated/index.ts');
+        if (fs.existsSync(generated)) require(generated);
+
         // 무거운 라우팅 그래프를 모든 CLI 호출에서 끌어오지 않도록 지연 로드.
 
         const { loadExtensions } = require('@lib/extensions/loadExtensions');

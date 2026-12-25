@@ -2,7 +2,7 @@
 import { Validator, Schema, FieldSchema } from '@lib/http/validation/validator';
 import { log } from '@ext/winston';
 import { DependencyInjector } from '@lib/data/di/dependencyInjector';
-import { Injectable } from '@lib/types/generated-injectable-types';
+import type { Injectable } from '@core/register';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
 import {

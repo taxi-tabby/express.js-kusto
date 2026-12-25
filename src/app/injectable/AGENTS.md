@@ -48,4 +48,4 @@ router.WITH('authRateLimiterDefault', { maxRequests: 100, windowMs: 60_000 })
 
 ## Type Generation
 
-Running `npm run generate` auto-generates the types of all injectable modules into `src/core/lib/types/generated-injectable-types.ts`.
+Running `npm run generate` auto-generates the types of all injectable modules into `.kusto/generated/index.ts` (not committed).

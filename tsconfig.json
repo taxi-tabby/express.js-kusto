@@ -26,6 +26,6 @@
         "declaration": false,
         "noEmit": false
     },
-    "include": ["**/*.ts"],
+    "include": ["**/*.ts", ".kusto/generated/**/*.ts"],
     "exclude": ["node_modules", "dist", "build", "src/app/db/*/client/**"]
 }

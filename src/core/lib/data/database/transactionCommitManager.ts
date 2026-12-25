@@ -1,4 +1,4 @@
-﻿import { DatabaseClientMap, DatabaseNamesUnion } from '@lib/types/generated-db-types';
+﻿import type { DatabaseClientMap, DatabaseNamesUnion } from '@core/register';
 import { PrismaManager } from '@lib/data/database/prismaManager';
 import { withTimeout } from '@ext/util';
 import { log } from '@ext/winston';

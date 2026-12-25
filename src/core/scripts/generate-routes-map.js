@@ -3,11 +3,11 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { BUILD_DIR, outputPath, writeOutput } = require('./generatedOutput');
 
 // 라우트 디렉토리 패스 설정 (Windows 경로 처리)
 const ROUTES_DIR = path.resolve(process.cwd(), 'src', 'app', 'routes');
-const TMP_DIR = path.resolve(process.cwd(), 'src', 'core', 'tmp');
-const OUTPUT_FILE = path.resolve(TMP_DIR, 'routes-map.ts');
+const OUTPUT_FILE = outputPath(BUILD_DIR, 'routes-map.ts');
 
 // 가상 파일 시스템 구조
 const virtualFileSystem = {
@@ -114,7 +114,7 @@ Object.entries(virtualFileSystem.middlewares).forEach(([middlewarePath, middlewa
 
 // 상대 경로로 변환 (webpack 번들에서 사용 가능하도록)
 importCode = importCode.map((line) => {
-    // 상대 경로 가져오기 ('../../../app/routes/...' 형태로 변환) & .ts 확장자 제거
+    // 상대 경로 가져오기 ('../../src/app/routes/...' 형태로 변환) & .ts 확장자 제거
     return line.replace(/['"].*['"]/g, (matched) => {
         const importPath = matched.slice(1, -1);
         let relativePath = path
@@ -159,13 +159,6 @@ export const directoryStructure = ${JSON.stringify(virtualFileSystem.structure, 
 `;
 
 // 결과 저장
-const outputDir = path.dirname(OUTPUT_FILE);
-if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
-    console.log(`📁 Created tmp directory: ${outputDir}`);
-}
-
-// 라우트 맵 파일 생성
-fs.writeFileSync(OUTPUT_FILE, generatedCode);
+writeOutput(BUILD_DIR, 'routes-map.ts', generatedCode);
 
 console.log(`✅ Route map generated: ${OUTPUT_FILE}`);

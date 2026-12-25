@@ -1,5 +1,5 @@
 // Type extensions for Express Request object
-import { MiddlewareParamName, MiddlewareParams } from '@lib/types/generated-injectable-types';
+import type { MiddlewareParamName, MiddlewareParams } from '@core/register';
 import type { KustoManager } from '@lib/data/di/kustoManager';
 
 declare global {

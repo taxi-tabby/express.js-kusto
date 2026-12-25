@@ -1,6 +1,5 @@
 ﻿import { prismaManager, PrismaManager } from '@lib/data/database/prismaManager';
-import { DatabaseClientMap } from '@lib/types/generated-db-types';
-import type { DatabaseNamesUnion } from '@lib/types/generated-db-types';
+import type { DatabaseClientMap, DatabaseNamesUnion } from '@core/register';
 import {
     classifyConnectionFailure,
     isRetryableTransactionError,

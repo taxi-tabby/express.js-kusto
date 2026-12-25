@@ -22,12 +22,13 @@
 | [`@expressjs-kusto/react`](https://github.com/taxi-tabby/express.js-kusto-ext-react) | `router.GET_REACT(...)` — React 페이지 (CSR·SSR) | 프레임워크와 같음 |
 | [`@expressjs-kusto/socket`](https://github.com/taxi-tabby/express.js-kusto-ext-socket) | `router.WS(...)` — WebSocket 라우트, 방, 브로드캐스트 | 20 이상 |
 | [`@expressjs-kusto/schedule`](https://github.com/taxi-tabby/express.js-kusto-ext-schedule) | `defineJob(...)` — cron·주기 작업, 겹침 방지, 종료할 때 실행 중인 작업 대기 | 20 이상 |
+| [`@expressjs-kusto/queue`](https://github.com/taxi-tabby/express.js-kusto-ext-queue) | `defineTask(...)` — 백그라운드 작업 큐 (Python 의 Celery 방식, Redis·PostgreSQL), 재시도, 결과 조회, 작업 연결 | 20 이상 |
 | [`@expressjs-kusto/rate-limit`](https://github.com/taxi-tabby/express.js-kusto-ext-rate-limit) | `router.RATE_LIMIT(...)` — 라우트별 요청 제한 (메모리·Redis) | 20 이상 |
 | [`@expressjs-kusto/metrics`](https://github.com/taxi-tabby/express.js-kusto-ext-metrics) | `/metrics` — 라우트별 요청 수·지연·오류 (Prometheus) | 22, 24, 26 이상 |
 
 설정 방법은 각 저장소의 README 에 있습니다.
 
-> socket 과 schedule 을 함께 쓰면 `src/index.ts` 의 종료 함수를 [하나로 합치세요](https://github.com/taxi-tabby/express.js-kusto-ext-schedule#with-expressjs-kustosocket). 따로 두면 먼저 끝난 쪽이 프로세스를 끝내 실행 중이던 작업이 잘립니다.
+> socket·schedule·queue 가운데 둘 이상을 함께 쓰면 `src/index.ts` 의 종료 함수를 [하나로 합치세요](https://github.com/taxi-tabby/express.js-kusto-ext-queue#with-other-extensions). 쓰지 않는 확장의 줄은 빼면 됩니다. 따로 두면 먼저 끝난 쪽이 프로세스를 끝내 실행 중이던 작업이 잘립니다.
 
 ### 활성화 파일
 
@@ -50,7 +51,7 @@ export default react({ /* options */ });
 
 - **react**: 위의 `declare module` 블록.
 - **socket·rate-limit**: 블록 대신 파일 맨 위에 `/// <reference types="@expressjs-kusto/socket/augment" />` 처럼 한 줄만 써도 됩니다.
-- **schedule·metrics**: 라우터 메서드를 추가하지 않으므로 필요 없습니다.
+- **schedule·metrics·queue**: 라우터 메서드를 추가하지 않으므로 필요 없습니다.
 
 ```typescript
 // 어느 route.ts 든

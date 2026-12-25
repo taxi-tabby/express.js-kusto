@@ -4,6 +4,7 @@ import { log } from '@ext/winston';
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 import { isKustoExtension, KustoExtension } from '@lib/extensions/extensionTypes';
 import { extensionRegistry } from '@lib/extensions/extensionRegistry';
+import { getProject } from '@core/register';
 
 /** Convention folder for extension activation files. */
 const DEFAULT_EXTENSIONS_DIR = './src/app/extensions';
@@ -63,17 +64,15 @@ export function bundledExtensionsToDiscovered(mod: unknown): DiscoveredExtension
  *   each activation file (ts-node transpiles `.ts`).
  * - **build** (`WEBPACK_BUILD === 'true'`): the runtime fs scan + `require` of raw source does
  *   NOT work in the webpack bundle (the activation files are never bundled), so a build-time
- *   codegen (`generate-extensions-map.js`) emits `src/core/tmp/extensions-map.ts` that statically
- *   imports the activations; webpack bundles it and we read the array here. This mirrors how
+ *   codegen (`generate-extensions-map.js`) emits `.kusto/generated/extensions-map.ts` that statically
+ *   imports the activations; webpack bundles it and the project registers it as `extensions`. This mirrors how
  *   routes use `routes-map.ts`. Without this, extension methods (e.g. `GET_REACT`) are never
  *   registered in the build and routes that call them fail with "X is not a function".
  */
 function discoverExtensions(dir: string): DiscoveredExtension[] {
     if (process.env.WEBPACK_BUILD === 'true') {
-        // 정적 require(리터럴) — webpack 이 extensions-map(과 그것이 import 하는 확장 모듈)을 번들한다.
-        // dev/test 에서는 이 분기에 진입하지 않으므로(파일도 없음) 실행되지 않는다.
         // 매핑 로직은 bundledExtensionsToDiscovered(순수, 단위 테스트됨)에 위임한다.
-        return bundledExtensionsToDiscovered(require('@core/tmp/extensions-map'));
+        return bundledExtensionsToDiscovered(getProject().extensions?.());
     }
 
     const resolvedDir = path.resolve(dir);

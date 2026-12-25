@@ -16,12 +16,14 @@ import {
     ValidatedRequest,
 } from '@lib/http/validation/requestHandler';
 import {
-    Injectable,
-    MiddlewareName,
-    MiddlewareParams,
-    MIDDLEWARE_PARAM_MAPPING,
-} from '@lib/types/generated-injectable-types';
-import { DatabaseNamesUnion, DatabaseClientMap } from '@lib/types/generated-db-types';
+    getProject,
+    type DatabaseClientMap,
+    type DatabaseNamesUnion,
+    type Injectable,
+    type MiddlewareName,
+    type MiddlewareParamMapping,
+    type MiddlewareParamsFor,
+} from '@core/register';
 import { DependencyInjector } from '@lib/data/di/dependencyInjector';
 import { prismaManager } from '@lib/data/database/prismaManager';
 import { repositoryManager } from '@lib/data/database/repositoryManager';
@@ -1847,16 +1849,14 @@ export class ExpressRouter {
 
     public WITH<T extends MiddlewareName>(
         middlewareName: T,
-        ...args: T extends keyof typeof MIDDLEWARE_PARAM_MAPPING
-            ? [params: MiddlewareParams[(typeof MIDDLEWARE_PARAM_MAPPING)[T]]]
+        ...args: T extends keyof MiddlewareParamMapping
+            ? [params: MiddlewareParamsFor<T>]
             : [params?: never]
     ): ExpressRouter;
 
     public WITH<T extends MiddlewareName>(
         middlewareName: T,
-        params?: T extends keyof typeof MIDDLEWARE_PARAM_MAPPING
-            ? MiddlewareParams[(typeof MIDDLEWARE_PARAM_MAPPING)[T]]
-            : never,
+        params?: MiddlewareParamsFor<T>,
     ): ExpressRouter {
         try {
             const injector = DependencyInjector.getInstance();
@@ -1883,9 +1883,7 @@ export class ExpressRouter {
                 );
             }
 
-            const parameterKey =
-                MIDDLEWARE_PARAM_MAPPING[middlewareName as keyof typeof MIDDLEWARE_PARAM_MAPPING] ||
-                middlewareName;
+            const parameterKey = getProject().middlewareParams?.[middlewareName] ?? middlewareName;
             // WITH() 는 즉시 적용하지 않고 큐에 쌓는다 — 다음 라우트 등록 1건이 소비한다.
             for (const guard of guards) {
                 this.pendingWith.push(this.toGuard(guard, String(parameterKey), params));

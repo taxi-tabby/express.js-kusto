@@ -6,6 +6,7 @@ import { normalizeSlash, getElapsedTimeInString } from '@ext/util';
 import { DocumentationGenerator } from '@lib/devtools/documentation/documentationGenerator';
 import { defaultGlobalMiddleware } from '@lib/http/routing/globalMiddleware';
 import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
+import { getProject, type RouteMapModule } from '@core/register';
 
 /**
  * 라우트 폴더의 모듈(`route.ts` · `middleware.ts`) 하나를 싣지 못했다는 실패 — 어느 파일인지를 싣는다.
@@ -23,7 +24,7 @@ class RouteModuleLoadError extends Error {
 }
 
 /** 빌드 라우트 맵 import 실패에서, 원인 스택이 가리키는 라우트 모듈 경로를 고른다(없으면 맵 자체). */
-const ROUTES_MAP_MODULE = '@core/tmp/routes-map';
+const ROUTES_MAP_MODULE = '.kusto/generated/routes-map';
 export function routeModuleFromStack(error: unknown): string {
     const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
     const m = stack.match(
@@ -37,18 +38,15 @@ let routesMap: Record<string, Router> = {};
 let middlewaresMap: Record<string, any[]> = {};
 let directoryStructure: Record<string, string[]> = {};
 
-/** 빌드 라우트 맵 모듈의 모양(`generate-routes-map.js` 가 생성). */
-interface RouteMapModule {
-    routesMap: Record<string, Router>;
-    middlewaresMap: Record<string, any[]>;
-    directoryStructure: Record<string, string[]>;
-}
-
-/** 실제 빌드 라우트 맵 import — webpack 이 정적으로 볼 수 있게 리터럴 경로로 둔다. */
-function importRouteMap(): Promise<RouteMapModule> {
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore - 런타임에 생성되는 파일이므로 TypeScript가 찾을 수 없음
-    return import('@core/tmp/routes-map');
+/** 프로젝트가 등록한 빌드 라우트 맵을 싣는다. */
+async function importRouteMap(): Promise<RouteMapModule> {
+    const { routes } = getProject();
+    if (!routes) {
+        throw new Error(
+            'The bundle has no route map. Run `kusto generate --build` before webpack.',
+        );
+    }
+    return routes();
 }
 
 /**
@@ -64,7 +62,7 @@ export async function loadDynamicRouteMap(
     try {
         log.Silly(`Loading dynamic route map in webpack build...`);
         const routeMapModule = await importer();
-        routesMap = routeMapModule.routesMap;
+        routesMap = routeMapModule.routesMap as Record<string, Router>;
         middlewaresMap = routeMapModule.middlewaresMap;
         directoryStructure = routeMapModule.directoryStructure;
 

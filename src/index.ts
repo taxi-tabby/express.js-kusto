@@ -8,6 +8,10 @@ registerModuleAliases(path.resolve(__dirname, '..'));
 // 로거는 import 되는 순간 LOG_* 와 NODE_ENV 를 읽는다 — .env 를 그보다 먼저 읽어야 한다.
 import './core/lib/config/bootEnv';
 
+// 이 프로젝트의 모듈·저장소 목록과 타입 — 코어보다 먼저 등록한다. 없으면 만든다.
+import './core/scripts/ensureGenerated';
+import '../.kusto/generated';
+
 import { EnvironmentLoader } from './core/lib/config/environmentLoader';
 import { Application, BootFailure, log } from './core';
 import { resolveServerDefaults } from './core/bootstrap/Core';

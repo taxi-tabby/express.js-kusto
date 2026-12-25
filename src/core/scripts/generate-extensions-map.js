@@ -6,10 +6,10 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { generatedDir, writeGenerated } = require('./generatedOutput');
 
 const EXTENSIONS_DIR = path.resolve(process.cwd(), 'src', 'app', 'extensions');
-const TMP_DIR = path.resolve(process.cwd(), 'src', 'core', 'tmp');
-const OUTPUT_FILE = path.resolve(TMP_DIR, 'extensions-map.ts');
+const OUTPUT_FILE = path.join(generatedDir(), 'extensions-map.ts');
 
 /**
  * 활성화 파일 판별 규칙: *.ts/*.js, .d.ts/index/AGENTS 제외.
@@ -80,11 +80,7 @@ function generateExtensionsMap() {
 
     const content = buildExtensionsMapContent(specifiers);
 
-    if (!fs.existsSync(TMP_DIR)) {
-        fs.mkdirSync(TMP_DIR, { recursive: true });
-        console.log(`Created tmp directory: ${TMP_DIR}`);
-    }
-    fs.writeFileSync(OUTPUT_FILE, content);
+    writeGenerated('extensions-map.ts', content);
     console.log(`Extensions map generated: ${OUTPUT_FILE}`);
 
     return { specifiers, outputPath: OUTPUT_FILE };

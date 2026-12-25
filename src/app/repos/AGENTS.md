@@ -45,4 +45,4 @@ async (req, res, injected, repo, db) => {
 
 ## Type Generation
 
-Running `npm run generate` auto-generates the types of all repositories into `src/core/lib/types/generated-repository-types.ts`.
+Running `npm run generate` auto-generates the types of all repositories into `.kusto/generated/index.ts` (not committed).

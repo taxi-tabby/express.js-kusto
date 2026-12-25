@@ -1,6 +1,6 @@
 # scripts/ - Build / Codegen / DB CLI Tooling
 
-Standalone operator-facing scripts run by npm scripts, the `kusto` CLI, and the build. They generate the framework's derived type files and build-time maps, clean temporary output, and implement the database CLI (`kusto db`). None of them is part of the server runtime graph (except that the build bundles the maps they generate).
+Standalone operator-facing scripts run by npm scripts, the `kusto` CLI, and the build. They generate the framework's derived type files and build-time maps, clean temporary output, and implement the database CLI (`kusto db`). None of them is part of the server runtime graph, except `ensureGenerated.ts`, which does nothing in a bundle.
 
 Because it is operator-facing terminal output, this folder is **exempt** from the runtime log conventions: `console.*`, emoji and Korean are allowed (do not normalize them).
 
@@ -8,14 +8,16 @@ Because it is operator-facing terminal output, this folder is **exempt** from th
 
 ```
 scripts/
-├── generate.js                   # orchestrator: runs the generators below (base set, or + build set with --build)
-├── generate-db-types.js          # src/app/db/*            -> src/core/lib/types/generated-db-types.ts
-├── generate-injectable-types.js  # src/app/injectable/**   -> src/core/lib/types/generated-injectable-types.ts
-├── generate-repository-types.js  # src/app/repos/**        -> src/core/lib/types/generated-repository-types.ts
-├── generate-routes-map.js        # (build) src/app/routes/** -> src/core/tmp/routes-map.ts (static imports for webpack)
-├── generate-extensions-map.js    # (build) src/app/extensions/*.ts -> src/core/tmp/extensions-map.ts
+├── generate.js                   # orchestrator: writes .kusto/generated/index.ts from the parts below (+ build maps with --build)
+├── generate-db-types.js          # src/app/db/*            -> database part of index.ts
+├── generate-injectable-types.js  # src/app/injectable/**   -> injectable part of index.ts
+├── generate-repository-types.js  # src/app/repos/**        -> repository part of index.ts
+├── generate-routes-map.js        # (build) src/app/routes/** -> .kusto/generated/routes-map.ts (static imports for webpack)
+├── generate-extensions-map.js    # (build) src/app/extensions/*.ts -> .kusto/generated/extensions-map.ts
 ├── build-routes.js               # (build) prints the route files that will be bundled (informational)
-├── clean-tmp.js                  # removes src/core/tmp/ (end of `npm run build`)
+├── clean-tmp.js                  # removes the build maps (end of `npm run build`)
+├── generatedOutput.js            # shared by the generators: output folder, index.ts, old-file cleanup
+├── ensureGenerated.ts            # imported by src/index.ts: runs generate.js when .kusto/generated is missing
 ├── fnCamelConvert.js             # shared camelCase/PascalCase conversion for the type generators
 └── kusto-db-cli.ts               # `kusto db` / `npm run db` — Prisma management CLI (commander program)
 ```
@@ -23,32 +25,40 @@ scripts/
 ## Files
 
 ### generate.js
-- **Responsibility**: `npm run generate` / `kusto generate`. Runs `generate-db-types`, `generate-injectable-types`, `generate-repository-types` (each via `node <script>`); with `--build` also `generate-routes-map`, `generate-extensions-map`, `build-routes`. Exits 1 on the first failure.
+- **Responsibility**: `npm run generate` / `kusto generate`. Collects the parts from `generate-db-types`, `generate-injectable-types`, `generate-repository-types` in-process; with `--build` also runs `generate-routes-map`, `generate-extensions-map`, `build-routes` (each via `node <script>`), otherwise removes leftover build maps. Then writes `index.ts` and turns old `src/core/lib/types/generated-*.ts` content into re-exports. Exits 1 on the first failure and leaves the previous `index.ts`. A missing `src/app` is valid (empty lists).
+- **Exports**: `generateAll({ build? })` (throws on failure). `package.json` runs it in `postinstall`, where a failure or a missing `src/` (Docker layer with only `package.json`) is a warning.
 
 ### generate-db-types.js
-- **Responsibility**: scans `src/app/db/` folders and writes `generated-db-types.ts` (DB name union + client type map). A folder counts as a database only when it has a `schema.prisma`. Exits 1 on failure. An empty DB list is valid (DB-less service: `DatabaseNamesUnion = never`, no client imports).
+- **Responsibility**: scans `src/app/db/` folders and returns the database part (DB name -> client type, merged into `ProjectDatabases`). A folder counts as a database only when it has a `schema.prisma`. An empty DB list is valid (DB-less service: no client imports).
 - **Exports** (CommonJS): `generateDatabaseTypes`, `buildDatabaseTypesContent` (pure content builder).
 
 ### generate-injectable-types.js
-- **Responsibility**: scans `src/app/injectable/` for `*.module.ts`, `*.middleware.ts`, `*.middleware.interface.ts` and writes `generated-injectable-types.ts` (path -> camelCase identifiers, middleware param mapping). Named exports of a module are ignored. A middleware takes the interface with the same file name, else the folder's interface when there is exactly one. Interfaces are found with the TypeScript parser, so `export interface` inside a comment or string is ignored. Exits 1 on a name conflict or an interface file without `export interface`.
+- **Responsibility**: scans `src/app/injectable/` for `*.module.ts`, `*.middleware.ts`, `*.middleware.interface.ts` and returns the injectable part (types, plus the `modules`/`middlewares`/`middlewareParams` lists; path -> camelCase identifiers). Named exports of a module are ignored. A middleware takes the interface with the same file name, else the folder's interface when there is exactly one. Interfaces are found with the TypeScript parser, so `export interface` inside a comment or string is ignored. Throws on a name conflict or an interface file without `export interface`.
 - **Exports**: `generateInjectableTypes`. **Depends on**: `./fnCamelConvert`, `typescript` (loaded only when there is an interface file).
 
 ### generate-repository-types.js
-- **Responsibility**: scans `src/app/repos/` for `*.repository.ts` and writes `generated-repository-types.ts`. Exits 1 on a name conflict.
+- **Responsibility**: scans `src/app/repos/` for `*.repository.ts` and returns the repository part (types, plus the `repositories` list). Throws on a name conflict.
 - **Exports**: `generateRepositoryTypes`. **Depends on**: `./fnCamelConvert`.
 
 ### generate-routes-map.js
-- **Responsibility**: build-time only. Writes `src/core/tmp/routes-map.ts`, a virtual file system of static imports of every `route.ts` / `middleware.ts`, so the webpack bundle can load routes without a runtime fs scan (consumed by `@lib/http/routing/loadRoutes_V6_Clean` in build mode). Only the `.ts` names count, the same rule as the source-mode loader; a leftover `route.js` is ignored.
+- **Responsibility**: build-time only. Writes `.kusto/generated/routes-map.ts`, a virtual file system of static imports of every `route.ts` / `middleware.ts`, so the webpack bundle can load routes without a runtime fs scan (consumed by `@lib/http/routing/loadRoutes_V6_Clean` in build mode). Only the `.ts` names count, the same rule as the source-mode loader; a leftover `route.js` is ignored.
 
 ### generate-extensions-map.js
-- **Responsibility**: build-time only. Writes `src/core/tmp/extensions-map.ts` statically importing each activation file in `src/app/extensions/` (same pattern as routes-map; consumed by `@lib/extensions/loadExtensions` in build mode).
+- **Responsibility**: build-time only. Writes `.kusto/generated/extensions-map.ts` statically importing each activation file in `src/app/extensions/` (same pattern as routes-map; consumed by `@lib/extensions/loadExtensions` in build mode).
 - **Exports**: `generateExtensionsMap`, `buildExtensionsMapContent`, `resolveImportSpecifiers`, `isExtensionFile`.
 
 ### build-routes.js
 - **Responsibility**: build-time informational step; lists the source route files that will be bundled via routes-map.
 
 ### clean-tmp.js
-- **Responsibility**: `npm run clean` — deletes `src/core/tmp/` (generated maps) after the webpack build.
+- **Responsibility**: `npm run clean` — after the webpack build, deletes the build maps and their registration in `index.ts`, keeping the rest for the dev server and the editor. Also deletes `src/core/tmp/`, where 0.2.x kept the maps.
+
+### generatedOutput.js
+- **Responsibility**: the one place that knows the output folder (`<cwd>/.kusto/generated`), the contract module name (`@core/register`), and the shape of `index.ts`. Everything except the build maps is in that single file: when `ensureGenerated.ts` creates the folder during boot, ts-node has already cached it as missing and could not resolve sibling files. The folder ignores itself in git (`.gitignore` with `*`).
+- **Exports**: `CONTRACT_MODULE`, `generatedDir`, `writeGenerated`, `writeIndex(parts, { build? })`, `removeBuildMaps`, `replaceLegacyTypeFiles`.
+
+### ensureGenerated.ts
+- **Responsibility**: side-effect module imported by `src/index.ts` right before `.kusto/generated`. Runs `generate.js` when the folder is missing, so `npm start` works on a fresh clone or right after `kusto update`. Node built-ins only; no-op in a webpack bundle. It does not refresh an existing folder.
 
 ### fnCamelConvert.js
 - **Responsibility**: word-aware camelCase/PascalCase conversion (acronym detection, compound splitting) — the naming rules shared by the three type generators, including valid identifiers/property keys and the name-conflict check.
@@ -65,6 +75,6 @@ scripts/
 
 ## Dependency direction
 
-- **Outbound**: the `.js` generators depend only on Node built-ins (and `./fnCamelConvert`; `generate-injectable-types.js` also on `typescript`); they read `src/app/**` and write `src/core/lib/types/generated-*.ts` or `src/core/tmp/*`. `kusto-db-cli.ts` depends on `@ext/moduleAliases`, `@lib/data/database/{dbNaming,databaseUrl}`, `@lib/config/envFiles`, `commander`, and the Prisma CLI (child process).
-- **Inbound**: npm scripts (`generate`, `clean`, `db`, `build`), `@core/cli/kusto` (`kusto db`, `kusto generate`). No runtime module imports this folder; the runtime consumes only the files these scripts generate.
+- **Outbound**: the `.js` generators depend only on Node built-ins (and `./fnCamelConvert`, `./generatedOutput`; `generate-injectable-types.js` also on `typescript`); they read `src/app/**` and `package.json` and write `.kusto/generated/*`. `kusto-db-cli.ts` depends on `@ext/moduleAliases`, `@lib/data/database/{dbNaming,databaseUrl}`, `@lib/config/envFiles`, `commander`, and the Prisma CLI (child process).
+- **Inbound**: npm scripts (`generate`, `clean`, `db`, `build`), `@core/cli/kusto` (`kusto db`, `kusto generate`). `src/index.ts` imports `ensureGenerated.ts`; no core runtime module imports this folder.
 - Generated files are do-not-edit: change the generator (or the `src/app` source) and regenerate.

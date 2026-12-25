@@ -1,12 +1,11 @@
 ﻿import { log } from '@ext/winston';
 import {
-    Injectable,
-    Middleware,
-    MODULE_REGISTRY,
-    MIDDLEWARE_REGISTRY,
-    ModuleName,
-    MiddlewareName,
-} from '@lib/types/generated-injectable-types';
+    getProject,
+    type Injectable,
+    type Middleware,
+    type MiddlewareName,
+    type ModuleName,
+} from '@core/register';
 import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
 
 /**
@@ -51,7 +50,7 @@ export class DependencyInjector {
     }
 
     /**
-     * Initialize the dependency injector by loading all modules from the module registry.
+     * Initialize the dependency injector by loading all modules registered by the project.
      *
      * 항목 하나가 실패해도 나머지를 끝까지 싣고, 실패가 하나라도 있으면 `BootFailure` 를 던진다
      * (`initialized` 는 false 로 남는다). 전까지는 `log.Error` 만 남기고 부팅을 계속해서, 빠진
@@ -79,23 +78,12 @@ export class DependencyInjector {
     }
 
     /**
-     * Load all modules from the module registry
+     * Load all modules registered by the project
      */
     private async loadModules(failures: BootFailureItem[]): Promise<void> {
-        const moduleNames = Object.keys(MODULE_REGISTRY) as ModuleName[];
-
-        for (const moduleName of moduleNames) {
+        for (const [moduleName, moduleLoader] of Object.entries(getProject().modules ?? {})) {
             try {
-                // Dynamic import using the module registry
-                const moduleLoader = MODULE_REGISTRY[moduleName];
-
-                // Skip if module loader is not found
-                if (!moduleLoader) {
-                    log.Warn(`Module loader not found for: ${moduleName}, skipping...`);
-                    continue;
-                }
-
-                const moduleExports = await (moduleLoader as () => Promise<unknown>)();
+                const moduleExports = await moduleLoader();
 
                 // Handle different export patterns
                 const ModuleClass = this.resolveModuleClass(moduleExports, moduleName);
@@ -121,27 +109,19 @@ export class DependencyInjector {
     }
 
     /**
-     * Load all middlewares from the middleware registry
+     * Load all middlewares registered by the project
      */
     private async loadMiddlewares(failures: BootFailureItem[]): Promise<void> {
-        const middlewareNames = Object.keys(MIDDLEWARE_REGISTRY) as MiddlewareName[];
+        const middlewareLoaders = getProject().middlewares ?? {};
+        const middlewareNames = Object.keys(middlewareLoaders);
 
         log.Debug(`Loading ${middlewareNames.length} middlewares: ${middlewareNames.join(', ')}`);
 
-        for (const middlewareName of middlewareNames) {
+        for (const [middlewareName, middlewareLoader] of Object.entries(middlewareLoaders)) {
             try {
                 log.Silly(`Loading middleware: ${middlewareName}`);
 
-                // Dynamic import using the middleware registry
-                const middlewareLoader = MIDDLEWARE_REGISTRY[middlewareName];
-
-                // Skip if middleware loader is not found
-                if (!middlewareLoader) {
-                    log.Warn(`Middleware loader not found for: ${middlewareName}, skipping...`);
-                    continue;
-                }
-
-                const middlewareExports = await (middlewareLoader as () => Promise<unknown>)();
+                const middlewareExports = await middlewareLoader();
 
                 // Handle different export patterns for middlewares (functions, not classes)
                 const MiddlewareFunction = this.resolveMiddlewareFunction(

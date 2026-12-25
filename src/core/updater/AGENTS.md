@@ -4,7 +4,7 @@ A self-updater that fetches framework core (`src/core`) files from GitHub releas
 Because it is an operator-facing CLI, it is **exempt** from the runtime log conventions (English-only, no emoji).
 
 > Important: the updater touches **framework-owned** files only, an allow-list (`isFrameworkOwnedPath` in `analy.ts`):
-> `src/core/**` (except `src/core/updater/` itself and the three generated `*-types.ts`), `docs/**`, `src/index.ts`,
+> `src/core/**` (except `src/core/updater/` itself and the three `lib/types/generated-*-types.ts`), `docs/**`, `src/index.ts`,
 > `bin/kusto.js`. The same predicate gates building the map **and** applying it (both the package map and the installed
 > map), so a package that lists `src/app/**`, `.env` or a root config cannot write or delete them. Exposed via the unified
 > `kusto` CLI as `kusto update <...>`. Because the updater is excluded from its own packages, changes in this folder do

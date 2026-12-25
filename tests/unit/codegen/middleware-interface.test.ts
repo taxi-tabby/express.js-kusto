@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const GENERATOR = path.resolve('src/core/scripts/generate-injectable-types.js');
+const GENERATOR = path.resolve('src/core/scripts/generate.js');
 
 describe('미들웨어 파라미터 인터페이스 찾기', () => {
     let root: string;
@@ -18,11 +18,11 @@ describe('미들웨어 파라미터 인터페이스 찾기', () => {
         fs.mkdirSync(folder, { recursive: true });
         fs.writeFileSync(path.join(folder, 'jwt.middleware.interface.ts'), source);
         const result = spawnSync(process.execPath, [GENERATOR], { cwd: root, encoding: 'utf8' });
-        const output = path.join(root, 'src/core/lib/types/generated-injectable-types.ts');
+        const output = path.join(root, '.kusto/generated/index.ts');
         const generated = fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : '';
         return {
             status: result.status,
-            imported: /import \{ (\w+) as \w+ \}/.exec(generated)?.[1],
+            imported: /import type \{ (\w+) as \w+ \}/.exec(generated)?.[1],
         };
     };
 

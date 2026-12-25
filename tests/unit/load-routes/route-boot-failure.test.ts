@@ -126,6 +126,12 @@ describe('라우트 모듈 실패 → BootFailure', () => {
         expect(err.message).toMatch(/Missing parameter name/);
     });
 
+    it('빌드 모드: 라우트 맵이 등록되지 않았으면 라우트 없이 뜨지 않고 멈춘다', async () => {
+        process.env.WEBPACK_BUILD = 'true';
+        const { loadDynamicRouteMap } = require('@lib/http/routing/loadRoutes_V6_Clean');
+        await expect(loadDynamicRouteMap()).rejects.toThrow(/no route map/);
+    });
+
     it('빌드 모드: 맵이 정상이면 그대로 싣는다 (주입점이 정상 경로를 바꾸지 않는다)', async () => {
         process.env.WEBPACK_BUILD = 'true';
         const { loadDynamicRouteMap } = require('@lib/http/routing/loadRoutes_V6_Clean');
@@ -142,8 +148,8 @@ describe('라우트 모듈 실패 → BootFailure', () => {
         const { routeModuleFromStack } = require('@lib/http/routing/loadRoutes_V6_Clean');
         const e = new Error('boom');
         e.stack = 'Error: boom\n    at r (/app/dist/server.js:1:2345)';
-        expect(routeModuleFromStack(e)).toBe('@core/tmp/routes-map');
-        expect(routeModuleFromStack('not an error')).toBe('@core/tmp/routes-map');
+        expect(routeModuleFromStack(e)).toBe('.kusto/generated/routes-map');
+        expect(routeModuleFromStack('not an error')).toBe('.kusto/generated/routes-map');
         const w = new Error('x');
         w.stack = 'Error: x\n    at C:\\proj\\src\\app\\routes\\a\\middleware.ts:3:1';
         expect(routeModuleFromStack(w)).toBe('src/app/routes/a/middleware.ts');

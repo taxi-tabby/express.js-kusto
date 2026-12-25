@@ -19,6 +19,7 @@ import { clientIpMiddleware } from '@lib/http/routing/clientIpMiddleware';
 import { ErrorHandler } from '@lib/http/errors/errorHandler';
 import loadExtensions from '@lib/extensions/loadExtensions';
 import { extensionRegistry } from '@lib/extensions/extensionRegistry';
+import { getProject } from '@core/register';
 import type { ExtensionInitContext } from '@lib/extensions/extensionTypes';
 
 export interface CoreConfig {
@@ -108,6 +109,12 @@ export class Core {
         // Merge custom config with defaults
         if (customConfig) {
             this._config = { ...this._config, ...customConfig };
+        }
+
+        if (!getProject().modules) {
+            log.Warn(
+                'No project registered: modules, middlewares and repositories stay empty. Import .kusto/generated before the core.',
+            );
         }
 
         // Initialize PrismaManager before setting up routes

@@ -1,9 +1,5 @@
 ﻿import { log } from '@ext/winston';
-import {
-    REPOSITORY_REGISTRY,
-    RepositoryName,
-    GetRepositoryType,
-} from '@lib/types/generated-repository-types';
+import { getProject, type GetRepositoryType, type RepositoryName } from '@core/register';
 import { PrismaManager } from '@lib/data/database/prismaManager';
 import { BootFailure, BootFailureItem } from '@lib/data/bootFailure';
 
@@ -25,7 +21,7 @@ export class RepositoryManager {
     }
 
     /**
-     * Initialize the repository manager by loading all repositories from the repository registry.
+     * Initialize the repository manager by loading all repositories registered by the project.
      *
      * 리포지토리 하나가 실패해도 나머지를 끝까지 싣고, 실패가 하나라도 있으면 `BootFailure` 를
      * 던진다(`initialized` 는 false 로 남는다) — `@lib/data/bootFailure` 의 주석.
@@ -52,23 +48,14 @@ export class RepositoryManager {
     }
 
     /**
-     * Load all repositories from the repository registry
+     * Load all repositories registered by the project
      */
     private async loadRepositories(failures: BootFailureItem[]): Promise<void> {
-        const repositoryNames = Object.keys(REPOSITORY_REGISTRY) as RepositoryName[];
-
-        for (const repositoryName of repositoryNames) {
+        for (const [repositoryName, repositoryLoader] of Object.entries(
+            getProject().repositories ?? {},
+        )) {
             try {
-                // Dynamic import using the repository registry
-                const repositoryLoader = REPOSITORY_REGISTRY[repositoryName];
-
-                // Skip if repository loader is not found
-                if (!repositoryLoader) {
-                    log.Warn(`Repository loader not found for: ${repositoryName}, skipping`);
-                    continue;
-                }
-
-                const repositoryExports = await (repositoryLoader as () => Promise<any>)(); // Handle different export patterns
+                const repositoryExports = await repositoryLoader();
                 const RepositoryClass = this.resolveRepositoryClass(
                     repositoryExports,
                     repositoryName,
@@ -165,12 +152,12 @@ export class RepositoryManager {
         try {
             delete this.repositories[name];
 
-            const repositoryLoader = REPOSITORY_REGISTRY[name];
+            const repositoryLoader = getProject().repositories?.[name];
             if (!repositoryLoader) {
                 throw new Error(`Repository ${name} not found in registry`);
             }
 
-            const repositoryExports = await (repositoryLoader as () => Promise<any>)();
+            const repositoryExports = await repositoryLoader();
             const RepositoryClass = this.resolveRepositoryClass(repositoryExports, name);
             if (typeof RepositoryClass === 'function') {
                 const repositoryInstance = new RepositoryClass(this.prismaManager);

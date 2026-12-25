@@ -1211,7 +1211,8 @@ async function executeSeedFile(dbName: string): Promise<void> {
 
     console.log(`📄 Executing seed file: ${seedPath}`);
 
-    await runPackageBin('ts-node', [seedPath]);
+    // --files: seed 가 쓰는 저장소·DB 타입은 tsconfig 의 파일 목록(.kusto/generated)에서 온다.
+    await runPackageBin('ts-node', ['--files', seedPath]);
 }
 
 // DB Seed command - Run database seeding scripts

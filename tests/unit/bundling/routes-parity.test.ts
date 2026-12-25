@@ -29,11 +29,11 @@ async function bundleRoutes(name: string, paths: string[], routes: Record<string
         { cwd: root, encoding: 'utf8' },
     );
     if (generated.status !== 0) throw new Error(generated.stderr);
-    return bundle(
-        name,
-        'production',
-        {
-            'main.js': `
+    return bundle(name, 'production', {
+        'main.js': `
+                require('@core/register').registerProject({
+                    routes: () => import('./.kusto/generated/routes-map'),
+                });
                 const loadRoutes = require('@lib/http/routing/loadRoutes_V6_Clean').default;
                 const app = require('express')();
                 loadRoutes(app).then(() => {
@@ -51,9 +51,7 @@ async function bundleRoutes(name: string, paths: string[], routes: Record<string
                     process.exit(1);
                 });
             `,
-        },
-        { alias: { '@core/tmp/routes-map': path.join(root, 'src/core/tmp/routes-map.ts') } },
-    );
+    });
 }
 
 async function askSource(name: string, paths: string[]): Promise<Record<string, string>> {

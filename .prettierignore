@@ -1,8 +1,7 @@
 dist/
 coverage/
 node_modules/
-src/core/tmp/
-src/core/lib/types/generated-*.ts
+.kusto/
 src/app/db/*/client/
 package-lock.json
 *.md

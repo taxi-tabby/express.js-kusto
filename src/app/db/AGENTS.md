@@ -27,4 +27,4 @@ db/
 
 ## Type Generation
 
-Running `npm run generate` generates the types for all databases, consolidated into `src/core/lib/types/generated-db-types.ts`, to support IDE autocompletion.
+Running `npm run generate` generates the types for all databases, consolidated into `.kusto/generated/index.ts` (not committed), to support IDE autocompletion.

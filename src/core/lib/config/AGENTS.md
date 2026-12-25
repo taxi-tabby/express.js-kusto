@@ -9,7 +9,7 @@ config/
 ├── envFiles.ts            # loadEnvFiles(): the only .env file reader (no logger dependency)
 ├── bootEnv.ts             # side-effect module: loads env files before the logger is evaluated
 ├── environmentLoader.ts   # environment detection + get/getRequired on top of envFiles
-└── packageInfo.ts         # SSOT for accessing package.json name/version/description
+└── packageInfo.ts         # SSOT for the app's name/version/description
 ```
 
 ## envFiles.ts
@@ -42,14 +42,14 @@ Loads the env files once through `loadEnvFiles()`, and provides helpers for envi
 
 ## packageInfo.ts
 
-The single source for reading `package.json`'s `name`/`version`/`description`. It consolidates a previous problem where `crudHelpers`/`errorHandler`/`documentationGenerator` each did `require('.../package.json')` and held different fallbacks (`kusto-server` vs `kusto-api`), so the app name could be inconsistent on load failure.
+The single source for the app's `name`/`version`/`description`, registered by the project (`registerProject({ app })`, written by `npm run generate` from the project's `package.json`). It consolidates a previous problem where `crudHelpers`/`errorHandler`/`documentationGenerator` each did `require('.../package.json')` and held different fallbacks (`kusto-server` vs `kusto-api`), so the app name could be inconsistent on load failure.
 
-- **Main exports**: `getPackageInfo()` → `{ name, version, description? }` (a single fallback of `kusto-server`/`0.0.0` on load failure, no logging), `getImplementationString()` → `"name v version"` (for JSON:API `meta.implementation`), `interface PackageInfo`.
-- **Dependencies**: None (a leaf that only reads the root `package.json` via `require`). Inlined when bundled by webpack; in dev, ts-node resolves the require.
+- **Main exports**: `getPackageInfo()` → `{ name, version, description? }` (a single fallback of `kusto-server`/`0.0.0` before registration, no logging), `getImplementationString()` → `"name v version"` (for JSON:API `meta.implementation`), `interface PackageInfo`.
+- **Dependencies**: `@core/register`. Several modules read it once at import time, so the project must be registered before the core is imported (`src/index.ts` does).
 
 ## Import Rules
 
 The standard import paths are `@lib/config/environmentLoader` and `@lib/config/packageInfo` (single `@lib` root, with deepened tier paths).
 
 - **Inbound (callers of this tier)**: Higher-level code that needs bootstrap/configuration (e.g. `@core/*`, the data/DI tiers, middleware, etc.) calls in for environment detection and environment variable access.
-- **Outbound (what this tier uses)**: Depends only on `@ext/winston` (logging). By layering direction it sits near the very bottom and does not pull in other lib tiers.
+- **Outbound (what this tier uses)**: Depends only on `@ext/winston` (logging) and `@core/register`. By layering direction it sits near the very bottom and does not pull in other lib tiers.

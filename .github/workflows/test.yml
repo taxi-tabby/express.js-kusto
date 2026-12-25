@@ -42,10 +42,12 @@ jobs:
                   echo "DEFAULT__KUSTO_RDB_URL=postgresql://ci:ci@127.0.0.1:5432/ci_dummy" >> .env
             - name: Generate Prisma client (사용자 schema)
               run: npm run db -- generate -a
+            - name: Generate framework types (.kusto/generated)
+              run: npm run generate
             - name: TypeScript check
               run: npx tsc --noEmit -p tsconfig.test.json
             # core 는 소비 프로젝트가 켤 수 있는 엄격 옵션(exactOptionalPropertyTypes ·
-            # noUncheckedIndexedAccess)에서도 에러가 없어야 한다. generated-db-types 가 Prisma client 를
+            # noUncheckedIndexedAccess)에서도 에러가 없어야 한다. .kusto/generated/index.ts 가 Prisma client 를
             # import 하므로(client 는 gitignore) generate 가 있는 이 잡에서 돌린다(lint 잡엔 client 가 없다).
             - name: TypeScript check (core strict)
               run: npm run typecheck:core-strict
@@ -79,6 +81,8 @@ jobs:
                   echo "DEFAULT__KUSTO_RDB_URL=postgresql://ci:ci@127.0.0.1:5432/ci_dummy" >> .env
             - name: Generate Prisma client
               run: npm run db -- generate -a
+            - name: Generate framework types (.kusto/generated)
+              run: npm run generate
             # --forceExit: PGlite(wasm) + in-process 소켓 서버는 테스트 통과 후에도 libuv/wasm
             # 핸들을 남길 수 있어, 없으면 jest 가 프로세스를 못 빠져나가 러너가 job 을 finalize
             # 하지 못하고 매달린다(간헐적). 테스트·커버리지 완료 후 강제 종료해 결정적으로 끝낸다.
@@ -123,6 +127,8 @@ jobs:
                   echo "DEFAULT__KUSTO_RDB_URL=postgresql://ci:ci@127.0.0.1:5432/ci_dummy" >> .env
             - name: Generate Prisma client
               run: npm run db -- generate -a
+            - name: Generate framework types (.kusto/generated)
+              run: npm run generate
             # 실제 Postgres 서비스 컨테이너에 KUSTO_TEST_PG_URL 로 접속한다(db-fixture 의 외부 경로).
             # 모든 테스트 파일이 같은 DB 를 공유하므로, 같은 고정 ID(u1/p1 등)를 seed 하는 파일들이
             # 병렬 실행되면 충돌한다. 반드시 단일 워커 직렬 실행이어야 한다 — test:ci 에 --maxWorkers=1

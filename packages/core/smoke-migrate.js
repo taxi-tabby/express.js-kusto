@@ -1,13 +1,14 @@
 /**
  * 새 템플릿 프로젝트를 저장소 밖에 만들어 `kusto migrate` 로 전환하고, 전환된 서버를 켜 본다.
  *
- *   node packages/core/smoke-migrate.js [HEAD | framework-v0.2.13 | ...]
+ *   node packages/core/smoke-migrate.js [HEAD | framework-v0.2.13 | ... | --template]
  *       [--npm | --pnpm | --yarn] [--extensions] [--docker] [--keep]
  *
+ * `--template` 은 전환하는 대신 새 프로젝트 템플릿(`packages/template`)을 설치해 같은 검사를 한다.
  * `--extensions` 는 공개된 확장을 모두 설치해 다시 빌드하고 동작을 확인한다. `--docker` 는 템플릿의 Dockerfile 로
  * 이미지를 만들어 켠다(npm 만).
  *
- * 템플릿은 `create-kusto-app` 이 받는 것과 같은 `git archive` 다. 커밋한 내용만 들어간다.
+ * 전환할 프로젝트는 `git archive` 로 만든다. 커밋한 내용만 들어간다.
  */
 const { spawn, spawnSync } = require('child_process');
 const assert = require('assert/strict');
@@ -15,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { build } = require('./build');
+const { build: buildTemplate } = require('../template/build');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PACKAGE = '@expressjs-kusto/core';
@@ -230,7 +232,9 @@ async function checkDocker(tarball) {
     const changed = original.replace('package-lock.json ./', 'package-lock.json core.tgz ./');
     assert.notEqual(changed, original);
     fs.writeFileSync(dockerfile, changed);
-    write({ '.dockerignore': 'node_modules\n.git\ndist\n.kusto\nsrc/app/db/*/client\n' });
+    if (!exists('.dockerignore')) {
+        write({ '.dockerignore': 'node_modules\n.git\ndist\n.kusto\nsrc/app/db/*/client\n' });
+    }
     const image = `kusto-smoke-${process.pid}`;
     succeed('docker', ['build', '-q', '-t', image, '.']);
     const options = ['-p', `127.0.0.1:${PORT}:3000`, '--env-file', '.env'];
@@ -249,16 +253,45 @@ async function checkDocker(tarball) {
     }
 }
 
-async function main() {
-    let tarball;
-    await step('build and pack', () => {
-        build(built);
-        runManager('npm', ['pack', '--pack-destination', work], built);
-        tarball = path.join(
-            work,
-            fs.readdirSync(work).find((file) => file.endsWith('.tgz')),
-        );
+async function createFromTemplate(tarball) {
+    await step('create a project from the template', () => {
+        buildTemplate(project, built);
+        fs.copyFileSync(path.join(project, '.env.template'), path.join(project, '.env'));
+        git('init', '-q');
+        // 이 버전은 아직 npm 에 없으므로 만든 파일을 가리키게 한다.
+        const file = path.join(project, 'package.json');
+        const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+        pkg.dependencies[PACKAGE] = `file:${tarball.replace(/\\/g, '/')}`;
+        fs.writeFileSync(file, JSON.stringify(pkg, null, 4) + '\n');
+        runManager(manager, ['install']);
+        git('add', '-A');
+        git('commit', '-qm', 'init');
     });
+    await step('build, lint and test', () => {
+        runManager(manager, ['run', 'build']);
+        assert.ok(exists('dist/server.js') && !exists('src/core'));
+        for (const name of ['lint', 'format:check']) runManager(manager, ['run', name]);
+        write({
+            'tests/router.test.ts': `
+import '../.kusto/generated';
+import { ExpressRouter } from '@lib/http/routing/expressRouter';
+import route from '@app/routes/route';
+import { DependencyInjector } from '@lib/data/di/dependencyInjector';
+
+test('the aliases reach the core and the app', async () => {
+    expect(typeof new ExpressRouter().build()).toBe('function');
+    expect(typeof route).toBe('function');
+    await DependencyInjector.getInstance().initialize();
+});
+`,
+        });
+        runManager(manager, ['run', 'test']);
+        fs.rmSync(path.join(project, 'tests'), { recursive: true });
+        assert.equal(git('status', '--porcelain'), '');
+    });
+}
+
+async function createByMigrating(tarball) {
     await step('create a project', () => {
         fs.mkdirSync(project);
         const archive = path.join(work, 'template.tar');
@@ -309,6 +342,19 @@ async function main() {
             /src\/core/,
         );
     });
+}
+
+async function main() {
+    let tarball;
+    await step('build and pack', () => {
+        build(built);
+        runManager('npm', ['pack', '--pack-destination', work], built);
+        tarball = path.join(
+            work,
+            fs.readdirSync(work).find((file) => file.endsWith('.tgz')),
+        );
+    });
+    await (flag('template') ? createFromTemplate : createByMigrating)(tarball);
     await step('development server', () => checkServer(['-r', 'ts-node/register', 'src/index.ts']));
     await step('production bundle', () => checkServer(['dist/server.js']));
     if (flag('extensions')) {

@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+!.env.template
+.kusto
+coverage
+dist
+logs
+node_modules
+src/app/db/*/client

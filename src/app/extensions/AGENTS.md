@@ -38,5 +38,5 @@ export default react({ /* options */ });
   `/// <reference types="<package>/augment" />` line at the top. The `import` alone does not
   add the types (`TS2339`).
 
-See `docs/10-extension-system.md` for the published extensions, authoring and usage details, and
-`src/core/lib/extensions/AGENTS.md` for the core implementation.
+See https://github.com/taxi-tabby/express.js-kusto/blob/main/docs/10-extension-system.md for the
+published extensions, authoring and usage details.

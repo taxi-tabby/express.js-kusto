@@ -44,3 +44,17 @@ npm publish ./.kusto/package --tag beta
 ## 그다음부터
 
 GitHub 의 Actions → Publish npm package → Run workflow 에서 `main` 을 고르고 버전을 적습니다. 패키지를 새 프로젝트에 설치해 시험한 뒤 배포합니다. npm 토큰은 쓰지 않습니다.
+
+npm 에서 받을 수 있게 되면 그 버전을 쓰는 새 프로젝트를 `template` 브랜치에 올립니다. 시험판은 `template-beta` 에 올립니다. `create-kusto-app` 이 받는 브랜치이고 자동으로 만들므로 직접 고치지 마세요. 배포는 됐는데 `template` 작업만 실패했다면 그 작업만 다시 실행합니다.
+
+시험판은 이렇게 확인합니다.
+
+```bash
+npx create-kusto-app my-app --ref template-beta
+```
+
+정식 버전은 다음 순서로 냅니다.
+
+1. 시험판의 `template-beta` 로 만든 프로젝트가 동작하는지 확인합니다.
+2. 루트 `package.json` 의 버전을 올리는 PR 을 병합합니다. 이때 zip 업데이트가 자동으로 배포됩니다.
+3. 같은 버전으로 이 워크플로를 실행합니다.

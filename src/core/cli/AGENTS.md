@@ -38,7 +38,7 @@ cli/
 - **Exports**: `runMigrate(root, coreDir, options)` (returns the exit code), `rewriteTsconfig`, `rewritePackageJson`, `packageSpec` (a bare version or tag means the core, not an npm package of that name), `blobIds`, types `MigrationData`, `MigrateOptions`.
 
 ### zipUpdate.ts
-- **Responsibility**: the `update` command tree over `runUpdateCheck` (`@core/updater/compare`), `runUpdate` (`@core/updater/update`) and `generateAndCompress` (`@core/updater/generate`). Left out of the npm package together with the updater, so `kusto.ts` must not import it statically.
+- **Responsibility**: the `update` command tree over `runUpdateCheck` (`@core/updater/compare`), `runUpdate` (`@core/updater/update`) and `generateAndCompress` (`@core/updater/generate`). `check` and `apply` end with a notice about `kusto migrate` (zip updates end with 0.4.0). Left out of the npm package together with the updater, so `kusto.ts` must not import it statically.
 - **Exports**: `updateCommand`.
 
 ### monitor/monitorTui.ts

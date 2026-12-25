@@ -1,6 +1,7 @@
 name: Publish npm package
 
-# `@expressjs-kusto/core` 를 npm 에 배포한다. 직접 실행할 때만 돈다(packages/core/PUBLISHING.md).
+# `@expressjs-kusto/core` 를 npm 에 배포하고, 그 버전을 쓰는 새 프로젝트 템플릿을 `template` 브랜치
+# (시험판은 `template-beta`)에 올린다. 직접 실행할 때만 돈다(packages/core/PUBLISHING.md).
 # npm 의 Trusted publishing 이 이 파일 이름을 확인하므로 이름을 바꾸면 npm 의 설정도 바꿔야 한다.
 on:
     workflow_dispatch:
@@ -38,10 +39,17 @@ jobs:
               run: |
                   node packages/core/build.js .kusto/package "$VERSION"
                   npm pack ./.kusto/package
+                  node packages/template/build.js .kusto/template
+                  tar -czf template.tgz -C .kusto/template .
             - uses: actions/upload-artifact@v4
               with:
                   name: package
                   path: expressjs-kusto-core-*.tgz
+                  if-no-files-found: error
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: template
+                  path: template.tgz
                   if-no-files-found: error
 
     publish:
@@ -73,3 +81,60 @@ jobs:
                       *) tag=latest ;;
                   esac
                   npm publish "./expressjs-kusto-core-$VERSION.tgz" --tag "$tag"
+
+    # `create-kusto-app` 이 받는 브랜치. 배포한 버전만 가리키도록 배포가 끝난 뒤에 올린다.
+    template:
+        needs: publish
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        permissions:
+            contents: write
+        env:
+            VERSION: ${{ inputs.version }}
+        steps:
+            # npm 은 배포를 접수한 뒤 몇 분 동안 처리한다. 그 전에 올리면 새 프로젝트의 설치가 실패한다.
+            - name: Wait until npm serves the package
+              run: |
+                  url="https://registry.npmjs.org/@expressjs-kusto/core/-/core-$VERSION.tgz"
+                  for attempt in $(seq 1 90); do
+                      if curl -sfo /dev/null "$url"; then exit 0; fi
+                      sleep 20
+                  done
+                  echo "::error::npm does not serve $url yet. Re-run this job later."
+                  exit 1
+            - uses: actions/checkout@v4
+              with:
+                  # 다른 브랜치의 기록은 아래에서 필요한 것만 받는다.
+                  path: repository
+            - uses: actions/download-artifact@v4
+              with:
+                  name: template
+            - name: Update the template branch
+              working-directory: repository
+              run: |
+                  case "$VERSION" in
+                      *-*) branch=template-beta ;;
+                      *) branch=template ;;
+                  esac
+                  parent=
+                  if git fetch --depth=1 origin "refs/heads/$branch"; then
+                      parent=$(git rev-parse FETCH_HEAD)
+                  elif git ls-remote --exit-code origin "refs/heads/$branch"; then
+                      echo "::error::Could not fetch $branch"
+                      exit 1
+                  fi
+                  # 이전 내용과 섞이지 않게 빈 인덱스에 새 템플릿만 담는다.
+                  mkdir ../template
+                  tar -xzf ../template.tgz -C ../template
+                  git read-tree --empty
+                  git --work-tree=../template add -A
+                  tree=$(git write-tree)
+                  if [ -n "$parent" ] && [ "$tree" = "$(git rev-parse "$parent^{tree}")" ]; then
+                      echo "$branch is up to date"
+                      exit 0
+                  fi
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                  commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "template: @expressjs-kusto/core $VERSION")
+                  git push origin "$commit:refs/heads/$branch"

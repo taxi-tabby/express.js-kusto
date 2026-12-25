@@ -5,7 +5,7 @@ Builds the project that `create-kusto-app` downloads: this repository's app file
 ## Files
 
 ### build.js
-- **Responsibility**: `node packages/template/build.js <outDir> [packageDir]` (default `.kusto/package`, the output of `packages/core/build.js`; its version becomes the dependency range). `outDir` must be empty or missing. Copies the git-tracked files in `COPIED`, rewrites them with the functions of `kusto migrate`, adds `files/`, and writes `package.json` with the root's version ranges for the names in `DEPENDENCIES`.
+- **Responsibility**: `node packages/template/build.js <outDir> [packageDir]` (default `.kusto/package`, the output of `packages/core/build.js`; its version becomes the dependency range). `outDir` must be empty or missing. Copies the git-tracked files in `COPIED`, rewrites them with the functions of `kusto migrate`, adds `files/`, and writes `package.json` with the root's version ranges for the names in `DEPENDENCIES`. `pretypecheck` also generates the Prisma clients, so that `npm run typecheck` works in a fresh clone.
 - Fails when a listed path or dependency no longer exists, or when a file refers to `src/core` or to this repository's `docs/`. `src/app/**` is shipped as is, so link to the documentation on GitHub there.
 - When an app file, a root config or `src/index.ts` starts to import a package, add it to `DEPENDENCIES`.
 - **Exports**: `build(outDir, packageDir)`.

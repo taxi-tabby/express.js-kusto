@@ -145,6 +145,8 @@ function manifest(root, core, rewritePackageJson) {
     const broken = rewritePackageJson(pkg, core.name);
     if (broken.length) throw new Error(`These scripts still use the core: ${broken.join(', ')}`);
     for (const name of OMITTED_SCRIPTS) delete pkg.scripts[name];
+    // 생성된 타입은 Prisma 클라이언트를 import 한다. 새로 받은 프로젝트에는 둘 다 없다.
+    pkg.scripts.pretypecheck = 'npm run db -- generate --all && npm run generate';
     // 새 프로젝트에는 아직 테스트가 없다.
     for (const name of ['test', 'test:coverage', 'test:ci']) {
         pkg.scripts[name] = pkg.scripts[name].replace(/^jest/, 'jest --passWithNoTests');

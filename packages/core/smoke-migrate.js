@@ -267,6 +267,9 @@ async function createFromTemplate(tarball) {
         git('add', '-A');
         git('commit', '-qm', 'init');
     });
+    await step('type check before the first build', () => {
+        runManager(manager, ['run', 'typecheck']);
+    });
     await step('build, lint and test', () => {
         runManager(manager, ['run', 'build']);
         assert.ok(exists('dist/server.js') && !exists('src/core'));

@@ -58,7 +58,7 @@ scripts/
 - **Exports**: `BUILD_DIR`, `CONTRACT_MODULE`, `outputPath`, `writeOutput`, `writeIndex(parts)`, `writeBuildIndex`, `replaceLegacyTypeFiles`.
 
 ### ensureGenerated.ts
-- **Responsibility**: side-effect module imported by `src/index.ts` right before `.kusto/generated`. Runs `generate.js` on every start, because the folder is not committed and a pull can bring new modules. When generation fails (e.g. a read-only container), it warns and uses the existing files, or throws if there are none. `kusto db seed` runs it too. Node built-ins only; no-op in a webpack bundle.
+- **Responsibility**: side-effect module imported by `src/index.ts` right before `.kusto/generated`. Runs `generate.js` on every start, because the folder is not committed and a pull can bring new modules. When generation fails (e.g. a read-only container), it warns and uses the existing files, or throws if there are none. The project root comes from `resolveProjectRoot` (`../external/moduleAliases`, relative import; the cwd when installed as the npm package). `kusto db seed` runs it too. No `@` aliases; no-op in a webpack bundle.
 
 ### fnCamelConvert.js
 - **Responsibility**: word-aware camelCase/PascalCase conversion (acronym detection, compound splitting) — the naming rules shared by the three type generators, including valid identifiers/property keys and the name-conflict check.

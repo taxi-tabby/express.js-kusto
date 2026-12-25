@@ -6,10 +6,14 @@ import { typecheckCore } from './_typecheck';
 const nodeExternals = require('webpack-node-externals');
 
 /**
- * sqlite·mysql 어댑터는 그 DB 를 쓰는 프로젝트만 설치한다. 없을 때는 타입 검사와 번들이 그대로
+ * DB 어댑터는 그 DB 를 쓰는 프로젝트만 설치한다. 없을 때는 타입 검사와 번들이 그대로
  * 통과해야 하고, 있을 때는 운영 번들이 Node 의 진짜 require 로 실제 패키지를 실어야 한다.
  */
-const OPTIONAL_ADAPTERS = ['@prisma/adapter-better-sqlite3', '@prisma/adapter-mariadb'];
+const OPTIONAL_ADAPTERS = [
+    '@prisma/adapter-better-sqlite3',
+    '@prisma/adapter-mariadb',
+    '@prisma/adapter-pg',
+];
 
 const schema = (provider: string): string =>
     `generator client {\n  provider = "prisma-client-js"\n  output = "client"\n}\ndatasource db {\n  provider = "${provider}"\n}\n`;

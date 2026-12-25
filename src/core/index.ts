@@ -1,8 +1,7 @@
-﻿import * as path from 'path';
-import { registerModuleAliases } from './external/moduleAliases';
+﻿import { registerModuleAliases, resolveProjectRoot } from './external/moduleAliases';
 
 // 진입점이 이미 등록했다면 무시된다(첫 호출 우선). 배럴을 직접 import 하는 소비자용.
-registerModuleAliases(path.resolve(__dirname, '../..'));
+registerModuleAliases(resolveProjectRoot(__dirname));
 
 // Core exports
 export { Core, CoreConfig } from '@core/bootstrap/Core';

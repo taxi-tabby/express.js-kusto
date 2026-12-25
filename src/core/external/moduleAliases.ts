@@ -10,14 +10,28 @@
  * 진입점은 자기 위치에서 루트를 계산해 넘긴다.
  */
 
+import * as fs from 'fs';
+import * as path from 'path';
+
 let registered = false;
 
 /**
+ * 코어 폴더의 위치로 프로젝트 루트를 정한다. `src/core` 라면 두 단계 위다. npm 패키지로 설치된 코어는
+ * 자기 `package.json` 을 갖고 있고 그 위치로는 프로젝트를 알 수 없으므로 cwd 를 쓴다.
+ */
+export function resolveProjectRoot(coreDir: string): string {
+    const isPackage = fs.existsSync(path.join(coreDir, 'package.json'));
+    return isPackage ? process.cwd() : path.resolve(coreDir, '../..');
+}
+
+/**
  * `projectRoot/package.json` 의 `_moduleAliases` 를 등록한다.
+ * 번들에서는 webpack 이 별칭을 이미 풀었으므로 아무 일도 하지 않는다(`module-alias` 는 번들 안에서 동작하지
+ * 않고, pnpm 처럼 그 패키지가 최상위에 없으면 번들에 들어간다).
  * 프로세스당 한 번만 동작한다(첫 호출의 루트가 이긴다) — 진입점이 이미 등록했다면 배럴 등 후속 호출은 무시된다.
  */
 export function registerModuleAliases(projectRoot: string): void {
-    if (registered) return;
+    if (registered || process.env.WEBPACK_BUILD === 'true') return;
     registered = true;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require('module-alias')({ base: projectRoot });

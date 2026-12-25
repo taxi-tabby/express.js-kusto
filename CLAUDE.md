@@ -324,4 +324,6 @@ Applies to all `log.*` calls under `src/core/` and `src/app/`:
 
 Webpack bundles to `dist/server.js`. CopyWebpackPlugin copies `src/app/views/`, `public/`, Prisma clients and schemas to dist. Run with `npm run serve` after build.
 
+`packages/core/` builds `src/core` into the npm package `@expressjs-kusto/core` (not published yet): `node packages/core/build.js` writes `.kusto/package`, `node packages/core/smoke.js [npm|pnpm]` installs it in a new project and uses it. See `packages/core/AGENTS.md`.
+
 `src/core/updater/` contains framework self-update tooling (build release archives, compare versions, apply updates with backup/rollback, SHA-256 file maps, zip-slip-safe extraction). Uses `archiver` and `yauzl`. It is excluded from its own deployment map (no self-overwrite) and is not bundled into `dist` (not reachable from the `src/index.ts` entry). The unified `kusto` CLI (`src/core/cli/kusto.ts`, exposed as the `kusto` bin) wraps it as `kusto update <...>`. See `docs/07-update-system.md` and `src/core/updater/AGENTS.md`.

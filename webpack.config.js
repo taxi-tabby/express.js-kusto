@@ -152,6 +152,8 @@ module.exports = (env, argv) => {
         externalsPresets: {
             node: true,
         },
-        externals: [nodeExternals({})],
+        // npm 으로 설치한 코어는 번들에 넣는다. 밖에 두면 위 DefinePlugin 의 값이 닿지 않아 운영에서도
+        // 개발용 경로(.ts 파일 탐색)로 실행된다.
+        externals: [nodeExternals({ allowlist: [/^@expressjs-kusto\/core(\/|$)/] })],
     };
 };

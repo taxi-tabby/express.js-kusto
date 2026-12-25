@@ -2,7 +2,7 @@
 
 [Express.js-Kusto](https://github.com/taxi-tabby/express.js-kusto) 프레임워크의 코어입니다. `src/core` 를 프로젝트에 복사하는 대신 npm 으로 설치합니다.
 
-> 아직 정식 배포 전입니다. `kusto` 명령(`kusto db`, `kusto generate` 등)과 기존 프로젝트의 전환 도구는 들어 있지 않습니다.
+> 아직 정식 배포 전입니다. `src/core` 를 쓰는 기존 프로젝트의 전환 도구는 들어 있지 않습니다.
 
 ## 설치
 
@@ -45,12 +45,30 @@ publicHoistPattern: ['@prisma/client-runtime-utils']
 import { registerModuleAliases } from '@expressjs-kusto/core/external/moduleAliases';
 ```
 
+## `kusto` 명령
+
+설치하면 `kusto` 명령이 함께 들어옵니다. 프로젝트의 하위 폴더에서도 실행할 수 있고, 파일 경로 옵션은 실행한 폴더가 기준입니다. 프로젝트는 `@expressjs-kusto/core` 를 의존성으로 적은 가장 가까운 `package.json` 으로 찾으므로, 모노레포에서는 앱마다 의존성을 적어야 합니다.
+
+```bash
+npx kusto db generate --all        # Prisma 클라이언트 생성
+npx kusto db migrate -d default -t dev -n "init"
+npx kusto generate                 # 프레임워크 타입 생성
+npx kusto extensions build         # 확장의 빌드 훅 실행
+npx kusto monitor                  # 실행 중인 개발 서버의 상태
+```
+
+코어는 npm 으로 갱신합니다. `kusto update` 는 파일을 바꾸지 않고 이 명령을 알려 준 뒤 종료 코드 1 로 끝납니다.
+
+```bash
+npm install @expressjs-kusto/core@latest
+```
+
 ## 타입과 목록 생성
 
 모듈·저장소·DB 의 타입은 `.kusto/generated/` 에 생성됩니다. 서버를 소스로 켤 때 자동으로 갱신되고, 직접 실행할 수도 있습니다.
 
 ```bash
-node node_modules/@expressjs-kusto/core/scripts/generate.js
+npx kusto generate
 ```
 
 ## 운영 번들

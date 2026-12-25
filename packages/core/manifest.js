@@ -1,7 +1,7 @@
 /** 배포 패키지의 구성. 버전 범위는 루트 `package.json` 에서 가져온다. */
 
-/** 패키지에 넣지 않는 `src/core` 의 파일. 업데이터는 zip 전용이고, CLI 는 아직 옮기지 않았다. */
-const UNPACKAGED = ['updater', 'cli', 'scripts/kusto-db-cli.ts'];
+/** 패키지에 넣지 않는 `src/core` 의 파일. 모두 zip 업데이트 전용이다. */
+const UNPACKAGED = ['updater', 'cli/zipUpdate.ts'];
 
 const DEPENDENCIES = [
     // 공개 타입이 쓴다.
@@ -10,6 +10,7 @@ const DEPENDENCIES = [
     '@types/multer',
     '@types/qs',
     'body-parser',
+    'commander',
     'cookie-parser',
     'cors',
     'dotenv',

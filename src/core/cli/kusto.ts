@@ -1,16 +1,23 @@
+#!/usr/bin/env node
 import * as path from 'path';
 import { registerModuleAliases } from '../external/moduleAliases';
+import {
+    findDependentProject,
+    isInstalledPackage,
+    resolveProjectRoot,
+} from '../external/projectRoot';
 
-registerModuleAliases(path.resolve(__dirname, '../../..'));
+const CORE_DIR = path.resolve(__dirname, '..');
+/** npm 패키지로 설치된 코어인지. 아니면 프로젝트의 `src/core` 다. */
+const IS_PACKAGE = isInstalledPackage(CORE_DIR);
+
+// 패키지의 import 는 이미 상대 경로다.
+if (!IS_PACKAGE) registerModuleAliases(resolveProjectRoot(CORE_DIR));
 
 import * as fs from 'fs';
 import { Command } from 'commander';
 import { spawnSync } from 'child_process';
 import { program as dbProgram } from '@core/scripts/kusto-db-cli';
-import { runUpdateCheck } from '@core/updater/compare';
-import { runUpdate } from '@core/updater/update';
-import { generateAndCompress } from '@core/updater/generate';
-import { PACKAGE_JSON_PATH } from '@core/updater/paths';
 import { runMonitor } from '@core/cli/monitor/monitorTui';
 import { loadEnvFiles } from '@lib/config/envFiles';
 
@@ -24,53 +31,53 @@ import { loadEnvFiles } from '@lib/config/envFiles';
  *   kusto update check             업데이트 확인
  *   kusto update apply [opts]      최신 업데이트 다운로드·적용
  *   kusto update build             릴리스 업데이트 패키지 생성(메인테이너)
+ *                                  (npm 패키지로 설치했으면 셋 다 `npm install` 을 안내하고 끝난다)
  *   kusto generate [--build]       프레임워크 타입 생성(db/injectable/repository)
  */
 
-const pkgVersion: string = require(PACKAGE_JSON_PATH).version ?? '0.0.0';
+const manifest = require(
+    path.join(IS_PACKAGE ? CORE_DIR : resolveProjectRoot(CORE_DIR), 'package.json'),
+) as { name: string; version?: string };
 
 const kusto = new Command('kusto')
     .description('Express.js-Kusto framework CLI')
-    .version(pkgVersion);
+    .version(manifest.version ?? '0.0.0');
+
+// 패키지로 설치하면 하위 폴더에서도 실행할 수 있다. 모든 명령이 cwd 를 프로젝트 루트로 보므로 여기서 옮긴다.
+// 이 훅은 옵션을 읽은 뒤에 돈다 — 파일 경로 옵션은 사용자가 있던 폴더를 기준으로 이미 풀려 있다.
+kusto.hook('preAction', (_kusto, command) => {
+    if (!IS_PACKAGE) return;
+    const root = findDependentProject(manifest.name, process.cwd());
+    if (root) process.chdir(root);
+    // monitor 는 주소만 있으면 된다.
+    else if (command.name() !== 'monitor') {
+        throw new Error(
+            `No project found: no package.json from ${process.cwd()} upward depends on ${manifest.name}.`,
+        );
+    }
+});
 
 // ── db: 기존 db CLI program 을 'db' 서브커맨드로 마운트 ──────────────────────
 dbProgram.name('db').description('Database / Prisma management');
 kusto.addCommand(dbProgram);
 
 // ── update: 프레임워크 자체 업데이트 ─────────────────────────────────────────
-const update = new Command('update').description('Framework self-update');
-
-update
-    .command('check')
-    .description('Check whether a newer framework release is available')
-    .action(async () => {
-        await runUpdateCheck();
-    });
-
-update
-    .command('apply')
-    .description('Download and apply the latest framework update')
-    .option('--dry-run', 'Preview the changes without writing any files')
-    .option('-y, --yes', 'Skip confirmation prompts (non-interactive)')
-    .option('--package <zip>', 'Apply a local update package instead of downloading (offline)')
-    .option('--keep-backup', 'Keep the backup directory after a successful update')
-    .action(async (opts) => {
-        await runUpdate({
-            dryRun: opts.dryRun,
-            yes: opts.yes,
-            packagePath: opts.package,
-            keepBackup: opts.keepBackup,
+/** npm 이 파일을 관리하므로 고치지 않고 명령만 알려 준다. 갱신된 것이 없으니 종료 코드는 1 이다. */
+function packageUpdateCommand(): Command {
+    return new Command('update')
+        .description('Show how to update the framework (installed from npm)')
+        .argument('[args...]')
+        .allowUnknownOption()
+        .action(() => {
+            console.error(
+                `${manifest.name} ${manifest.version} is installed from npm. Nothing was changed. To update:\n\n` +
+                    `  npm install ${manifest.name}@latest\n`,
+            );
+            process.exitCode = 1;
         });
-    });
+}
 
-update
-    .command('build')
-    .description('Build a release update package + file map (maintainers)')
-    .action(async () => {
-        await generateAndCompress();
-    });
-
-kusto.addCommand(update);
+kusto.addCommand(IS_PACKAGE ? packageUpdateCommand() : require('./zipUpdate').updateCommand);
 
 // ── monitor: 실행 중인 dev 서버의 실시간 상태(htop 형) ───────────────────────
 kusto
@@ -114,6 +121,11 @@ extensions
     .description("Run installed extensions' onBuild hooks (e.g. bundle client assets)")
     .option('--production', 'Build in production mode')
     .action(async (opts) => {
+        // `src/core` 방식은 CLI 자체가 ts-node 와 별칭 위에서 돈다. 패키지는 JS 라 여기서 준비한다.
+        if (IS_PACKAGE) {
+            registerModuleAliases(process.cwd());
+            require(require.resolve('ts-node/register', { paths: [process.cwd()] }));
+        }
         // 활성화 파일이 `injected`/`repo` 타입을 쓸 수 있도록 프로젝트 등록 파일을 먼저 싣는다.
         const generated = path.resolve(process.cwd(), '.kusto/generated/index.ts');
         if (fs.existsSync(generated)) require(generated);

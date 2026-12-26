@@ -10,6 +10,8 @@
 npm install dotenv
 ```
 
+`prisma.config.ts` 첫 줄의 `import 'dotenv/config'` 는 지워도 됩니다. `kusto db` 가 `.env` 를 직접 읽습니다. 남겨 둔다면 `dotenv` 가 `package.json` 에 있어야 합니다.
+
 `body-parser` 는 설치하는 대신 `express.json()`, `express.urlencoded()` 로 바꿔도 됩니다. 같은 파서입니다.
 
 `.env` 의 문법, `_moduleAliases`, `defaultGlobalMiddleware()` 의 옵션은 바뀌지 않았습니다. `package.json` 의 `_moduleDirectories`(`module-alias` 의 다른 기능)는 이제 읽지 않습니다.

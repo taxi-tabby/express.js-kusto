@@ -8,7 +8,7 @@ Because it is operator-facing terminal output, it is **exempt** from the runtime
 
 ```
 cli/
-├── kusto.ts            # commander root: db / update / monitor (top) / generate / extensions
+├── kusto.ts            # commander root: db / update / monitor (top) / generate / extensions / release
 ├── migrate.ts          # `kusto migrate`: src/core project -> npm package (registered only in the npm package)
 ├── zipUpdate.ts        # `kusto update` for projects that keep the core in src/core (not in the npm package)
 └── monitor/            # `kusto monitor` htop-style TUI (zero runtime deps)
@@ -29,6 +29,7 @@ cli/
   - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — loads the `.env` files like the server (`loadEnvFiles`), then `runMonitor` (`./monitor/monitorTui`). Port: `--port`, then an exported `PORT`, then `PORT` from `.env`, then 3000.
   - `kusto generate [--build]` — spawns `node src/core/scripts/generate.js` (child process, inherits stdio, exits with its status).
   - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook. In the npm package it first registers the project's aliases and `ts-node` in transpile-only mode, because activation files are TypeScript and their `declare module '@lib/...'` cannot be resolved without the core's types in the program.
+  - `kusto release <...>` — mounted from `packages/release/command.js` when that file exists, which is only in the framework repository. Neither the zip update nor the npm package contains `packages/`. See `packages/release/AGENTS.md`.
 - **Exports**: none (side-effecting entry module).
 
 ### migrate.ts

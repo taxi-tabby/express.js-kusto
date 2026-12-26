@@ -33,6 +33,7 @@ import { loadEnvFiles } from '@lib/config/envFiles';
  *   kusto update build             릴리스 업데이트 패키지 생성(메인테이너)
  *                                  (npm 패키지로 설치했으면 셋 다 `npm install` 을 안내하고 끝난다)
  *   kusto generate [--build]       프레임워크 타입 생성(db/injectable/repository)
+ *   kusto release <...>            프레임워크의 버전·산출물·배포 (프레임워크 저장소에만 있다)
  */
 
 const manifest = require(
@@ -166,6 +167,12 @@ extensions
         console.log(`Extension build complete (${loaded.length} extension(s)).`);
     });
 kusto.addCommand(extensions);
+
+// ── release: 프레임워크의 버전·산출물·배포 (프레임워크 저장소에만 있다) ────────────────
+const releaseFile = path.resolve(CORE_DIR, '../../packages/release/command.js');
+if (!IS_PACKAGE && fs.existsSync(releaseFile)) {
+    kusto.addCommand(require(releaseFile).releaseCommand(Command));
+}
 
 kusto.parseAsync(process.argv).catch((err) => {
     console.error(err instanceof Error ? err.message : err);

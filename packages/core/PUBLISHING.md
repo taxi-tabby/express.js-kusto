@@ -4,6 +4,18 @@
 
 npm 에 올린 버전 번호는 지워도 다시 쓸 수 없습니다.
 
+## 명령
+
+이 저장소에서 `npm install` 을 한 뒤 씁니다. 배포를 시작하는 것은 `publish` 하나이고, 나머지는 이 컴퓨터에서만 동작합니다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `npx kusto release status` | `package.json`, GitHub, npm, 템플릿의 버전을 보여 줍니다. |
+| `npx kusto release version patch` | 다음 버전으로 올립니다. `minor`, `major`, `1.2.3` 도 됩니다. 커밋은 하지 않습니다. |
+| `npx kusto release build` | npm 패키지, 새 프로젝트 템플릿, zip 을 `.kusto/release` 에 만듭니다. 하나만 만들려면 `package`, `template`, `zip` 을 붙입니다. |
+| `npx kusto release test` | 만든 것을 새 프로젝트에 설치해 써 봅니다. CI 와 같은 시험이고 몇 분 걸립니다. |
+| `npx kusto release publish 1.2.3-beta.4` | npm 배포 워크플로를 `main` 에서 실행합니다. 시험판을 내거나 정식 버전을 다시 시도할 때 씁니다. GitHub CLI(`gh`)가 필요합니다. |
+
 ## 첫 배포 (사람이 직접, 한 번)
 
 npm 의 자동 배포 설정은 패키지 설정 화면에 있어서, 패키지가 먼저 있어야 합니다. `@expressjs-kusto` 조직에 배포할 수 있는 계정으로, 최신 `main` 을 받은 깨끗한 폴더에서 실행합니다.
@@ -43,9 +55,18 @@ npm publish ./.kusto/package --tag beta
 
 ## 그다음부터
 
-GitHub 의 Actions → Publish npm package → Run workflow 에서 `main` 을 고르고 버전을 적습니다. 패키지를 새 프로젝트에 설치해 시험한 뒤 배포합니다. npm 토큰은 쓰지 않습니다.
+**정식 버전은 루트 `package.json` 의 버전을 올리는 PR 을 병합하면 배포됩니다.** 병합 전에 CI 가 통과했는지 확인하세요. 배포 워크플로는 패키지를 새 프로젝트에 설치해 시험하지만, 단위·통합 테스트는 돌리지 않습니다.
 
-npm 에서 받을 수 있게 되면 그 버전을 쓰는 새 프로젝트를 `template` 브랜치에 올립니다. 시험판은 `template-beta` 에 올립니다. `create-kusto-app` 이 받는 브랜치이고 자동으로 만들므로 직접 고치지 마세요. 배포는 됐는데 `template` 작업만 실패했다면 그 작업만 다시 실행합니다.
+1. `Auto Release Framework` 가 GitHub 릴리스를 만듭니다. 그 버전의 릴리스가 이미 있으면 아무것도 배포하지 않습니다.
+2. 이어서 `Publish npm package` 를 실행합니다. 패키지를 시험한 뒤 npm 에 배포합니다. npm 토큰은 쓰지 않습니다.
+
+시험판은 `npx kusto release publish 1.2.3-beta.4` 로 직접 배포합니다. GitHub 의 Actions → Publish npm package → Run workflow 에서 `main` 을 고르고 버전을 적어도 같습니다.
+
+npm 에서 받을 수 있게 되면 그 버전을 쓰는 새 프로젝트를 `template` 브랜치에 올립니다. 시험판은 `template-beta` 에 올립니다. `create-kusto-app` 이 받는 브랜치이고 자동으로 만들므로 직접 고치지 마세요.
+
+중간에 실패하면 실패한 실행의 Re-run failed jobs 로 이어서 합니다. 배포는 됐는데 `template` 작업만 실패했을 때도 같습니다. 패키지를 고쳐야 한다면 고친 PR 을 병합한 뒤, 같은 버전으로 `npx kusto release publish` 를 실행합니다.
+
+병합한 뒤 배포를 한 번 더 확인하고 싶으면 `npm-publish` 환경에 Required reviewers 를 지정하세요. 승인할 때까지 배포가 기다립니다.
 
 시험판은 이렇게 확인합니다.
 
@@ -56,5 +77,4 @@ npx create-kusto-app my-app --ref template-beta
 정식 버전은 다음 순서로 냅니다.
 
 1. 시험판의 `template-beta` 로 만든 프로젝트가 동작하는지 확인합니다.
-2. 루트 `package.json` 의 버전을 올리는 PR 을 병합합니다. 이때 0.4.0 까지는 zip 업데이트가 자동으로 배포됩니다. 그 뒤로는 zip 없는 GitHub 릴리스만 생기고, 예전 업데이터가 0.4.0 을 계속 찾을 수 있도록 GitHub 의 Latest 표시는 0.4.0 에 남습니다. 직접 옮기지 마세요.
-3. 같은 버전으로 이 워크플로를 실행합니다.
+2. `npx kusto release version` 으로 버전을 올린 PR 을 병합합니다. npm 과 `template` 까지 자동으로 배포됩니다. 0.4.0 까지는 zip 업데이트도 함께 나옵니다. 그 뒤로는 GitHub 릴리스에 zip 이 없고, 예전 업데이터가 0.4.0 을 계속 찾을 수 있도록 GitHub 의 Latest 표시는 0.4.0 에 남습니다. 직접 옮기지 마세요.

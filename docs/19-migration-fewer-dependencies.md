@@ -41,9 +41,13 @@ npm uninstall nodemon
 2. `package.json` 의 `overrides` 에 추가하고 `npm install`
 
    ```json
-   "jest": { "glob": "^14.0.9" },
+   "@jest/reporters": { "glob": "^14.0.9" },
+   "jest-config": { "glob": "^14.0.9" },
+   "jest-runtime": { "glob": "^14.0.9" },
    "test-exclude": { "glob": "^14.0.9", "minimatch": "^11.0.8" }
    ```
+
+   `"jest": { "glob": ... }` 로 줄여 쓰지 마세요. npm 10 과 11 이 다르게 풀어, 한쪽에서 만든 `package-lock.json` 을 다른 쪽의 `npm ci` 가 거부합니다.
 
 3. `jest.config.ts` 를 `jest.config.js` 로 바꿉니다. jest 30 은 새 Node 에서 `.ts` 설정을 ESM 으로 읽어 `__dirname` 이 없습니다.
 

@@ -172,14 +172,13 @@ npm install @expressjs-kusto/core@latest
 
 Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier.
 
-If the project has a `src/core` folder, it uses the older zip updates:
+If the project has a `src/core` folder, [move it to the npm package](./docs/17-migration-npm-package.md):
 
 ```bash
-npx kusto update check
-npx kusto update apply
+npx @expressjs-kusto/core@latest migrate
 ```
 
-Version 0.4.0 is the last zip update. Later versions are published only to npm. To switch, see [Moving to the npm package](./docs/17-migration-npm-package.md). If you are on 0.2.12 or earlier, run the zip update and follow the migration guides below, from 0.2.9 to 0.2.13, before you switch.
+If you are on 0.2.12 or earlier, first run `npx kusto update apply`, which installs 0.4.0, the last zip update, and follow the migration guides below, from 0.2.9 to 0.2.13, before you switch.
 
 ## Documentation
 

@@ -54,3 +54,7 @@ npm uninstall nodemon
 3. `jest.config.ts` 를 `jest.config.js` 로 바꿉니다. jest 30 은 새 Node 에서 `.ts` 설정을 ESM 으로 읽어 `__dirname` 이 없습니다.
 
 `npm ls glob` 이 `invalid: "^14.0.9"` 로 실패하면 `node_modules` 가 `package.json` 보다 오래된 것입니다. `npm install` 을 다시 실행하면 됩니다.
+
+## 5. zip 업데이터 삭제
+
+`src/core` 를 GitHub 의 zip 으로 갱신하던 업데이터를 지웠습니다. npm 으로 설치한 프로젝트에는 처음부터 들어 있지 않았으므로 바뀌는 것이 없습니다. `src/core` 가 있는 프로젝트는 [npm 패키지로 옮기세요](./17-migration-npm-package.md).

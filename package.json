@@ -22,9 +22,6 @@
         "generate": "node src/core/scripts/generate.js",
         "kusto": "ts-node ./src/core/cli/kusto.ts",
         "db": "ts-node ./src/core/scripts/kusto-db-cli.ts",
-        "updater:generate": "ts-node ./src/core/updater/generate.ts",
-        "updater:check": "ts-node ./src/core/updater/compare.ts",
-        "updater:update": "ts-node ./src/core/updater/update.ts",
         "test": "jest",
         "test:watch": "jest --watch",
         "test:coverage": "jest --coverage",
@@ -44,9 +41,6 @@
         "node": ">=20.19"
     },
     "dependencies": {
-        "@types/archiver": "^7.0.0",
-        "@types/yauzl": "^2.10.3",
-        "archiver": "^7.0.1",
         "commander": "^14.0.0",
         "cookie-parser": "^1.4.6",
         "cors": "^2.8.5",
@@ -56,8 +50,7 @@
         "multer": "^2.5.0",
         "qs": "^6.15.2",
         "winston": "^3.12.0",
-        "winston-daily-rotate-file": "^5.0.0",
-        "yauzl": "^3.2.1"
+        "winston-daily-rotate-file": "^5.0.0"
     },
     "devDependencies": {
         "@apidevtools/swagger-parser": "^12.1.0",
@@ -101,9 +94,6 @@
         },
         "@prisma/config": {
             "effect": "^3.22.1"
-        },
-        "archiver-utils": {
-            "glob": "^14.0.9"
         },
         "jest-config": {
             "glob": "^14.0.9"

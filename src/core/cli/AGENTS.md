@@ -1,6 +1,6 @@
 # cli/ - Unified `kusto` CLI
 
-The single operator-facing command-line entry for the framework. `kusto.ts` mounts the existing tools (dev server, db CLI, updater, type generation, extension build hooks, dev monitor) under one `commander` tree. Exposed as the `kusto` bin (`bin/kusto.js` registers `ts-node` and requires `src/core/cli/kusto.ts`) and as `npm run kusto -- <...>`. In the npm package `@expressjs-kusto/core`, the compiled `cli/kusto.js` is the bin itself and runs without `ts-node`.
+The single operator-facing command-line entry for the framework. `kusto.ts` mounts the existing tools (dev server, db CLI, type generation, extension build hooks, dev monitor) under one `commander` tree. Exposed as the `kusto` bin (`bin/kusto.js` registers `ts-node` and requires `src/core/cli/kusto.ts`) and as `npm run kusto -- <...>`. In the npm package `@expressjs-kusto/core`, the compiled `cli/kusto.js` is the bin itself and runs without `ts-node`.
 
 Because it is operator-facing terminal output, it is **exempt** from the runtime log conventions: `console.*`, emoji and Korean are allowed here (do not normalize them).
 
@@ -10,7 +10,6 @@ Because it is operator-facing terminal output, it is **exempt** from the runtime
 cli/
 ├── kusto.ts            # commander root: dev / db / update / monitor (top) / generate / extensions / release
 ├── migrate.ts          # `kusto migrate`: src/core project -> npm package (registered only in the npm package)
-├── zipUpdate.ts        # `kusto update` for projects that keep the core in src/core (not in the npm package)
 ├── dev/                # `kusto dev`: development server with restart on change (Node built-ins only)
 │   ├── runDev.ts       # steps, debounce, signals
 │   ├── sourceWatcher.ts # which files count, watching on each OS
@@ -29,12 +28,12 @@ cli/
 - **Commands**:
   - `kusto dev [--serve]` — `runDev` (`./dev/runDev`, lazy).
   - `kusto db <...>` — mounts the `program` exported by `@core/scripts/kusto-db-cli` (renamed `db`).
-  - `kusto update check | apply [--dry-run] [-y|--yes] [--package <zip>] [--keep-backup] | build` — from `./zipUpdate`, required only when the core is in `src/core`. In the npm package `kusto update` changes nothing, prints the `npm install` command and exits 1.
+  - `kusto update` — changes nothing, prints the command that updates the framework and exits 1: `npm install` in the npm package, `migrate` with the core in `src/core`.
   - `kusto migrate [--apply] [--core <spec>]` — `runMigrate` (`./migrate`, lazy); only in the npm package.
   - `kusto monitor` (alias `top`) `[--url] [--host] [--port] [--interval]` — loads the `.env` files like the server (`loadEnvFiles`), then `runMonitor` (`./monitor/monitorTui`). Port: `--port`, then an exported `PORT`, then `PORT` from `.env`, then 3000.
   - `kusto generate [--build]` — spawns `node src/core/scripts/generate.js` (child process, inherits stdio, exits with its status).
   - `kusto extensions build [--production]` — lazily requires `@lib/extensions/loadExtensions` + `extensionRegistry` and runs every extension's `onBuild` hook. In the npm package it first registers the project's aliases and `ts-node` in transpile-only mode, because activation files are TypeScript and their `declare module '@lib/...'` cannot be resolved without the core's types in the program.
-  - `kusto release <...>` — mounted from `packages/release/command.js` when that file exists, which is only in the framework repository. Neither the zip update nor the npm package contains `packages/`. See `packages/release/AGENTS.md`.
+  - `kusto release <...>` — mounted from `packages/release/command.js` when that file exists, which is only in the framework repository. The npm package does not contain `packages/`. See `packages/release/AGENTS.md`.
 - **Exports**: none (side-effecting entry module).
 
 ### migrate.ts
@@ -42,10 +41,6 @@ cli/
 - **Never loses user work**: refuses to start with uncommitted, untracked-by-git or hidden (skip-worktree) project files, Express 4, a workspace package, or `src/core` files whose content was never released (`migration.json`, written by `packages/core/build.js` from the git history; CRLF checkouts match too). Deletes only unmodified framework files: `src/core`, `bin/kusto.js`, `tsconfig.core-strict.json` and the framework's own `tests/**/*.test.ts`. Ignored files are deleted only when they are regenerated (`tmp/`, `generated-*`); others, such as backups of the old updater, stay and are listed. The package is installed and checked first, so a failed install leaves the core alone.
 - `src/index.ts` and `webpack.config.js` are replaced only when unmodified; when modified or missing, the lines to carry over are printed, the build is skipped and the exit code is 1. Then `build` and `typecheck` run.
 - **Exports**: `runMigrate(root, coreDir, options)` (returns the exit code), `rewriteTsconfig`, `rewritePackageJson`, `packageSpec` (a bare version or tag means the core, not an npm package of that name), `blobIds`, types `MigrationData`, `MigrateOptions`.
-
-### zipUpdate.ts
-- **Responsibility**: the `update` command tree over `runUpdateCheck` (`@core/updater/compare`), `runUpdate` (`@core/updater/update`) and `generateAndCompress` (`@core/updater/generate`). `check` and `apply` end with a notice about `kusto migrate` (zip updates end with 0.4.0). Left out of the npm package together with the updater, so `kusto.ts` must not import it statically.
-- **Exports**: `updateCommand`.
 
 ### dev/runDev.ts
 - **Responsibility**: `kusto dev`. Runs `kusto db generate --all`, `generate.js` and `ts-node src/index.ts` (`--serve`: `generate.js --build` and `dist/server.js`), each as a direct `node` child without a shell or npm, and repeats all of them 1 second after the last change. Always sets `NODE_ENV=development`. Must not load `.env` in its own process: the children would see those values as shell values and ignore later edits of the file. SIGINT/SIGTERM/SIGHUP stop everything and exit 0; a second signal does not wait. `rs` + Enter restarts (terminal only). When a step or the server ends, it waits for the next change.
@@ -73,5 +68,5 @@ cli/
 
 ## Dependency direction
 
-- **Outbound**: `cli` is a top-level operator entry like `bootstrap`; it depends on `@core/scripts/kusto-db-cli`, `@core/updater/*` (only through `zipUpdate.ts`), `@lib/extensions/*` (lazy), `@lib/devtools/monitor/monitorTypes` (types + path constant only — the `MonitorSnapshot` contract shared with the server), `@lib/config/envFiles`, `@ext/moduleAliases`, `@ext/projectRoot`, `@ext/winston` (passed to extension build hooks), `commander`.
+- **Outbound**: `cli` is a top-level operator entry like `bootstrap`; it depends on `@core/scripts/kusto-db-cli`, `@lib/extensions/*` (lazy), `@lib/devtools/monitor/monitorTypes` (types + path constant only — the `MonitorSnapshot` contract shared with the server), `@lib/config/envFiles`, `@ext/moduleAliases`, `@ext/projectRoot`, `@ext/winston` (passed to extension build hooks), `commander`.
 - **Inbound**: only `bin/kusto.js`, the `kusto` npm script and the npm package's `bin`. No runtime module (`bootstrap`, `lib/*`) imports `cli` — it is not part of the server bundle.

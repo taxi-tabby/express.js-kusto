@@ -81,7 +81,7 @@ registerProject({
 /**
  * 예전 위치의 생성 타입 파일을 계약 모듈로 잇는다.
  *
- * `kusto update` 는 이 세 파일을 쓰지도 지우지도 않는다. 그대로 두면 지운 DB·모듈을 계속 import 해
+ * zip 업데이트(0.4.0 까지)는 이 세 파일을 쓰지도 지우지도 않았다. 그대로 두면 지운 DB·모듈을 계속 import 해
  * 타입 검사가 깨지고, 지우면 그 경로를 import 하는 앱 코드가 깨진다.
  */
 function replaceLegacyTypeFiles() {

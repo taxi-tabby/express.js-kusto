@@ -55,14 +55,14 @@ function runProcess(
 }
 
 describe('kusto CLI (src/core)', () => {
-    it('kusto update 는 zip 업데이터의 명령을 보여 준다', async () => {
-        const { stdout, exitCode } = await runProcess(
+    it('kusto update 는 파일을 바꾸지 않고 npm 패키지로 옮기는 명령을 알려 준다', async () => {
+        const { stderr, exitCode } = await runProcess(
             'node',
-            ['bin/kusto.js', 'update', 'apply', '--help'],
+            ['bin/kusto.js', 'update', 'apply', '--yes'],
             { timeout: 60000 },
         );
-        expect(exitCode).toBe(0);
-        expect(stdout).toContain('--dry-run');
+        expect(exitCode).toBe(1);
+        expect(stderr).toContain('npx @expressjs-kusto/core@latest migrate');
     }, 90000);
 });
 

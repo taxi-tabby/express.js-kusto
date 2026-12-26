@@ -1,12 +1,12 @@
 # core/ - Framework Internals
 
-All internal implementation of the express.js-kusto framework. Covers bootstrap (lifecycle), HTTP request handling/validation/serialization/errors, multi-DB and DI, the CRUD engine, dev tools, and CLI/scripts/updater.
+All internal implementation of the express.js-kusto framework. Covers bootstrap (lifecycle), HTTP request handling/validation/serialization/errors, multi-DB and DI, the CRUD engine, dev tools, and CLI/scripts.
 
 ## ⛔ Do-Not-Modify Principle (most important)
 
 **`src/core/` is, by default, not a space for LLMs or developers to edit directly — strictly and absolutely prohibited.**
 
-- In any **project that consumes (installs) this framework**, `src/core/` is framework internals. Do not edit it directly. Changes arrive only through `kusto update` (the framework self-update). Editing it directly means it gets overwritten or conflicts on the next update.
+- In any **project that consumes (installs) this framework**, `src/core/` is framework internals. Do not edit it directly. Updates come from the npm package `@expressjs-kusto/core`; a project that still has `src/core` moves to it with `kusto migrate`, which refuses edited core files.
 - **Exception — this very repo**: this repository is the source repo that *implements the framework itself*, so `src/core/` is edited directly here. However, the following discipline must be observed.
   1. Read the `AGENTS.md` of the relevant folder (and its parent tiers) before editing.
   2. Do not violate the tier dependency direction (below) — no back-references.
@@ -25,7 +25,6 @@ core/
 ├── external/       # 3rd-party wrappers (leaf, zero intra-core imports): winston, util, moduleAliases, nodeRequire — AGENTS.md
 ├── cli/            # unified `kusto` CLI (commander) over db/update/generate/monitor/extensions — AGENTS.md
 ├── scripts/        # standalone build/codegen/DB CLI tooling (operator-facing) — AGENTS.md
-├── updater/        # framework self-update (excluded from its own deploy map) — AGENTS.md
 └── lib/
     ├── http/       # request-handling tier (routing/validation/serialization/errors) — AGENTS.md
     ├── data/       # persistence tier (database/di) — AGENTS.md

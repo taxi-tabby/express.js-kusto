@@ -24,15 +24,12 @@ import { loadEnvFiles } from '@lib/config/envFiles';
 /**
  * 통합 프로젝트 CLI — `kusto`.
  *
- * 흩어져 있던 진입점(db CLI, updater 스크립트, 타입 generate)을 하나의 commander 트리로
- * 묶는다. 기존 npm 스크립트(db / updater:* / generate)도 그대로 동작한다.
+ * 흩어져 있던 진입점(db CLI, 타입 generate)을 하나의 commander 트리로
+ * 묶는다. 기존 npm 스크립트(db / generate)도 그대로 동작한다.
  *
  *   kusto dev [--serve]            개발 서버(파일이 바뀌면 다시 시작)
  *   kusto db <...>                 데이터베이스/Prisma 관리 (기존 kusto-db CLI)
- *   kusto update check             업데이트 확인
- *   kusto update apply [opts]      최신 업데이트 다운로드·적용
- *   kusto update build             릴리스 업데이트 패키지 생성(메인테이너)
- *                                  (npm 패키지로 설치했으면 셋 다 `npm install` 을 안내하고 끝난다)
+ *   kusto update                 업데이트하는 명령 안내(파일은 바꾸지 않는다)
  *   kusto generate [--build]       프레임워크 타입 생성(db/injectable/repository)
  *   kusto release <...>            프레임워크의 버전·산출물·배포 (프레임워크 저장소에만 있다)
  */
@@ -74,21 +71,21 @@ kusto.addCommand(dbProgram);
 
 // ── update: 프레임워크 자체 업데이트 ─────────────────────────────────────────
 /** npm 이 파일을 관리하므로 고치지 않고 명령만 알려 준다. 갱신된 것이 없으니 종료 코드는 1 이다. */
-function packageUpdateCommand(): Command {
-    return new Command('update')
-        .description('Show how to update the framework (installed from npm)')
-        .argument('[args...]')
-        .allowUnknownOption()
-        .action(() => {
-            console.error(
-                `${manifest.name} ${manifest.version} is installed from npm. Nothing was changed. To update:\n\n` +
-                    `  npm install ${manifest.name}@latest\n`,
-            );
-            process.exitCode = 1;
-        });
-}
-
-kusto.addCommand(IS_PACKAGE ? packageUpdateCommand() : require('./zipUpdate').updateCommand);
+kusto
+    .command('update')
+    .description('Show how to update the framework')
+    .argument('[args...]')
+    .allowUnknownOption()
+    .action(() => {
+        console.error(
+            IS_PACKAGE
+                ? `${manifest.name} ${manifest.version} is installed from npm. Nothing was changed. To update:\n\n` +
+                      `  npm install ${manifest.name}@latest\n`
+                : 'Zip updates ended with 0.4.0. Nothing was changed. Preview the move to the npm package with:\n\n' +
+                      '  npx @expressjs-kusto/core@latest migrate\n',
+        );
+        process.exitCode = 1;
+    });
 
 // ── migrate: `src/core` 방식의 프로젝트를 npm 패키지로 전환 (패키지에만 있다) ──────
 if (IS_PACKAGE) {

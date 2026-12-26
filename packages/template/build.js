@@ -128,8 +128,6 @@ function manifest(root, core, rewritePackageJson) {
     const pick = (ranges) =>
         Object.fromEntries(Object.entries(ranges).filter(([name]) => DEPENDENCIES.has(name)));
 
-    // zip 업데이터의 하위 패키지. 새 프로젝트에는 업데이터가 없다.
-    const { 'archiver-utils': _updater, ...overrides } = root.overrides;
     const pkg = {
         name: 'kusto-app',
         version: '0.1.0',
@@ -142,7 +140,7 @@ function manifest(root, core, rewritePackageJson) {
             ...pick(root.dependencies),
         },
         devDependencies: pick(root.devDependencies),
-        overrides,
+        overrides: root.overrides,
         _moduleAliases: { ...root._moduleAliases },
     };
     const broken = rewritePackageJson(pkg, core.name);

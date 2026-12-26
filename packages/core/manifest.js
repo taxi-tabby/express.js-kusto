@@ -1,8 +1,5 @@
 /** 배포 패키지의 구성. 버전 범위는 루트 `package.json` 에서 가져온다. */
 
-/** 패키지에 넣지 않는 `src/core` 의 파일. 모두 zip 업데이트 전용이다. */
-const UNPACKAGED = ['updater', 'cli/zipUpdate.ts'];
-
 const DEPENDENCIES = [
     // 공개 타입이 쓴다.
     '@types/express',
@@ -70,4 +67,4 @@ const PUBLIC_PATHS = [
     'lib/types/express-extensions',
 ];
 
-module.exports = { DEPENDENCIES, EXTRA_RANGES, OPTIONAL_PEERS, PEERS, PUBLIC_PATHS, UNPACKAGED };
+module.exports = { DEPENDENCIES, EXTRA_RANGES, OPTIONAL_PEERS, PEERS, PUBLIC_PATHS };

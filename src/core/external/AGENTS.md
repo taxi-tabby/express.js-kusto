@@ -54,7 +54,7 @@ Main exports:
 - `resolveProjectRoot(coreDir)`: the project root for a core folder. Two levels above `src/core`; the cwd when `coreDir` has its own `package.json` (installed as the npm package).
 - `isInstalledPackage(coreDir)`: whether that `package.json` exists.
 - `findDependentProject(packageName, from)`: the first folder from `from` upward whose `package.json` lists the package in `dependencies` or `devDependencies`, or `undefined`. Other `package.json` files on the way (Prisma writes one into each generated client) are skipped.
-- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`, `core/updater/*`) compute the root from their own location and call it before any `@...` import. In the npm package the two CLI files skip this, because the imports there are already relative.
+- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`) compute the root from their own location and call it before any `@...` import. In the npm package the two CLI files skip this, because the imports there are already relative.
 
 ## Import rules / layering
 

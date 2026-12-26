@@ -30,8 +30,7 @@ npm run generate         # Generate types for injectable/repository/db
 # Unified CLI (kusto) — single commander entry over db / update / generate
 #   src/core/cli/kusto.ts, also exposed as the `kusto` bin (npx kusto ...)
 npm run kusto -- db list                  # = npm run db -- list
-npm run kusto -- update check             # check for framework updates
-npm run kusto -- update apply --dry-run   # preview an update (no writes)
+npm run kusto -- update                   # print the update command (npm install / migrate); changes nothing
 npm run kusto -- generate                 # generate framework types
 npx kusto dev                             # = npm run dev; --serve runs dist/server.js (= npm run dev:serve)
 npx kusto release --help                  # maintainers: status / version / build / test / publish (this repo only)
@@ -44,11 +43,6 @@ npm run db -- studio -d dbname            # Open Prisma Studio
 npm run db -- seed -d dbname              # Seed data
 npm run db -- validate -d dbname          # Validate schema
 npm run db -- debug                       # System info
-
-# Framework self-update (src/core/updater/, uses archiver/yauzl) — also `kusto update <...>`
-npm run updater:check    # Check for new versions  (= kusto update check)
-npm run updater:update   # Apply update; supports -- --dry-run / --yes / --package <zip>
-npm run updater:generate # Build a release update package  (= kusto update build)
 ```
 
 Tests run with Jest: `npm test` (all), `npm run test:ci` (CI mode with coverage), `npm run test:unit` / `test:integration` / `test:cli`, `npm run test:watch`. Static checks: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run typecheck:core-strict`.
@@ -57,7 +51,7 @@ Tests run with Jest: `npm test` (all), `npm run test:ci` (CI mode with coverage)
 
 ### Two-Zone Design
 
-- **`src/core/`** — Framework internals. **In any project that consumes this framework, `src/core/` is STRICTLY OFF-LIMITS — never edit it directly; updates arrive only via `kusto update`.** This repository is the *sole* exception: it *implements* the framework, so `src/core/` is edited here — but only with full discipline (read the folder's `AGENTS.md` first, respect the one-way tier dependency direction, and keep `AGENTS.md` in sync). See **`src/core/AGENTS.md`**.
+- **`src/core/`** — Framework internals. **In any project that consumes this framework, `src/core/` is STRICTLY OFF-LIMITS — never edit it directly; updates arrive only as the npm package `@expressjs-kusto/core`.** This repository is the *sole* exception: it *implements* the framework, so `src/core/` is edited here — but only with full discipline (read the folder's `AGENTS.md` first, respect the one-way tier dependency direction, and keep `AGENTS.md` in sync). See **`src/core/AGENTS.md`**.
 - **`src/app/`** — Developer workspace where all application code lives.
 
 ### AGENTS.md — mandatory to read AND to keep in sync
@@ -80,7 +74,6 @@ src/core/
 ├── external/             # 3rd-party wrappers (leaf, zero intra-core imports): winston, util
 ├── cli/                  # unified `kusto` CLI (commander) over db/update/generate
 ├── scripts/              # standalone build/codegen CLI tooling (operator-facing)
-├── updater/              # framework self-update (excluded from its own deploy map)
 └── lib/
     ├── http/             # request-handling tier
     │   ├── routing/      # expressRouter, loadRoutes_V6_Clean, middlewareHelpers, proxyMiddleware
@@ -276,7 +269,7 @@ When `NODE_ENV=development`, `Core.setupMonitor()` registers a request-metrics m
 **Single source of truth: `tsconfig.json` `compilerOptions.paths`.** Everything else derives from it so they can't drift:
 - **jest** (`jest.config.js`): `moduleNameMapper` is generated via `pathsToModuleNameMapper(tsconfig.paths)`.
 - **webpack** (`webpack.config.js`): `resolve.alias` is built from tsconfig paths by `buildAliasesFromTsconfig()`.
-- **runtime** (`package.json` `_moduleAliases`): the only hand-maintained copy — kept in lockstep by the guard test `tests/unit/config/alias-consistency.test.ts`. The entrypoints `src/index.ts`, `src/core/scripts/kusto-db-cli.ts`, `src/core/cli/kusto.ts`, and `src/core/updater/{generate,compare,update}.ts` register it via `registerModuleAliases(projectRoot)` (`src/core/external/moduleAliases.ts`), which reads them from the given root, so aliases resolve from the project's own `package.json` regardless of cwd or hoisted `node_modules` (workspace/monorepo). Each entrypoint computes the root from its own location (`path.resolve(__dirname, '..')` for `src/index.ts`/`dist/server.js`; `PROJECT_ROOT` for the updater).
+- **runtime** (`package.json` `_moduleAliases`): the only hand-maintained copy — kept in lockstep by the guard test `tests/unit/config/alias-consistency.test.ts`. The entrypoints `src/index.ts`, `src/core/scripts/kusto-db-cli.ts`, and `src/core/cli/kusto.ts` register it via `registerModuleAliases(projectRoot)` (`src/core/external/moduleAliases.ts`), which reads them from the given root, so aliases resolve from the project's own `package.json` regardless of cwd or hoisted `node_modules` (workspace/monorepo). Each entrypoint computes the root from its own location (`path.resolve(__dirname, '..')` for `src/index.ts`/`dist/server.js`).
 
 **To add an alias:** add it to `tsconfig.json` paths **and** `package.json` `_moduleAliases` (jest/webpack pick it up automatically; the guard test enforces the pair). Use `@lib/...` (not `@core/lib/...`) — `@lib` is the canonical spelling for `src/core/lib`.
 
@@ -320,10 +313,10 @@ Applies to all `log.*` calls under `src/core/` and `src/app/`:
 - **No emoji in messages.** The logger (`@ext/winston`) auto-prepends a per-level emoji in dev (Error→❌, Warn→⚠️, Info→💡, …); a second emoji inside the message just duplicates it (and leaks into prod JSON). Don't restate the level in text either (no leading `Warning:`/`Error:`).
 - **No `console.*` in runtime code.** Use `log.*` (`import { log } from '@ext/winston'`). Map: `console.log/info`→`log.Info`, `warn`→`log.Warn`, `error`→`log.Error`, `debug`→`log.Debug`.
 - **Right level / right volume.** Reserve `Info` for concise lifecycle summaries; per-item loop traces and routine intermediate steps belong at `Debug`/`Silly`. Avoid duplicate logs for one event.
-- **Exempt:** standalone CLI/build tooling (`src/core/scripts/*`, `src/core/cli/*`, `src/core/updater/*`) may keep `console.*`, emoji, and Korean — it is operator-facing terminal output, not application logging. Do not normalize it. The `LOG_SETTINGS` emoji/color map in `src/core/external/winston.ts` is logger config, not a message — leave it.
+- **Exempt:** standalone CLI/build tooling (`src/core/scripts/*`, `src/core/cli/*`) may keep `console.*`, emoji, and Korean — it is operator-facing terminal output, not application logging. Do not normalize it. The `LOG_SETTINGS` emoji/color map in `src/core/external/winston.ts` is logger config, not a message — leave it.
 
 ## Build & Deployment
 
-Webpack bundles to `dist/server.js`. CopyWebpackPlugin copies `src/app/views/`, `public/`, Prisma clients and schemas to dist. Run with `npm run serve` after build.
+Webpack bundles to `dist/server.js`. `webpack.config.js` (`copyAssets`) copies `src/app/views/`, `public/`, Prisma clients and schemas to dist. Run with `npm run serve` after build.
 
-`src/core/updater/` contains framework self-update tooling (build release archives, compare versions, apply updates with backup/rollback, SHA-256 file maps, zip-slip-safe extraction). Uses `archiver` and `yauzl`. It is excluded from its own deployment map (no self-overwrite) and is not bundled into `dist` (not reachable from the `src/index.ts` entry). The unified `kusto` CLI (`src/core/cli/kusto.ts`, exposed as the `kusto` bin) wraps it as `kusto update <...>`. See `docs/07-update-system.md` and `src/core/updater/AGENTS.md`.
+The framework is distributed as the npm package `@expressjs-kusto/core`; projects update with `npm install`. The zip self-updater ended with 0.4.0 and was removed. Older projects use their own copy of it, which looks for the zip in the GitHub release marked "latest", so that mark must stay on 0.4.0 (`auto-release.yml` passes `--latest=false`). See `docs/07-update-system.md`.

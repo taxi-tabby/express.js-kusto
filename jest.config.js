@@ -25,7 +25,6 @@ module.exports = {
         '/src/core/scripts/generate.*\\.js$',
         '/src/core/scripts/clean-tmp\\.js$',
         '/src/app/',
-        '/src/core/updater/',
         '/tests/_setup/',
         '/tests/_fixtures/',
         '/node_modules/.prisma/',

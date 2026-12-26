@@ -1,7 +1,7 @@
 /**
  * `kusto release` — 이 저장소의 버전, 산출물, 배포를 다루는 명령.
  *
- * `src/core/cli/kusto.ts` 가 이 파일이 있을 때만 싣는다. `packages/` 는 zip 업데이트에도 npm 패키지에도 들어가지
+ * `src/core/cli/kusto.ts` 가 이 파일이 있을 때만 싣는다. `packages/` 는 npm 패키지에 들어가지
  * 않으므로 프레임워크를 쓰는 프로젝트에는 이 명령이 없다.
  */
 const { spawnSync } = require('child_process');
@@ -14,7 +14,7 @@ const OUT = path.join(ROOT, '.kusto/release');
 const NAME = '@expressjs-kusto/core';
 const REPOSITORY = 'taxi-tabby/express.js-kusto';
 const WORKFLOW = 'npm-publish.yml';
-const TARGETS = ['package', 'template', 'zip'];
+const TARGETS = ['package', 'template'];
 const TESTS = ['package', 'template', 'migrate'];
 const MANAGERS = ['npm', 'pnpm', 'yarn'];
 const STABLE = /^\d+\.\d+\.\d+$/;
@@ -74,10 +74,8 @@ async function build(names, version = currentVersion()) {
     const packageDir = path.join(OUT, 'package');
     const made = [];
 
-    // 템플릿은 빌드한 패키지로 만든다.
-    if (targets.includes('package') || targets.includes('template')) {
-        buildPackage(packageDir, version);
-    }
+    // 템플릿도 빌드한 패키지로 만든다.
+    buildPackage(packageDir, version);
     if (targets.includes('package')) {
         removeOld(/^expressjs-kusto-core-.*\.tgz$/);
         const destination = ['--pack-destination', '.kusto/release'];
@@ -89,12 +87,6 @@ async function build(names, version = currentVersion()) {
         fs.rmSync(templateDir, { recursive: true, force: true });
         require('../template/build').build(templateDir, packageDir);
         made.push('template/');
-    }
-    if (targets.includes('zip')) {
-        if (!STABLE.test(version)) throw new Error('The zip update has no beta versions');
-        removeOld(/^update-package-.*\.zip$/);
-        const { generateAndCompress } = require('../../src/core/updater/generate');
-        made.push(path.basename(await generateAndCompress(OUT)));
     }
     console.log(`\nCreated in ${OUT}:\n${made.map((file) => `  ${file}`).join('\n')}`);
 }
@@ -199,7 +191,7 @@ function releaseCommand(Command) {
         .command('build')
         .description('Build into .kusto/release without publishing')
         .argument('[targets...]', `${TARGETS.join(', ')} (default: all)`)
-        .option('--as <version>', 'Build a beta, such as 1.2.3-beta.4 (not for zip)')
+        .option('--as <version>', 'Build a beta, such as 1.2.3-beta.4')
         .action((targets, options) => build(targets, options.as));
     release
         .command('test')

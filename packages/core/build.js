@@ -12,14 +12,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { builtinModules } = require('module');
 const ts = require('typescript');
-const {
-    DEPENDENCIES,
-    EXTRA_RANGES,
-    PEERS,
-    OPTIONAL_PEERS,
-    PUBLIC_PATHS,
-    UNPACKAGED,
-} = require('./manifest');
+const { DEPENDENCIES, EXTRA_RANGES, PEERS, OPTIONAL_PEERS, PUBLIC_PATHS } = require('./manifest');
 
 const NAME = '@expressjs-kusto/core';
 const ROOT = path.resolve(__dirname, '../..');
@@ -49,8 +42,8 @@ function build(outDir, version = rootPackage.version) {
 }
 
 /**
- * 시험판(`0.3.0-beta.1`)은 zip 배포와 따로 낼 수 있다. 루트 버전을 바꾸면 zip 도 배포되기 때문이다.
- * 정식 버전은 zip 과 같아야 한다.
+ * 시험판(`0.3.0-beta.1`)은 루트 버전과 따로 낼 수 있다. 루트 버전을 바꾸면 정식 버전이 배포되기 때문이다.
+ * 정식 버전은 루트 버전과 같아야 한다.
  */
 function checkVersion(version) {
     if (!/^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(version)) {
@@ -85,20 +78,11 @@ function compile(outDir) {
                 noEmitOnError: true,
             },
             include: ['src/core/**/*.ts'],
-            exclude: UNPACKAGED.map((entry) => `src/core/${entry}`),
         },
         ts.sys,
         ROOT,
     );
     const program = ts.createProgram(parsed.fileNames, parsed.options);
-    // 뺀 파일을 다른 파일이 import 하면 컴파일에 다시 딸려 온다.
-    const leaked = program
-        .getSourceFiles()
-        .map((source) => path.relative(CORE, source.fileName).replace(/\\/g, '/'))
-        .filter((file) =>
-            UNPACKAGED.some((entry) => file === entry || file.startsWith(`${entry}/`)),
-        );
-    if (leaked.length) throw new Error(`Packaged files import unpackaged ones: ${leaked}`);
 
     const written = [];
     const result = program.emit(undefined, (file, text) => {

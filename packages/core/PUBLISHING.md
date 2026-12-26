@@ -1,6 +1,6 @@
 # `@expressjs-kusto/core` 배포
 
-시험판은 `1.2.3-beta.4` 형식으로 `beta` 태그에, 정식 버전은 `latest` 태그에 올립니다. 정식 버전은 루트 `package.json` 의 버전과 같아야 합니다. 시험판을 내려고 루트 버전을 바꾸지 마세요. zip 업데이트까지 배포됩니다.
+시험판은 `1.2.3-beta.4` 형식으로 `beta` 태그에, 정식 버전은 `latest` 태그에 올립니다. 정식 버전은 루트 `package.json` 의 버전과 같아야 합니다. 시험판을 내려고 루트 버전을 바꾸지 마세요. 정식 버전이 배포됩니다.
 
 npm 에 올린 버전 번호는 지워도 다시 쓸 수 없습니다.
 
@@ -12,7 +12,7 @@ npm 에 올린 버전 번호는 지워도 다시 쓸 수 없습니다.
 |---|---|
 | `npx kusto release status` | `package.json`, GitHub, npm, 템플릿의 버전을 보여 줍니다. |
 | `npx kusto release version patch` | 다음 버전으로 올립니다. `minor`, `major`, `1.2.3` 도 됩니다. 커밋은 하지 않습니다. |
-| `npx kusto release build` | npm 패키지, 새 프로젝트 템플릿, zip 을 `.kusto/release` 에 만듭니다. 하나만 만들려면 `package`, `template`, `zip` 을 붙입니다. |
+| `npx kusto release build` | npm 패키지와 새 프로젝트 템플릿을 `.kusto/release` 에 만듭니다. 하나만 만들려면 `package` 나 `template` 을 붙입니다. |
 | `npx kusto release test` | 만든 것을 새 프로젝트에 설치해 써 봅니다. CI 와 같은 시험이고 몇 분 걸립니다. |
 | `npx kusto release publish 1.2.3-beta.4` | npm 배포 워크플로를 `main` 에서 실행합니다. 시험판을 내거나 정식 버전을 다시 시도할 때 씁니다. GitHub CLI(`gh`)가 필요합니다. |
 
@@ -77,4 +77,4 @@ npx create-kusto-app my-app --ref template-beta
 정식 버전은 다음 순서로 냅니다.
 
 1. 시험판의 `template-beta` 로 만든 프로젝트가 동작하는지 확인합니다.
-2. `npx kusto release version` 으로 버전을 올린 PR 을 병합합니다. npm 과 `template` 까지 자동으로 배포됩니다. 0.4.0 까지는 zip 업데이트도 함께 나옵니다. 그 뒤로는 GitHub 릴리스에 zip 이 없고, 예전 업데이터가 0.4.0 을 계속 찾을 수 있도록 GitHub 의 Latest 표시는 0.4.0 에 남습니다. 직접 옮기지 마세요.
+2. `npx kusto release version` 으로 버전을 올린 PR 을 병합합니다. npm 과 `template` 까지 자동으로 배포됩니다. GitHub 릴리스에는 zip 이 없습니다. 예전 프로젝트의 업데이터가 마지막 zip 인 0.4.0 을 계속 찾을 수 있도록 GitHub 의 Latest 표시는 0.4.0 에 남습니다. 직접 옮기지 마세요.

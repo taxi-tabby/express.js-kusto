@@ -1,8 +1,5 @@
 const path = require('path');
 const webpack = require('webpack');
-const CopyWebpackPlugin = require('copy-webpack-plugin');
-const nodeExternals = require('webpack-node-externals');
-const { config } = require('dotenv');
 const fs = require('fs');
 
 // 단일 소스: tsconfig.json 의 compilerOptions.paths 에서 webpack resolve.alias 를 파생한다.
@@ -19,33 +16,63 @@ function buildAliasesFromTsconfig() {
     return alias;
 }
 
-// 환경 변수 로딩 함수
-function loadEnvironmentVariables() {
-    // 기본 .env 파일 로드
-    const defaultEnvPath = path.resolve(__dirname, '.env');
-    if (fs.existsSync(defaultEnvPath)) {
-        config({ path: defaultEnvPath });
-    }
+// 번들 밖에서 읽는 파일을 dist 로 복사한다. DB 가 없는 서비스에는 src/app/db 가 없다.
+function copyAssets(root, outDir) {
+    const copy = (from, to, isWanted = () => true) => {
+        const source = path.resolve(root, from);
+        for (const entry of fs.readdirSync(source, { recursive: true, withFileTypes: true })) {
+            const file = path.join(entry.parentPath, entry.name);
+            const name = path.relative(source, file);
+            if (!entry.isFile() || !isWanted(name.split(path.sep))) continue;
+            const target = path.join(outDir, to, name);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.copyFileSync(file, target);
+        }
+    };
+    copy('src/app/views', 'views');
+    copy('public', 'public');
+    if (!fs.existsSync(path.resolve(root, 'src/app/db'))) return;
+    // Prisma 클라이언트와 스키마
+    copy('src/app/db', 'src/app/db', (parts) => {
+        if (parts.includes('node_modules')) return false;
+        return parts.at(-1) === 'schema.prisma' || parts.slice(0, -1).includes('client');
+    });
+}
 
-    // NODE_ENV 기반 환경별 파일 로드
-    const nodeEnv = process.env.NODE_ENV || 'development';
-    let envSpecificPath = null;
+// node_modules 최상위의 패키지는 번들에 넣지 않고 실행할 때 싣는다. 최상위에 없는 것(pnpm 의 하위 의존성)은
+// 번들에서 찾을 수 없으므로 넣는다. npm 으로 설치한 코어도 넣는다. 밖에 두면 아래 DefinePlugin 의 값이
+// 닿지 않아 운영에서도 개발용 경로(.ts 파일 탐색)로 실행된다.
+function installedPackages() {
+    const root = path.resolve(__dirname, 'node_modules');
+    if (!fs.existsSync(root)) return new Set();
+    const names = fs
+        .readdirSync(root)
+        .flatMap((name) =>
+            name.startsWith('@')
+                ? fs.readdirSync(path.join(root, name)).map((child) => `${name}/${child}`)
+                : [name],
+        );
+    return new Set(names.filter((name) => name !== '@expressjs-kusto/core'));
+}
 
-    if (nodeEnv === 'development') {
-        envSpecificPath = path.resolve(__dirname, '.env.dev');
-    } else if (nodeEnv === 'production') {
-        envSpecificPath = path.resolve(__dirname, '.env.prod');
-    }
-    if (envSpecificPath && fs.existsSync(envSpecificPath)) {
-        config({ path: envSpecificPath, override: true });
-    }
+function externalPackages() {
+    const installed = installedPackages();
+    return ({ request }, callback) => {
+        const name = request
+            .split('/')
+            .slice(0, request.startsWith('@') ? 2 : 1)
+            .join('/');
+        if (installed.has(name)) callback(null, `commonjs ${request}`);
+        else callback();
+    };
 }
 
 // 빌드 시 번들에 정적으로 주입할 환경 변수 allowlist.
 // 주의: 시크릿(DB URL, API 키 등)은 절대 여기에 추가하지 말 것 —
-// 런타임에 EnvironmentLoader(dotenv)가 .env 에서 읽으므로 번들에 박을 필요가 없다.
+// 런타임에 EnvironmentLoader 가 .env 에서 읽으므로 번들에 박을 필요가 없다.
 // process.env 전체를 DefinePlugin 에 넣으면 빌드 셸의 모든 시크릿이
 // dist/server.js 에 평문으로 박히는 유출 사고가 발생한다.
+// 값은 빌드하는 셸의 환경 변수에서만 온다(.env 파일은 읽지 않는다).
 const BUILD_TIME_ENV_ALLOWLIST = [];
 
 function getEnvironmentVariables() {
@@ -61,12 +88,6 @@ function getEnvironmentVariables() {
 module.exports = (env, argv) => {
     const mode = argv.mode || 'production';
     const _isProduction = mode === 'production';
-
-    // 빌드 타임에 번들로 주입할 allowlist 키가 있을 때만 .env 를 로드한다.
-    // (allowlist 가 비어 있으면 번들에 박을 env 가 없으므로 dotenv 로딩 자체가 불필요)
-    if (BUILD_TIME_ENV_ALLOWLIST.length) {
-        loadEnvironmentVariables();
-    }
 
     // 동적으로 환경 변수 생성 (allowlist 비어 있으면 {})
     const envVariables = getEnvironmentVariables();
@@ -111,49 +132,17 @@ module.exports = (env, argv) => {
                 'process.env.WEBPACK_BUILD': JSON.stringify('true'),
                 ...envVariables,
             }),
-            new CopyWebpackPlugin({
-                patterns: [
-                    // view 파일들 복사
-                    {
-                        from: 'src/app/views',
-                        to: 'views',
-                    },
-                    {
-                        from: 'public',
-                        to: 'public',
-                    },
-
-                    // Prisma 클라이언트 파일들 복사 — DB 없는 서비스에는 복사할 파일이 없다
-                    {
-                        from: 'src/app/db/**/client/**',
-                        noErrorOnMissing: true,
-                        to: ({ context, absoluteFilename }) => {
-                            const relativePath = path.relative(context, absoluteFilename);
-                            return relativePath;
-                        },
-                        globOptions: {
-                            ignore: ['**/node_modules/**'],
-                        },
-                    },
-
-                    // Prisma 스키마 파일들 복사
-                    {
-                        from: 'src/app/db/**/schema.prisma',
-                        noErrorOnMissing: true,
-                        to: ({ context, absoluteFilename }) => {
-                            const relativePath = path.relative(context, absoluteFilename);
-                            return relativePath;
-                        },
-                    },
-                ],
-            }),
+            {
+                apply: (compiler) =>
+                    compiler.hooks.afterEmit.tap('CopyAssets', () =>
+                        copyAssets(compiler.context, compiler.outputPath),
+                    ),
+            },
         ],
         target: 'node',
         externalsPresets: {
             node: true,
         },
-        // npm 으로 설치한 코어는 번들에 넣는다. 밖에 두면 위 DefinePlugin 의 값이 닿지 않아 운영에서도
-        // 개발용 경로(.ts 파일 탐색)로 실행된다.
-        externals: [nodeExternals({ allowlist: [/^@expressjs-kusto\/core(\/|$)/] })],
+        externals: [externalPackages()],
     };
 };

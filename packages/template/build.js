@@ -21,8 +21,6 @@ const COPIED = [
     '.prettierrc.json',
     '.vscode',
     'Dockerfile',
-    'nodemon.json',
-    'nodemon.serve.json',
     'prisma.config.ts',
     'public',
     'src/app',
@@ -35,15 +33,8 @@ const COPIED = [
 
 /** 루트 `package.json` 의 의존성 가운데 앱의 것. 나머지는 코어가 데려오거나 프레임워크의 테스트만 쓴다. */
 const DEPENDENCIES = new Set([
-    // `--react` 를 고르지 않으면 `create-kusto-app` 이 react 와 관련된 다섯 개를 지운다.
-    '@expressjs-kusto/react',
-    'lucide-react',
-    'react',
-    'react-dom',
-    'react-router-dom',
     '@prisma/adapter-pg',
     '@prisma/client',
-    'dotenv',
     'express',
     // 개발 도구
     '@eslint/js',
@@ -51,12 +42,10 @@ const DEPENDENCIES = new Set([
     '@types/jest',
     '@types/node',
     '@types/supertest',
-    'copy-webpack-plugin',
     'eslint',
     'eslint-config-prettier',
     'globals',
     'jest',
-    'nodemon',
     'prettier',
     'prisma',
     'supertest',
@@ -67,8 +56,16 @@ const DEPENDENCIES = new Set([
     'typescript-eslint',
     'webpack',
     'webpack-cli',
-    'webpack-node-externals',
 ]);
+
+/** `--react` 를 고르지 않으면 `create-kusto-app` 이 지운다. 이 저장소는 쓰지 않아 루트에는 없다. */
+const REACT_DEPENDENCIES = {
+    '@expressjs-kusto/react': '^0.9.0',
+    'lucide-react': '^1.21.0',
+    react: '^19.2.7',
+    'react-dom': '^19.2.7',
+    'react-router-dom': '^7.18.8',
+};
 
 /** 프레임워크의 테스트 폴더를 고르는 스크립트. */
 const OMITTED_SCRIPTS = ['test:ci:serial', 'test:unit', 'test:integration', 'test:cli'];
@@ -131,17 +128,19 @@ function manifest(root, core, rewritePackageJson) {
     const pick = (ranges) =>
         Object.fromEntries(Object.entries(ranges).filter(([name]) => DEPENDENCIES.has(name)));
 
-    // zip 업데이터의 하위 패키지. 새 프로젝트에는 업데이터가 없다.
-    const { 'archiver-utils': _updater, ...overrides } = root.overrides;
     const pkg = {
         name: 'kusto-app',
         version: '0.1.0',
         private: true,
         scripts: { ...root.scripts },
         engines: root.engines,
-        dependencies: { [core.name]: `^${core.version}`, ...pick(root.dependencies) },
+        dependencies: {
+            [core.name]: `^${core.version}`,
+            ...REACT_DEPENDENCIES,
+            ...pick(root.dependencies),
+        },
         devDependencies: pick(root.devDependencies),
-        overrides,
+        overrides: root.overrides,
         _moduleAliases: { ...root._moduleAliases },
     };
     const broken = rewritePackageJson(pkg, core.name);

@@ -25,12 +25,16 @@ describe('kusto release', () => {
     );
 
     it('고른 산출물을 만드는 순서로 돌려주고, 모르는 이름은 거부한다', () => {
-        expect(select(['zip', 'package'], ['package', 'template', 'zip'])).toEqual([
+        expect(select(['template', 'package'], ['package', 'template'])).toEqual([
             'package',
-            'zip',
+            'template',
         ]);
-        expect(select([], ['package', 'zip'])).toEqual(['package', 'zip']);
+        expect(select([], ['package', 'template'])).toEqual(['package', 'template']);
         expect(() => select(['pakage'], ['package'])).toThrow('Unknown: pakage');
+    });
+
+    it('zip 은 더 만들지 않는다', async () => {
+        await expect(run('build', 'zip')).rejects.toThrow('Unknown: zip');
     });
 
     it('확인 없이는 배포를 시작하지 않는다', async () => {

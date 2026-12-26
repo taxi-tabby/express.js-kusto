@@ -8,6 +8,7 @@ The single entry point (Single Source of Truth) tier that provides consistent en
 config/
 ├── envFiles.ts            # loadEnvFiles(): the only .env file reader (no logger dependency)
 ├── bootEnv.ts             # side-effect module: loads env files before the logger is evaluated
+├── envParser.ts           # `.env` syntax
 ├── environmentLoader.ts   # environment detection + get/getRequired on top of envFiles
 └── packageInfo.ts         # SSOT for the app's name/version/description
 ```
@@ -18,7 +19,11 @@ SSOT for reading `.env` files, used by the server entry, `PrismaManager` and the
 
 - **Precedence**: real environment variable > `.env.dev`/`.env.prod` > `.env`. A file never overrides a value set by the shell or by code. `.env.dev` is read when `NODE_ENV` is unset or `development`, `.env.prod` for `production`/`prod`, no extra file otherwise.
 - **Main exports**: `loadEnvFiles({ cwd?, env?, bundledNodeEnv? }): EnvFilesResult` (`{ loaded, missing }` paths; safe to call repeatedly).
-- **Dependencies**: `dotenv` (`parse`), `fs`, `path`. It must not import the logger: logger settings come from these files.
+- **Dependencies**: `./envParser`, `fs`, `path`. It must not import the logger: logger settings come from these files.
+
+## envParser.ts
+
+`parseEnv(content)`: the syntax of dotenv 16, compared with it on millions of random inputs before that package was removed. Existing `.env` files must keep their values, so do not change the result for any input. Do not replace it with Node's `util.parseEnv`: Node 20.19 reads commented-out lines (`#B=2`) as values, and in Node 24 an empty value (`A= `) swallows the next line.
 
 ## bootEnv.ts
 

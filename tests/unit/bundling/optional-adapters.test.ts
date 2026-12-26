@@ -1,9 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
-import { bundle, cleanUp, projectRoot, run, workDir, writeFiles } from './_bundle';
+import { bundle, cleanUp, makeConfig, projectRoot, run, workDir, writeFiles } from './_bundle';
 import { typecheckCore } from './_typecheck';
-
-const nodeExternals = require('webpack-node-externals');
 
 /**
  * DB 어댑터는 그 DB 를 쓰는 프로젝트만 설치한다. 없을 때는 타입 검사와 번들이 그대로
@@ -49,6 +47,7 @@ it('선택 어댑터가 설치되지 않아도 core 타입 검사가 통과한�
 }, 60000);
 
 it('선택 어댑터가 설치되지 않아도 번들이 만들어지고, 그 DB 를 쓸 때만 설치할 이름을 알려준다', async () => {
+    const [externalPackages] = makeConfig({}, { mode: 'production' }).externals;
     const file = await bundle(
         'absent',
         'production',
@@ -62,7 +61,12 @@ it('선택 어댑터가 설치되지 않아도 번들이 만들어지고, 그 DB
         },
         {
             // 이 저장소에는 sqlite 어댑터가 있으므로, 없는 패키지처럼 해석에 실패하게 만든다.
-            externals: [nodeExternals({ allowlist: OPTIONAL_ADAPTERS })],
+            externals: [
+                ({ request }: { request: string }, callback: (error?: Error) => void) =>
+                    OPTIONAL_ADAPTERS.includes(request)
+                        ? callback()
+                        : externalPackages({ request }, callback),
+            ],
             alias: Object.fromEntries(
                 OPTIONAL_ADAPTERS.map((name) => [name, path.join(workDir, 'not-installed', name)]),
             ),

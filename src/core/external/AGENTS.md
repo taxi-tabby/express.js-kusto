@@ -7,7 +7,7 @@ The leaf tier that provides the logging subsystem — a wrapper around a third-p
 ```
 external/
 ├── winston.ts   # logging subsystem: custom levels/colors/emojis, env-aware console level, safe serialization + sensitive-data masking, log singleton
-├── moduleAliases.ts  # registerModuleAliases(projectRoot): module-alias registration with an explicit base (workspace/monorepo safe)
+├── moduleAliases.ts  # registerModuleAliases(projectRoot): path alias registration for `require` with an explicit project root (workspace/monorepo safe)
 ├── projectRoot.ts    # project root for a source or npm-installed core
 ├── nodeRequire.ts    # Node's real require, invisible to webpack and TypeScript
 └── util.ts      # general-purpose helpers: slash normalization, elapsed-time formatting, timeout race, pluralize/singularize, pagination cursor
@@ -45,16 +45,16 @@ Main exports:
 
 - `nodeRequire` is `createRequire(__filename)`: it resolves from this file, or from `server.js` inside a bundle. Use it for packages a project may not have installed (the Prisma adapters) and for files copied next to the bundle (generated Prisma clients). A literal `import()` of an uninstalled package breaks typecheck and webpack, and a non-literal one becomes an empty webpack context that never finds the package.
 
-## moduleAliases.ts — explicit-root module-alias registration (leaf)
+## moduleAliases.ts — explicit-root path alias registration (leaf)
 
-- `registerModuleAliases(projectRoot)` calls `require('module-alias')({ base: projectRoot })`, so `_moduleAliases` is read from `projectRoot/package.json` instead of the first `package.json` found upward from `process.cwd()` (which breaks under hoisted workspaces). Runs once per process (first root wins), so the `src/core/index.ts` barrel is a no-op when the entrypoint already registered. Does nothing in a webpack bundle: aliases are resolved at build time, and `module-alias` does not work when bundled.
+- `registerModuleAliases(projectRoot)` reads `_moduleAliases` from `projectRoot/package.json` (never from a `package.json` guessed from the cwd, which breaks under hoisted workspaces) and wraps `Module._resolveFilename`, the only hook for `require` in Node 20. The longest matching alias wins; `@` does not match `@scope/name`. `_moduleDirectories` of the former `module-alias` package is not supported. Runs once per process (first root wins), so the `src/core/index.ts` barrel is a no-op when the entrypoint already registered. Does nothing in a webpack bundle: aliases are resolved at build time.
 
 ## projectRoot.ts — project root of a core folder (leaf)
 
 - `resolveProjectRoot(coreDir)`: the project root for a core folder. Two levels above `src/core`; the cwd when `coreDir` has its own `package.json` (installed as the npm package).
 - `isInstalledPackage(coreDir)`: whether that `package.json` exists.
 - `findDependentProject(packageName, from)`: the first folder from `from` upward whose `package.json` lists the package in `dependencies` or `devDependencies`, or `undefined`. Other `package.json` files on the way (Prisma writes one into each generated client) are skipped.
-- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins/`module-alias`. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`, `core/updater/*`) compute the root from their own location and call it before any `@...` import. In the npm package the two CLI files skip this, because the imports there are already relative.
+- It must be imported by **relative path** (aliases are not registered yet) and uses only Node built-ins. Entrypoints (`src/index.ts`, `core/index.ts`, `core/cli/kusto.ts`, `core/scripts/kusto-db-cli.ts`) compute the root from their own location and call it before any `@...` import. In the npm package the two CLI files skip this, because the imports there are already relative.
 
 ## Import rules / layering
 

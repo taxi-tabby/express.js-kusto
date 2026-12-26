@@ -25,4 +25,4 @@ Uses `declare global` to extend the `Express.Request` interface, injecting frame
 
 Up to 0.2.x these held the generated types. They now only re-export `@core/register`, so app code that imports the old paths keeps its types. New code imports from `@core/register`. The runtime registries (`MODULE_REGISTRY`, `MIDDLEWARE_REGISTRY`, `REPOSITORY_REGISTRY`, `MIDDLEWARE_PARAM_MAPPING`) are gone; use `getProject()`.
 
-`kusto update` neither writes nor deletes these three paths, so `generate.js` turns old generated content into the same re-export (`replaceLegacyTypeFiles`).
+The zip updates (up to 0.4.0) neither wrote nor deleted these three paths, so `generate.js` turns old generated content into the same re-export (`replaceLegacyTypeFiles`).

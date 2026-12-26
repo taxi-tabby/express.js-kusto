@@ -65,46 +65,6 @@ jobs:
                   else
                     echo "should_release=true" >> "$GITHUB_OUTPUT"
                   fi
-                  # zip 업데이트는 0.4.0 이 마지막이다(docs/07). 그 뒤에는 zip 없이 릴리스만 만든다.
-                  NEWEST=$(printf '%s\n' 0.4.0 "${{ steps.version.outputs.package_version }}" | sort -V | tail -1)
-                  if [ "$NEWEST" = 0.4.0 ]; then
-                    echo "zip=true" >> "$GITHUB_OUTPUT"
-                  else
-                    echo "zip=false" >> "$GITHUB_OUTPUT"
-                  fi
-
-            - name: Generate update package
-              if: steps.guard.outputs.should_release == 'true' && steps.guard.outputs.zip == 'true'
-              run: npm run updater:generate
-
-            - name: Find generated package
-              id: package
-              if: steps.guard.outputs.should_release == 'true' && steps.guard.outputs.zip == 'true'
-              run: |
-                  PACKAGE_FILE=$(ls -t src/core/updater/packages/update-package-*.zip | head -1)
-                  if [ -z "$PACKAGE_FILE" ] || [ ! -f "$PACKAGE_FILE" ]; then
-                    echo "::error::No update package (.zip) was produced by updater:generate"
-                    exit 1
-                  fi
-                  FILE_SIZE=$(stat -c%s "$PACKAGE_FILE")
-                  FILE_SIZE_MB=$(awk "BEGIN {printf \"%.2f\", $FILE_SIZE/1024/1024}")
-                  echo "package_file=${PACKAGE_FILE}" >> "$GITHUB_OUTPUT"
-                  echo "package_size=${FILE_SIZE_MB}MB" >> "$GITHUB_OUTPUT"
-                  echo "Package: ${PACKAGE_FILE} (${FILE_SIZE_MB}MB)"
-
-            - name: Find generated map file
-              id: mapfile
-              if: steps.guard.outputs.should_release == 'true' && steps.guard.outputs.zip == 'true'
-              run: |
-                  MAP_FILE=$(ls -t src/core/updater/map/v*.json | head -1)
-                  if [ -z "$MAP_FILE" ] || [ ! -f "$MAP_FILE" ]; then
-                    echo "::error::No file map (v*.json) was produced by updater:generate"
-                    exit 1
-                  fi
-                  FILE_COUNT=$(jq 'length' "$MAP_FILE")
-                  echo "map_file=${MAP_FILE}" >> "$GITHUB_OUTPUT"
-                  echo "file_count=${FILE_COUNT}" >> "$GITHUB_OUTPUT"
-                  echo "Map: ${MAP_FILE} (${FILE_COUNT} files)"
 
             - name: Resolve contributors
               id: contributors
@@ -195,11 +155,7 @@ jobs:
                     echo "## Package"
                     echo "- **Version**: \`v${{ steps.version.outputs.package_version }}\`"
                     echo "- **Built (UTC)**: ${{ steps.version.outputs.timestamp }}"
-                    if [ "${{ steps.guard.outputs.zip }}" = true ]; then
-                      echo "- **Update package**: ${{ steps.package.outputs.package_size }} — ${{ steps.mapfile.outputs.file_count }} files"
-                    else
-                      echo "- **npm**: \`npm install @expressjs-kusto/core@${{ steps.version.outputs.package_version }}\` (projects with \`src/core\`: \`npx @expressjs-kusto/core migrate\`)"
-                    fi
+                    echo "- **npm**: \`npm install @expressjs-kusto/core@${{ steps.version.outputs.package_version }}\` (projects with \`src/core\`: \`npx @expressjs-kusto/core migrate\`)"
                     echo "- **Commits**: ${TOTAL} · ${DIFFSTAT}"
                     echo ""
                     echo "## Changes"
@@ -227,24 +183,13 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
-                  # NOTE: the part after '#' is only the asset display label. The actual asset
-                  # filename stays the basename (update-package-*.zip / v*.json) which the updater
-                  # client (src/core/updater/compare.ts) matches on — do not change those basenames.
-                  if [ "${{ steps.guard.outputs.zip }}" = true ]; then
-                    EXTRA=(
-                      "${{ steps.package.outputs.package_file }}#Framework update package (v${{ steps.version.outputs.package_version }})"
-                      "${{ steps.mapfile.outputs.map_file }}#File map (v${{ steps.version.outputs.package_version }})"
-                    )
-                  else
-                    # 설치된 업데이터는 "latest" 릴리스의 zip 만 찾는다. 0.4.0 이 latest 로 남아야
-                    # 아직 올리지 않은 프로젝트가 0.4.0 까지 올 수 있다.
-                    EXTRA=(--latest=false)
-                  fi
+                  # 0.4.0 이전 프로젝트의 업데이터는 "latest" 릴리스의 zip 만 찾는다. zip 이 있는 마지막
+                  # 릴리스인 0.4.0 이 latest 로 남아야 그 프로젝트가 0.4.0 까지 올 수 있다.
                   gh release create "${{ steps.version.outputs.tag_name }}" \
                     --title "Framework v${{ steps.version.outputs.package_version }} (${{ steps.version.outputs.timestamp }})" \
                     --notes-file release_notes.md \
                     --target main \
-                    "${EXTRA[@]}"
+                    --latest=false
 
                   RELEASE_URL=$(gh release view "${{ steps.version.outputs.tag_name }}" --json url --jq .url)
                   echo "html_url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
@@ -254,8 +199,6 @@ jobs:
               run: |
                   echo "Released ${{ steps.version.outputs.tag_name }}"
                   echo "URL:      ${{ steps.create_release.outputs.html_url }}"
-                  echo "Package:  ${{ steps.package.outputs.package_file }} (${{ steps.package.outputs.package_size }})"
-                  echo "Map:      ${{ steps.mapfile.outputs.map_file }} (${{ steps.mapfile.outputs.file_count }} files)"
 
     # 새 버전을 릴리스했으면 npm 배포를 시작한다. npm 은 배포하는 워크플로의 파일 이름을 확인하므로
     # 여기서 직접 배포하거나 workflow_call 로 부르지 않고, npm-publish.yml 을 main 에서 따로 실행한다.

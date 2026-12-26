@@ -172,14 +172,13 @@ npm install @expressjs-kusto/core@latest
 
 Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier.
 
-If the project has a `src/core` folder, it uses the older zip updates:
+If the project has a `src/core` folder, [move it to the npm package](./docs/17-migration-npm-package.md):
 
 ```bash
-npx kusto update check
-npx kusto update apply
+npx @expressjs-kusto/core@latest migrate
 ```
 
-Version 0.4.0 is the last zip update. Later versions are published only to npm. To switch, see [Moving to the npm package](./docs/17-migration-npm-package.md). If you are on 0.2.12 or earlier, run the zip update and follow the migration guides below, from 0.2.9 to 0.2.13, before you switch.
+If you are on 0.2.12 or earlier, first run `npx kusto update apply`, which installs 0.4.0, the last zip update, and follow the migration guides below, from 0.2.9 to 0.2.13, before you switch.
 
 ## Documentation
 
@@ -199,7 +198,7 @@ The detailed documentation is in Korean. Start with the [index](./docs/00-docume
 | [Extensions](./docs/10-extension-system.md) | Published extensions and writing your own |
 | [Zip updates](./docs/07-update-system.md) | `kusto update` for projects with `src/core` |
 
-Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md).
+Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md), [after 0.4.1](./docs/19-migration-fewer-dependencies.md).
 
 ## Working on the framework
 

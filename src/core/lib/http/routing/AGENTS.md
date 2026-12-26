@@ -75,7 +75,7 @@ Framework-essential middleware registered by `Core` (not user-overridable).
 - **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`, `@ext/winston`.
 
 ### globalMiddleware.ts
-The user-overridable policy stack (`defaultGlobalMiddleware()`: helmet → CORS → cookie-parser → body-parser → request log).
+The user-overridable policy stack (`defaultGlobalMiddleware()`: helmet → CORS → cookie-parser → `express.json`/`express.urlencoded` → request log).
 
 - **Body limit**: `DEFAULT_BODY_LIMIT` (1mb, 413 above it), overridden by `bodyLimit`. Bodies are buffered before any authentication runs, so keep the default small. Multipart uploads have their own per-file limit in `expressRouter.ts`.
 - **Raw body**: both body parsers use `keepRawBodyForProxy` as `verify`, a no-op unless a proxy route is registered.

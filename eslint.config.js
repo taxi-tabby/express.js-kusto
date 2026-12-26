@@ -42,7 +42,6 @@ module.exports = tseslint.config(
         files: [
             'src/core/scripts/**',
             'src/core/cli/**',
-            'src/core/updater/**',
             'src/core/external/winston.ts',
             'tests/**',
             '**/*.js',
@@ -62,7 +61,6 @@ module.exports = tseslint.config(
             'src/core/lib/extensions/loadExtensions.ts',
             'src/core/lib/data/database/prismaManager.ts',
             'src/core/cli/**',
-            'src/core/updater/**',
             'tests/**',
         ],
         rules: { '@typescript-eslint/no-require-imports': 'off' },

@@ -169,6 +169,18 @@ describe('kusto migrate — 시작 조건', () => {
         expect(git('status', '--porcelain')).toBe('');
     });
 
+    it('예전 코어와 설정 파일만 쓰던 패키지도 지워도 된다고 알린다', () => {
+        const names = ['archiver', 'dotenv', 'module-alias', 'webpack-node-externals', 'multer'];
+        const dependencies = Object.fromEntries(names.map((name) => [name, '*']));
+        write('package.json', JSON.stringify({ dependencies }));
+        write('src/app/env.ts', "import 'dotenv/config';\n");
+        commit();
+        expect(runMigrate(root, coreDir, {})).toBe(0);
+        expect(output).toContain(
+            'if you do not need them:\n  archiver module-alias webpack-node-externals\n',
+        );
+    });
+
     it('커밋하지 않은 변경이 있으면 --apply 도 멈춘다', () => {
         write('src/app/new.ts', '');
         expect(runMigrate(root, coreDir, { apply: true })).toBe(1);

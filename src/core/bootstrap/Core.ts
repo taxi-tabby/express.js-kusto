@@ -4,6 +4,7 @@ import { Server } from 'http';
 import * as path from 'path';
 import { log } from '@ext/winston';
 import { getElapsedTimeInString } from '@ext/util';
+import { ejsViewEngine } from '@lib/http/views/ejs';
 import loadRoutes from '@lib/http/routing/loadRoutes_V6_Clean';
 import expressApp from '@core/bootstrap/expressAppSingleton';
 import { DocumentationGenerator } from '@lib/devtools/documentation/documentationGenerator';
@@ -228,6 +229,8 @@ export class Core {
     }
 
     private setupViews(): void {
+        // Express 는 등록되지 않은 확장자를 같은 이름의 npm 패키지에서 찾는다.
+        this._app.engine('ejs', ejsViewEngine(this._app));
         this._app.set('view engine', this._config.viewEngine);
         // webpack 은 `src/app/views` 를 번들 옆 `views/` 로 복사한다. dist 만 배포하면 설정 경로
         // (`./src/app/views`)는 없으므로 번들 쪽을 먼저 찾는다.

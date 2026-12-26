@@ -184,3 +184,21 @@ describe('모니터의 라우트 수', () => {
         expect(core.countRoutes() - routesBeforeApp).toBe(4);
     });
 });
+
+describe('EJS 엔진', () => {
+    it('ejs 패키지 없이 화면을 그린다', async () => {
+        jest.doMock(
+            'ejs',
+            () => {
+                throw new Error('npm ejs must not be loaded');
+            },
+            { virtual: true },
+        );
+        await boot((app) => app.get('/view', (_req: any, res: any) => res.render('index', {})));
+
+        const res = await get('/view');
+
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('<!DOCTYPE html>');
+    });
+});

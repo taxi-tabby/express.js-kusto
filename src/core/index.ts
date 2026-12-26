@@ -28,6 +28,21 @@ export { defaultGlobalMiddleware, resolveCorsWhitelist } from '@lib/http/routing
 export type { GlobalMiddlewareOptions } from '@lib/http/routing/globalMiddleware';
 export { clientIpMiddleware } from '@lib/http/routing/clientIpMiddleware';
 
+// npm cors / cookie-parser / ejs 를 대신하는 내장 구현
+export { cors } from '@lib/http/routing/corsMiddleware';
+export type { CorsOptions, CorsOptionsDelegate } from '@lib/http/routing/corsMiddleware';
+export {
+    cookieParser,
+    JSONCookie,
+    JSONCookies,
+    parseCookies,
+    signedCookie,
+    signedCookies,
+} from '@lib/http/routing/cookieMiddleware';
+export type { CookieParseOptions } from '@lib/http/routing/cookieMiddleware';
+export { ejs, ejsViewEngine } from '@lib/http/views/ejs';
+export type { EjsOptions } from '@lib/http/views/ejs';
+
 // Extension system (CoC 확장 — src/app/extensions/ 에서 활성화)
 export { defineExtension, isKustoExtension } from '@lib/extensions/extensionTypes';
 export type {

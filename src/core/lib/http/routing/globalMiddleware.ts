@@ -1,8 +1,8 @@
 import express, { Request, Response, NextFunction, RequestHandler } from 'express';
-import cors from 'cors';
-import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { log } from '@ext/winston';
+import { cookieParser } from '@lib/http/routing/cookieMiddleware';
+import { cors, type CorsOptions } from '@lib/http/routing/corsMiddleware';
 import { keepRawBodyForProxy } from '@lib/http/routing/proxyMiddleware';
 import { redactUrlSecrets } from '@lib/http/errors/errorSanitizer';
 import { JSON_API_CONTENT_TYPE } from '@lib/crud/jsonApiConstants';
@@ -28,6 +28,11 @@ export interface GlobalMiddlewareOptions {
     corsWhitelist?: string[];
     /** body 파서 크기 한도(기본 {@link DEFAULT_BODY_LIMIT}). */
     bodyLimit?: string;
+    /**
+     * 서명 쿠키(`req.signedCookies`, `res.cookie(..., { signed: true })`)의 비밀값. 배열이면 첫 값으로
+     * 서명하고 모두 받아들인다. 이 스택 뒤에 `cookieParser(secret)` 를 붙이면 쿠키가 이미 읽힌 뒤라 듣지 않는다.
+     */
+    cookieSecret?: string | string[];
     /** helmet 옵션 override(미지정 시 기본 CSP). */
     helmet?: Parameters<typeof helmet>[0];
     /** 요청 로깅(Footwalk) 비활성화. */
@@ -36,8 +41,9 @@ export interface GlobalMiddlewareOptions {
 
 /** CORS 화이트리스트 — env `CORS_WHITELIST`(JSON 배열 또는 콤마 구분). */
 export function resolveCorsWhitelist(explicit?: string[]): string[] {
-    if (explicit) return explicit;
-    const env = process.env.CORS_WHITELIST;
+    if (Array.isArray(explicit)) return explicit;
+    // 문자열을 그대로 쓰면 `includes` 가 앞부분만 같은 origin 도 통과시킨다. env 처럼 목록으로 읽는다.
+    const env: string | undefined = explicit ?? process.env.CORS_WHITELIST;
     if (!env) return [];
     try {
         return env.trim().startsWith('[')
@@ -52,7 +58,7 @@ export function resolveCorsWhitelist(explicit?: string[]): string[] {
     }
 }
 
-function buildCorsOptions(whitelist: string[]): cors.CorsOptions {
+function buildCorsOptions(whitelist: string[]): CorsOptions {
     return {
         optionsSuccessStatus: 204,
         methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
@@ -60,7 +66,9 @@ function buildCorsOptions(whitelist: string[]): cors.CorsOptions {
             if (!origin || whitelist.includes(origin)) {
                 callback(null, true);
             } else {
-                log.Warn(`CORS blocked: ${origin}`);
+                // 요청자가 정하는 값이다. 터미널 제어 문자(C1)는 헤더에 올 수 있다.
+                const shown = origin.slice(0, 200).replace(/[^\x20-\x7e]/g, '?');
+                log.Warn(`CORS blocked: ${shown}`);
                 callback(null, false);
             }
         },
@@ -127,7 +135,7 @@ export function defaultGlobalMiddleware(options: GlobalMiddlewareOptions = {}): 
     const stack: RequestHandler[] = [
         helmet(options.helmet ?? DEFAULT_HELMET),
         cors(buildCorsOptions(whitelist)),
-        cookieParser(),
+        cookieParser(options.cookieSecret),
         express.json({
             type: ['application/json', JSON_API_CONTENT_TYPE],
             limit,

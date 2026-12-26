@@ -4,7 +4,7 @@
 
 ## 1. 확인할 것: 코어를 따라 설치되던 패키지
 
-`body-parser`, `dotenv`, `module-alias` 를 더는 함께 설치하지 않습니다. 앱 코드가 이 가운데 하나를 import 하는데 `package.json` 에 적지 않았다면 직접 설치하세요.
+`body-parser`, `cookie-parser`, `cors`, `dotenv`, `ejs`, `module-alias` 를 더는 함께 설치하지 않습니다. 앱 코드가 이 가운데 하나를 import 하는데 `package.json` 에 적지 않았다면 직접 설치하세요.
 
 ```bash
 npm install dotenv
@@ -14,7 +14,26 @@ npm install dotenv
 
 `body-parser` 는 설치하는 대신 `express.json()`, `express.urlencoded()` 로 바꿔도 됩니다. 같은 파서입니다.
 
+`cookie-parser`, `cors`, `ejs` 는 코어에 같은 기능이 있습니다. 설치하는 대신 import 를 바꿔도 됩니다.
+
+```typescript
+import { cookieParser, cors, ejs } from '@core/index';
+```
+
 `.env` 의 문법, `_moduleAliases`, `defaultGlobalMiddleware()` 의 옵션은 바뀌지 않았습니다. `package.json` 의 `_moduleDirectories`(`module-alias` 의 다른 기능)는 이제 읽지 않습니다.
+
+### 화면(`res.render`)을 쓴다면
+
+내장 엔진은 EJS 3 이 아니라 **EJS 7** 과 같습니다. 템플릿 문법은 그대로이고 다음 둘이 바뀝니다.
+
+- `res.render('page', { delimiter: '?' })` 처럼 데이터에 섞은 옵션은 무시합니다. `app.set('view options', { delimiter: '?' })` 를 쓰세요. 요청 데이터가 옵션이 되는 것을 막습니다.
+- 브라우저용 함수를 만드는 `client` 옵션이 없습니다.
+
+EJS 3 을 계속 쓰려면 `ejs@3` 을 설치하고 확장의 `onInit` 에서 `app.engine('ejs', require('ejs').renderFile)` 로 바꿉니다.
+
+### 쿠키 서명
+
+`cookieParser(secret)` 의 비밀값 목록에 빈 문자열이나 문자열이 아닌 값이 있으면 이제 시작할 때 오류가 납니다. 빈 비밀값으로 만든 서명은 누구나 만들 수 있습니다.
 
 ## 2. 선택: nodemon 대신 `kusto dev`
 

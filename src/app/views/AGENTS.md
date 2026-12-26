@@ -4,7 +4,9 @@ Folder for server-side rendered view files using the EJS template engine.
 
 ## Template Engine
 
-**EJS** (Embedded JavaScript) — `.ejs` extension
+**EJS** (Embedded JavaScript) — `.ejs` extension. The engine is built into the core and matches EJS 7; the `ejs` package is not needed. Engine options go in `app.set('view options', { ... })`, never in the render data.
+
+Templates are code: never build a template, or the name passed to `res.render()` / `include()`, from request data.
 
 ## Usage in Routes
 

@@ -181,6 +181,11 @@ function copyResponseHeaders(
     for (const [name, value] of Object.entries(proxyRes.headers)) {
         if (value === undefined) continue;
         if (HOP_BY_HOP.has(name.toLowerCase())) continue;
+        // CORS 가 넣은 `Vary: Origin` 을 지우면 공유 캐시가 origin 마다 다른 응답을 섞는다.
+        if (name.toLowerCase() === 'vary') {
+            res.append('Vary', value);
+            continue;
+        }
         // 다중 set-cookie 등 string[] 값을 그대로 보존한다.
         res.setHeader(name, value as string | string[]);
         copied.push(name);

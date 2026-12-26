@@ -14,6 +14,8 @@ routing/
 ├── proxyMiddleware.ts        # http/https-based zero-dep reverse proxy
 ├── frameworkMiddleware.ts    # Core-owned essentials: req.kusto injection + global error handler
 ├── globalMiddleware.ts       # user-overridable policy stack: defaultGlobalMiddleware() (helmet/CORS/cookie/body/request log)
+├── corsMiddleware.ts         # built-in CORS (npm `cors` feature set)
+├── cookieMiddleware.ts       # built-in cookie parser (npm `cookie-parser` feature set)
 └── clientIpMiddleware.ts     # Core-owned: resolves req.ip via the explicit trust path (TRUSTED_CLIENT_IP_HEADER → trust proxy → socket)
 ```
 
@@ -74,10 +76,27 @@ Framework-essential middleware registered by `Core` (not user-overridable).
   - `globalErrorMiddleware(err, req, res, next)` — 4-arg error handler mounted last. An `HttpRejection` (thrown from a verb-method route and forwarded via `next(error)`) is answered with `rejectionToBody` (status guarded by `isHttpErrorStatus`, else 500) — the same envelope `*_VALIDATED` routes produce — and bypasses `ErrorHandler` redaction. Any other error honors a valid (`isHttpErrorStatus`) `statusCode`, else a valid `status`, else 500 (`errorStatusOf` — Express 5's `res.status()` throws on non-integer / out-of-range codes, which would otherwise escape to Express's HTML handler) and is formatted as JSON:API via `ErrorHandler.handleError` (sanitized in production); a 5xx is logged at Error level with the same `errorId` as `errors[0].id`, since the production body no longer carries the cause. A `multer.MulterError` (recognized ONLY via `instanceof`, never by `name`/`code` shape) is answered with the status from `MULTER_ERROR_TABLE` (413 `LIMIT_FILE_SIZE`, else 400; unknown code -> 400), `errors[0].code` = the multer code, and `authoredDetail: true` with a fixed framework-owned sentence from the same table (never `err.message`), so it survives production masking via the same mechanism CRUD uses. A look-alike error with `name: 'MulterError'` takes the normal masked path. A Prisma request error caused by the client (`ErrorFormatter.prismaClientError`, e.g. P2002 → 409, P2025 → 404) keeps that status and stays masked.
 - **Dependencies**: `@lib/data/di/kustoManager`, `@lib/http/errors/errorHandler`, `@lib/http/errors/httpRejection`, `@lib/types/express-extensions`, `@ext/winston`.
 
+### corsMiddleware.ts
+Built-in replacement for npm `cors` 2.8 with the same options and headers; public through `@core/index`.
+
+- **Key exports**: `cors(options | delegate)`, types `CorsOptions`, `CorsOptionsDelegate`, `StaticOrigin`, `CustomOrigin`.
+- **Plain Node responses**: works without Express, like the original. Use only `getHeader`/`setHeader` here, never `res.vary()` or other Express methods.
+- **Keep closed on missing values**: a falsy `origin`, including an explicit `undefined`, sends no CORS header. Only an absent key means `'*'`. Never "fix" this into a default.
+- **Deliberate differences** (listed at the top of the file): unknown origin values (a Promise, a URL) allow nobody, stateless RegExp matching, `Vary: Origin` on rejected origins and origin errors, no options from `Object.prototype`.
+
+### cookieMiddleware.ts
+Built-in replacement for npm `cookie-parser` 1.4; public through `@core/index`. Reads what Express's `res.cookie()` writes, signed or not.
+
+- **Key exports**: `cookieParser(secret?, options?)`, `parseCookies`, `JSONCookie(s)`, `signedCookie(s)`. Also declares `req.secret` and `req.signedCookies`.
+- **Security rules**: signatures are compared with `timingSafeEqual`; a bad signature yields `false` in `req.signedCookies` and never reaches `req.cookies`; empty or non-string secrets throw at creation. Parsing must stay linear in the header length.
+- A `j:` cookie is client-controlled JSON: `req.cookies.x` may be an object. Validate the type before using it in a query.
+- **Dependencies**: `node:crypto` only.
+
 ### globalMiddleware.ts
-The user-overridable policy stack (`defaultGlobalMiddleware()`: helmet → CORS → cookie-parser → `express.json`/`express.urlencoded` → request log).
+The user-overridable policy stack (`defaultGlobalMiddleware()`: helmet → `cors` → `cookieParser` → `express.json`/`express.urlencoded` → request log).
 
 - **Body limit**: `DEFAULT_BODY_LIMIT` (1mb, 413 above it), overridden by `bodyLimit`. Bodies are buffered before any authentication runs, so keep the default small. Multipart uploads have their own per-file limit in `expressRouter.ts`.
+- **Signed cookies**: `cookieSecret` is passed to `cookieParser`. A `cookieParser(secret)` appended after this stack does nothing, because the cookies are already parsed.
 - **Raw body**: both body parsers use `keepRawBodyForProxy` as `verify`, a no-op unless a proxy route is registered.
 - **Request log**: one `Footwalk` line is written **after the response**: `[METHOD] i[ip] url <status> <n>ms`. If the client disconnects before `finish`, the `close` event writes `aborted` (or `aborted:<status>` when the headers were already sent). Secret-looking query values are redacted (`redactUrlSecrets`); each request logs at most once. The IP is `req.ip` (resolved by `clientIpMiddleware`).
 
@@ -96,7 +115,7 @@ Core-owned essential middleware (registered by `Core` right after `kustoInitMidd
 A reverse-proxy middleware factory implemented with only Node `http`/`https` and no external dependencies.
 
 - **Request target**: only the path+query is forwarded (the origin of an absolute-form target is dropped). A dot segment (`..`, `%2e%2e`, also behind `%2f`, `\` or `#`, multiply encoded, or with a path parameter `..;x`) is rejected with 400 before and after `pathRewrite`.
-- **Headers**: hop-by-hop headers are removed. A header named in `Connection` is removed only when the client sent it with exactly that value, and never `content-length`/`host` — otherwise a client could strip a header set by a guard, or the body framing. `X-Forwarded-*` uses the actual TCP peer.
+- **Headers**: hop-by-hop headers are removed. The upstream `Vary` is added to the one already set (CORS), not written over it. A header named in `Connection` is removed only when the client sent it with exactly that value, and never `content-length`/`host` — otherwise a client could strip a header set by a guard, or the body framing. `X-Forwarded-*` uses the actual TCP peer.
 - **Body**: when body-parser consumed it (`req._body === true` (body-parser 1) or `req.readableEnded && req.body !== undefined` (body-parser 2)), the original bytes are sent (`keepRawBodyForProxy`); if a middleware changed `req.body`, the JSON has duplicate keys (parsers disagree on which one wins), or no raw bytes exist, `req.body` is re-serialized by content type. `content-encoding` is dropped because the parser already inflated the body. An unconsumed body is piped, with explicit `transfer-encoding: chunked` when no `content-length` remains (Node omits it for GET/DELETE, which allows request smuggling).
 - **Failures**: single-settle; timeouts → 504, everything else including a throwing `onProxyRes` → 502, with already copied upstream headers removed. There is no default timeout.
 

@@ -76,9 +76,10 @@ src/core/
 ├── scripts/              # standalone build/codegen CLI tooling (operator-facing)
 └── lib/
     ├── http/             # request-handling tier
-    │   ├── routing/      # expressRouter, loadRoutes_V6_Clean, middlewareHelpers, proxyMiddleware
+    │   ├── routing/      # expressRouter, loadRoutes_V6_Clean, middlewareHelpers, proxyMiddleware, corsMiddleware, cookieMiddleware
     │   ├── validation/   # requestHandler (_VALIDATED engine), validator
     │   ├── serialization/# serializer (BigInt/Date + response serializer), serializationMiddleware
+    │   ├── views/        # built-in EJS engine for res.render
     │   └── errors/       # errorCodes (SSOT), errorFormatter, errorHandler
     ├── data/             # persistence tier
     │   ├── database/     # prismaManager, baseRepository, repositoryManager, transactionCommitManager, dbNaming
@@ -143,9 +144,9 @@ Two layers, split by ownership so framework essentials don't live in `src/app`:
 
 **Framework-essential (Core-owned, always on, not in app):** registered by `Core` around the app stack — `req.kusto` injection + client-IP resolution (`clientIpMiddleware`) run before routes, and the global JSON:API error handler runs last. These live in `@lib/http/routing/{frameworkMiddleware,clientIpMiddleware}.ts` and ship/update with core.
 
-**Policy stack (`defaultGlobalMiddleware()` from `@core`, user-overridable):** helmet → CORS (whitelist from `CORS_WHITELIST` env) → cookie-parser → body-parser (JSON + URL-encoded, 1mb, `application/vnd.api+json`) → request logging (`Footwalk`). Defined in `@lib/http/routing/globalMiddleware.ts`.
+**Policy stack (`defaultGlobalMiddleware()` from `@core`, user-overridable):** helmet → CORS (whitelist from `CORS_WHITELIST` env) → cookie parser → body parser (JSON + URL-encoded, 1mb, `application/vnd.api+json`) → request logging (`Footwalk`). Defined in `@lib/http/routing/globalMiddleware.ts`.
 
-`src/app/routes/middleware.ts` is a **thin, optional** user file: `export default [...defaultGlobalMiddleware(), /* your middleware */]`. If the file is absent, the loader applies `defaultGlobalMiddleware()` automatically; tune via `defaultGlobalMiddleware({ corsWhitelist, bodyLimit, helmet, disableRequestLog })`.
+`src/app/routes/middleware.ts` is a **thin, optional** user file: `export default [...defaultGlobalMiddleware(), /* your middleware */]`. If the file is absent, the loader applies `defaultGlobalMiddleware()` automatically; tune via `defaultGlobalMiddleware({ corsWhitelist, bodyLimit, cookieSecret, helmet, disableRequestLog })`.
 
 Effective request order: `req.kusto` → clientIp → helmet → CORS → cookie → body → log → routes → error handler.
 

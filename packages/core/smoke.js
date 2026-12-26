@@ -92,7 +92,13 @@ async function pack() {
     const unexpected = files.filter(
         (file) =>
             !/\.(js|js\.map|d\.ts)$/.test(file) &&
-            !['package.json', 'migration.json', 'README.md', 'LICENSE'].includes(file),
+            ![
+                'package.json',
+                'migration.json',
+                'README.md',
+                'LICENSE',
+                'THIRD_PARTY_NOTICES.md',
+            ].includes(file),
     );
     assert.deepEqual(unexpected, []);
     // 빌드한 PC 의 경로가 남아 있으면 안 된다.

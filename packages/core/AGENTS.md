@@ -25,4 +25,4 @@ Builds `src/core` into the npm package `@expressjs-kusto/core`. The source stays
 ### README.md
 - The package's npm page: installation, aliases, the `kusto` command, migration, bundling.
 
-**Depends on**: root `package.json`, `tsconfig.json`, `LICENSE`; `typescript`. Nothing depends on this folder except its test and CI.
+**Depends on**: root `package.json`, `tsconfig.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md` (licenses of the packages reimplemented in `src/core`); `typescript`. Nothing depends on this folder except its test and CI.

@@ -129,7 +129,7 @@ app/db/
 
 #### 3. 템플릿 관례
 
-`app/views/` 폴더의 `.ejs` 파일들이 자동으로 템플릿 엔진에 등록됩니다.
+`app/views/` 폴더의 `.ejs` 파일을 `res.render('이름', 데이터)` 로 그립니다. 엔진은 코어에 들어 있어 `ejs` 를 설치하지 않습니다. 문법과 옵션은 [EJS 7](https://ejs.co) 과 같고, 엔진 옵션은 `app.set('view options', { ... })` 로 줍니다.
 
 #### 4. Injectable 관례
 

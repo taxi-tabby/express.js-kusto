@@ -198,10 +198,14 @@ describe('Supervisor', () => {
         );
         await start(server);
         await Promise.all([supervisor.restart(), supervisor.restart(), supervisor.restart()]);
-        await until(() => log().length > 0, 'server');
+        const running = () =>
+            log()
+                .map((line) => Number(line.slice(4)))
+                .filter(isRunning);
+        // 첫 서버의 기록이 남아 있을 수 있다. 마지막에 켠 서버가 뜰 때까지 기다린다.
+        await until(() => running().length > 0, 'server');
         await sleep(500);
-        const pids = log().map((line) => Number(line.slice(4)));
-        expect(pids.filter(isRunning)).toHaveLength(1);
+        expect(running()).toHaveLength(1);
     });
 
     it('멈춘 뒤에는 다시 시작하지 않는다', async () => {

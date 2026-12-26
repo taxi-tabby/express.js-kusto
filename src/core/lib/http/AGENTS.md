@@ -17,6 +17,8 @@ http/
 ├── serialization/     # response serialization
 │   ├── serializer.ts             # safe BigInt/Date/Prisma-Date serialization + pick/omit
 │   └── serializationMiddleware.ts # res.json override middleware
+├── views/             # built-in EJS engine for res.render
+│   └── ejs.ts
 └── errors/            # error codes + formatting
     ├── errorCodes.ts             # error-code SSOT + status mapping
     ├── errorFormatter.ts         # Prisma error → {code, status}
@@ -29,6 +31,7 @@ http/
 - **routing/** — The entry point for route definitions (`ExpressRouter`) and on-disk auto-discovery (`loadRoutes`). It consumes all three lower sub-tiers (validation/serialization/errors) to assemble verb/`_VALIDATED`/`_SLUG`/`_FILE`/`CRUD`/`STATIC`/`MIDDLE_PROXY_ROUTE`.
 - **validation/** — The request-validation middleware and response-schema filtering engine for the `_VALIDATED` family of methods. It calls serialization's `applyResponseSerializer`.
 - **serialization/** — Safely converts non-serializable types (BigInt/Date/Prisma `@db.Date`) and applies the router response serializer (`pick`/`omit`/functional).
+- **views/** — The EJS 7 compatible template engine, registered by `bootstrap/Core.ts`. Depends only on `@ext/winston`.
 - **errors/** — The single source of truth (SSOT) for error-code constants and HTTP status mapping; normalizes and sanitizes Prisma/generic errors into JSON:API · CRUD response shapes.
 
 ## Import Conventions

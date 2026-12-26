@@ -184,3 +184,42 @@ describe('모니터의 라우트 수', () => {
         expect(core.countRoutes() - routesBeforeApp).toBe(4);
     });
 });
+
+describe('EJS 엔진', () => {
+    it('ejs 패키지 없이 화면을 그린다', async () => {
+        jest.doMock(
+            'ejs',
+            () => {
+                throw new Error('npm ejs must not be loaded');
+            },
+            { virtual: true },
+        );
+        await boot((app) => app.get('/view', (_req: any, res: any) => res.render('index', {})));
+
+        const res = await get('/view');
+
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('<!DOCTYPE html>');
+    });
+
+    it('확장의 onInit 이 등록한 엔진을 덮어쓰지 않는다', async () => {
+        jest.doMock('@lib/extensions/loadExtensions', () => ({
+            __esModule: true,
+            default: () => {
+                const { extensionRegistry } = require('@lib/extensions/extensionRegistry');
+                const extension = {
+                    name: 'custom-ejs',
+                    onInit: ({ app }: any) =>
+                        app.engine('ejs', (_file: string, _data: object, cb: any) =>
+                            cb(null, 'custom engine'),
+                        ),
+                };
+                extensionRegistry.register(extension);
+                return [extension];
+            },
+        }));
+        await boot((app) => app.get('/view', (_req: any, res: any) => res.render('index', {})));
+
+        expect((await get('/view')).text).toBe('custom engine');
+    });
+});

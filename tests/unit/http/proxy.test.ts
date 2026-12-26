@@ -123,6 +123,20 @@ describe('본문 경계', () => {
     });
 });
 
+describe('응답 헤더', () => {
+    it('업스트림의 Vary 가 CORS 의 Vary: Origin 을 지우지 않는다', async () => {
+        const cached = http.createServer((_req, res) => {
+            res.setHeader('Vary', 'Accept-Encoding, b@d name');
+            res.end('ok');
+        });
+        const url = `http://127.0.0.1:${await listen(cached)}`;
+        const res = await request(appWith((r) => r.MIDDLE_PROXY_ROUTE({ target: url })))
+            .get('/a')
+            .set('Origin', 'https://denied.example');
+        expect(res.headers.vary).toBe('Origin, Accept-Encoding, b@d name');
+    });
+});
+
 describe('본문 전달', () => {
     it('JSON 본문을 받은 바이트 그대로 보낸다', async () => {
         const body = '{ "id": 12345678901234567890,  "a": 1.0 }';

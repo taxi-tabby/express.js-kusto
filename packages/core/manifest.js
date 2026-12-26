@@ -7,10 +7,6 @@ const DEPENDENCIES = [
     '@types/multer',
     '@types/qs',
     'commander',
-    'cookie-parser',
-    'cors',
-    // 기본 view 엔진. Express 가 이름으로 싣는다.
-    'ejs',
     'helmet',
     'multer',
     'qs',

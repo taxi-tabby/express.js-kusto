@@ -38,7 +38,9 @@ function build(outDir, version = rootPackage.version) {
         JSON.stringify(manifest(version), null, 4) + '\n',
     );
     fs.copyFileSync(path.join(__dirname, 'README.md'), path.join(outDir, 'README.md'));
-    fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(outDir, 'LICENSE'));
+    for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+        fs.copyFileSync(path.join(ROOT, file), path.join(outDir, file));
+    }
 }
 
 /**

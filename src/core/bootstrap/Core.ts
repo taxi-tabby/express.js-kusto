@@ -4,6 +4,7 @@ import { Server } from 'http';
 import * as path from 'path';
 import { log } from '@ext/winston';
 import { getElapsedTimeInString } from '@ext/util';
+import { ejsViewEngine } from '@lib/http/views/ejs';
 import loadRoutes from '@lib/http/routing/loadRoutes_V6_Clean';
 import expressApp from '@core/bootstrap/expressAppSingleton';
 import { DocumentationGenerator } from '@lib/devtools/documentation/documentationGenerator';
@@ -158,6 +159,10 @@ export class Core {
         // (`filter[...]`/`page[...]`/`fields[...]`)와 `*_VALIDATED` 의 중첩 query 는 qs 의
         // 중첩 객체를 전제로 하므로 Express 4 의 기본값('extended', qs)을 유지한다.
         this._app.set('query parser', 'extended');
+
+        // Express 는 등록되지 않은 확장자를 같은 이름의 npm 패키지에서 찾는다. 확장의 onInit 이 다른 엔진으로
+        // 바꿀 수 있도록 그보다 먼저 등록한다.
+        this._app.engine('ejs', ejsViewEngine(this._app));
 
         // JSON parsing middleware is handled by global middleware.ts
         // No need to add express.json() here as it's already in src/app/routes/middleware.ts

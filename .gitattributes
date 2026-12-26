@@ -6,3 +6,6 @@ packages/ export-ignore
 .github/workflows/package.yml export-ignore
 .github/workflows/npm-publish.yml export-ignore
 tests/unit/core-package/ export-ignore
+
+# 테스트가 줄바꿈까지 비교한다.
+tests/unit/http/fixtures/ejs/** text eol=lf

@@ -54,7 +54,7 @@
 
 - `'5abc'`, `'0x1F'`, 안전 범위 밖 정수는 422 입니다. `minLength`·`maxLength`·`default`·중첩 `properties`·`uuid` 가 실제로 적용되고, `url` 은 `protocols` 를 적지 않으면 http/https 만 받습니다.
 - 선택 필드의 `''`·`null` 은 "값을 지운다" 로 `validatedData` 에 전달됩니다. `enum`·`pattern`·`email`·`uuid`·`url`·`number`·`boolean` 에서 `''` 는 거부됩니다.
-- `*_VALIDATED` 응답 검증 전에 BigInt·Date·Decimal 을 문자열로 바꿉니다. 응답 스키마에 `string` 으로 적으세요. 선언하지 않은 중첩 필드는 경고와 함께 빠지고, 400 이상이면 `success` 가 `false` 입니다.
+- `*_VALIDATED` 응답 검증 전에 BigInt·Date·Decimal 을 문자열로 바꿉니다. 응답 스키마에 `string` 으로 적으세요. `number`·`boolean` 으로 적은 칸의 문자열은 0.2.11 ~ 0.4.0 에서는 숫자·불리언으로 바뀌어 나갑니다. 0.4.1 부터는 문자열 그대로 나가고 경고가 남습니다. 선언하지 않은 중첩 필드는 경고와 함께 빠지고, 400 이상이면 `success` 가 `false` 입니다.
 - `serialize` 옵션이 핸들러의 직접 `res.json()` 에도 적용됩니다(`res.jsonp` 제외). `serialize()` 는 `toJSON()` 을 따르고 바이트를 base64 로 보냅니다.
 - CRUD 가 아닌 라우트의 Prisma 오류도 원인이 요청이면 4xx 입니다(P2002 → 409, P2025 → 404).
 

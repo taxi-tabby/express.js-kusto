@@ -77,6 +77,7 @@ Framework-essential middleware registered by `Core` (not user-overridable).
 ### globalMiddleware.ts
 The user-overridable policy stack (`defaultGlobalMiddleware()`: helmet → CORS → cookie-parser → body-parser → request log).
 
+- **Body limit**: `DEFAULT_BODY_LIMIT` (1mb, 413 above it), overridden by `bodyLimit`. Bodies are buffered before any authentication runs, so keep the default small. Multipart uploads have their own per-file limit in `expressRouter.ts`.
 - **Raw body**: both body parsers use `keepRawBodyForProxy` as `verify`, a no-op unless a proxy route is registered.
 - **Request log**: one `Footwalk` line is written **after the response**: `[METHOD] i[ip] url <status> <n>ms`. If the client disconnects before `finish`, the `close` event writes `aborted` (or `aborted:<status>` when the headers were already sent). Secret-looking query values are redacted (`redactUrlSecrets`); each request logs at most once. The IP is `req.ip` (resolved by `clientIpMiddleware`).
 

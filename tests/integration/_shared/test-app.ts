@@ -32,9 +32,14 @@ export function buildTestApp(
     app.use(express.json({ type: 'application/vnd.api+json' }));
 
     const router = new ExpressRouter();
-    // 액션을 적지 않은 테스트는 전부 연다. 명시를 요구하는 규칙은 explicit-actions 테스트가 본다.
-    const actions = options.only || options.except ? {} : { except: [] };
-    router.CRUD('default' as any, modelName as any, { ...actions, ...options });
+    // 적지 않은 테스트는 액션 · 관계 · 속성을 전부 연다. 닫힌 기본값은 explicit-actions 와
+    // tests/unit/crud/crud-closed-defaults 테스트가 본다.
+    const open = {
+        ...(options.only || options.except ? {} : { except: [] }),
+        allowedIncludes: 'all',
+        allowedAttributes: 'all',
+    };
+    router.CRUD('default' as any, modelName as any, { ...open, ...options });
     app.use(mountPath, router.build());
 
     // 통합 테스트용 fallback error handler — handler 내부에서 next(err) 로 빠져나온

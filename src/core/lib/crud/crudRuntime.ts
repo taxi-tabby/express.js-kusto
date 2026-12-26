@@ -3,7 +3,11 @@ import type { RequestConfig } from '@lib/http/validation/requestHandler';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { HttpRejection } from '@lib/http/errors/httpRejection';
 import { CrudClientError } from '@lib/crud/crudClientError';
-import { DEFAULT_PRIMARY_KEY, DEFAULT_SOFT_DELETE_FIELD } from '@lib/crud/crudConstants';
+import {
+    DEFAULT_PRIMARY_KEY,
+    DEFAULT_SOFT_DELETE_FIELD,
+    type AllowList,
+} from '@lib/crud/crudConstants';
 import { CrudFieldPolicy, type CrudFieldPolicyOptions } from '@lib/crud/crudFieldPolicy';
 import {
     CrudQueryParser,
@@ -26,7 +30,7 @@ export interface CrudOptions extends CrudFieldPolicyOptions {
     primaryKeyParser?: (value: string) => any;
     resourceType?: string;
     includeMerge?: boolean;
-    allowedAttributes?: string[];
+    allowedAttributes?: AllowList;
     maxPageSize?: number;
     atomic?: boolean;
     maxAtomicOperations?: number;
@@ -357,7 +361,7 @@ export class CrudRuntime {
     /** `?include_deleted=true` 를 읽고, 허용되지 않은 요청이면 403. */
     includesDeleted(req: Request): boolean {
         if (!this.softDeleteField || req.query.include_deleted !== 'true') return false;
-        const { allowIncludeDeleted = true } = this.options.softDelete ?? {};
+        const { allowIncludeDeleted = false } = this.options.softDelete ?? {};
         const allowed =
             typeof allowIncludeDeleted === 'function'
                 ? allowIncludeDeleted(req)

@@ -1,6 +1,7 @@
 import type { ResponseSerializer } from '@lib/http/serialization/serializer';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { CrudClientError } from '@lib/crud/crudClientError';
+import { ALLOW_ALL, type AllowList } from '@lib/crud/crudConstants';
 import { CrudQueryParser, type CrudQueryParams } from '@lib/crud/crudHelpers';
 import type { CrudModelGraph } from '@lib/crud/crudModelGraph';
 import type { FieldTypeInfo } from '@lib/data/database/fieldTypeMap';
@@ -9,7 +10,8 @@ import type { FieldTypeInfo } from '@lib/data/database/fieldTypeMap';
 export interface CrudFieldPolicyOptions {
     serialize?: ResponseSerializer<any>;
     serializeIncludes?: Record<string, ResponseSerializer<any>>;
-    allowedIncludes?: string[];
+    /** 적은 관계만 연다. 적지 않으면 `defaultIncludes` 만 열린다. */
+    allowedIncludes?: AllowList;
     defaultIncludes?: string[];
     maxIncludeCount?: number;
     maxIncludeDepth?: number;
@@ -33,7 +35,7 @@ export interface AppliedSerializer {
  *
  * 원칙: 응답에서 감춘 것은 조건으로도 쓸 수 없다. `filter[secret_start]=a` 의 결과 개수나
  * `sort=secret` 의 순서만으로 값을 알아낼 수 있기 때문이다. 관계는 `?include=` 로 볼 수 있는
- * 것만 필터 · 정렬 · select 로도 지나갈 수 있다. 서버가 `allowedFilters`/`allowedSorts` 를
+ * 것만 필터 · 정렬 · select 로도 지나갈 수 있고, 그것은 서버가 적은 관계뿐이다. 서버가 `allowedFilters`/`allowedSorts` 를
  * 적었다면 그 목록만으로 판단한다.
  */
 export class CrudFieldPolicy {
@@ -152,9 +154,15 @@ export class CrudFieldPolicy {
         if (this.isUnguarded(path)) return false;
         if (!/^\w+$/.test(name) || name === '_count') return false;
         if (this.visibility(segments.slice(0, -1).join('.'), name) === 'hidden') return false;
-        const { allowedIncludes, defaultIncludes = [] } = this.options;
-        if (!allowedIncludes) return true;
-        return CrudQueryParser.isIncludePathAllowed(path, [...allowedIncludes, ...defaultIncludes]);
+        const open = this.openIncludes;
+        return !open || CrudQueryParser.isIncludePathAllowed(path, open);
+    }
+
+    /** 열린 관계 경로. `undefined` 는 전부(`'all'`). 언제나 함께 싣는 관계는 이미 보이므로 포함한다. */
+    private get openIncludes(): string[] | undefined {
+        const { allowedIncludes = [], defaultIncludes = [] } = this.options;
+        if (allowedIncludes === ALLOW_ALL) return undefined;
+        return [...allowedIncludes, ...defaultIncludes];
     }
 
     /** 파싱된 쿼리 전체를 검사한다. 위반은 400 (`CrudClientError`). */
@@ -178,6 +186,7 @@ export class CrudFieldPolicy {
     }
 
     private checkIncludes(includes: string[] | undefined): void {
+        const allowed = this.openIncludes;
         CrudQueryParser.validateIncludes(includes, {
             ...(this.options.maxIncludeCount !== undefined && {
                 maxCount: this.options.maxIncludeCount,
@@ -185,9 +194,7 @@ export class CrudFieldPolicy {
             ...(this.options.maxIncludeDepth !== undefined && {
                 maxDepth: this.options.maxIncludeDepth,
             }),
-            ...(this.options.allowedIncludes !== undefined && {
-                allowed: this.options.allowedIncludes,
-            }),
+            ...(allowed && { allowed }),
         });
         for (const path of includes ?? []) {
             if (this.hasSchema ? !this.modelAt(path) : this.isUnguarded(path)) {
@@ -213,8 +220,8 @@ export class CrudFieldPolicy {
     }
 
     private checkSelect(select: string[]): void {
-        const { allowedIncludes, maxIncludeDepth, maxIncludeCount } = this.options;
-        const limited = allowedIncludes ?? maxIncludeDepth ?? maxIncludeCount;
+        const { maxIncludeDepth, maxIncludeCount } = this.options;
+        const limited = this.openIncludes ?? maxIncludeDepth ?? maxIncludeCount;
         const reject = (path: string) =>
             new CrudClientError(
                 `Field "${path}" cannot be selected`,
@@ -222,7 +229,7 @@ export class CrudFieldPolicy {
                 ERROR_CODES.INVALID_QUERY_PARAMS,
                 { parameter: 'select' },
             );
-        // 스키마 없이는 이름이 관계인지 알 수 없다. include 제한을 걸었다면 우회로를 열지 않는다.
+        // 스키마 없이는 이름이 관계인지 알 수 없다. 관계를 전부 연 것이 아니면 우회로를 열지 않는다.
         if (!this.hasSchema && limited !== undefined) throw reject(select.join(','));
         this.checkIncludes(this.selectedRelations(select));
         for (const path of select) {

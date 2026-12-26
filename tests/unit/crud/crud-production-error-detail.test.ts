@@ -249,6 +249,7 @@ describe('운영의 CRUD 훅 — HttpRejection 은 그 상태·코드·문장으
         const router = new ExpressRouter();
         router.CRUD('default', 'item', {
             only: ['create'],
+            allowedAttributes: ['name'],
             hooks: {
                 beforeCreate: async () => {
                     throw new HttpRejection(409, 'ITEM_CLOSED', 'This item is closed');

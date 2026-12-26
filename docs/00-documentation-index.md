@@ -28,6 +28,7 @@
 | 15 | **[🔐 인증 가이드](./15-authentication.md)** | 15분 | ⭐⭐ | 로그인, 토큰 검증, CRUD 행 소유권의 동작하는 예제 |
 | 16 | **[⬆️ 0.3.0 마이그레이션](./16-migration-core-register.md)** | 5분 | ⭐⭐ | 코어 등록 방식 전환: 생성 파일이 `.kusto/generated/` 로 옮겨져 CI·스크립트·컨테이너에서 바꿀 것 |
 | 17 | **[📦 npm 패키지로 전환](./17-migration-npm-package.md)** | 10분 | ⭐⭐ | `src/core` 를 복사하는 대신 `@expressjs-kusto/core` 를 설치하는 방식으로 바꾸기 |
+| 18 | **[⬆️ 0.4.0 마이그레이션](./18-migration-0.4.0.md)** | 5분 | ⭐⭐ | `CRUD()` 의 관계·받을 속성·삭제된 행이 닫힌 기본값으로 바뀜, 본문 한도 1MB |
 
 
 

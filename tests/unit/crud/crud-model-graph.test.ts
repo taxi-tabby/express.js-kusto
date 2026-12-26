@@ -64,7 +64,9 @@ beforeAll(() => {
 });
 afterAll(() => jest.restoreAllMocks());
 
-const runtime = (model: string, options = {}) => new CrudRuntime('default', {}, model, options);
+const OPEN = { allowedIncludes: 'all', allowedAttributes: 'all' } as const;
+const runtime = (model: string, options = {}) =>
+    new CrudRuntime('default', {}, model, { ...OPEN, ...options });
 const query = (value: Record<string, unknown>) => ({ query: value }) as any;
 
 describe('CrudRuntime.parseId — 스키마 타입으로 읽는다', () => {
@@ -144,9 +146,10 @@ describe('CrudFieldPolicy', () => {
     const enforce =
         (params: object, options: CrudFieldPolicyOptions = {}) =>
         () =>
-            new CrudFieldPolicy(new CrudModelGraph('default'), 'order', 'id', options).enforce(
-                params as any,
-            );
+            new CrudFieldPolicy(new CrudModelGraph('default'), 'order', 'id', {
+                ...OPEN,
+                ...options,
+            }).enforce(params as any);
     const filter = (path: string) => ({ filter: { [path]: { eq: 'x' } } });
 
     it('다른 경로에서 감춘 필드도 같은 모델이면 조건으로 쓸 수 없다', () => {
@@ -187,7 +190,7 @@ describe('스키마를 읽지 못했을 때의 정책', () => {
         jest.spyOn(graph, 'fields').mockReturnValue(undefined);
         new CrudFieldPolicy(graph, 'post', 'id', options).enforce(params as any);
     };
-    const options = { serializeIncludes: { author: { omit: ['password'] } } } as any;
+    const options = { ...OPEN, serializeIncludes: { author: { omit: ['password'] } } } as any;
 
     it('serializer 가 있으면 항목이 적힌 관계 경로만 연다', () => {
         expect(enforce({ include: ['author'] }, options)).not.toThrow();
@@ -196,8 +199,10 @@ describe('스키마를 읽지 못했을 때의 정책', () => {
         expect(enforce({ filter }, options)).toThrow(/not allowed/);
     });
 
-    it('serializer 가 없으면 관계를 막지 않는다', () => {
-        expect(enforce({ include: ['comments.author'] }, {})).not.toThrow();
+    it("serializer 가 없으면 'all' 일 때만 관계를 연다", () => {
+        expect(enforce({ include: ['comments.author'] }, OPEN)).not.toThrow();
+        expect(enforce({ include: ['comments.author'] }, {})).toThrow(/not allowed/);
+        expect(enforce({ select: ['title', 'author'] }, {})).toThrow(/cannot be selected/);
     });
 });
 
@@ -208,7 +213,10 @@ describe('자기 참조 관계와 scope', () => {
         findMany: jest.fn(async () => [{ id: 2 }]),
     });
     const build = (model: object) =>
-        new CrudRuntime('default', { node: model }, 'node', { scope: () => ({ tenant: 1 }) });
+        new CrudRuntime('default', { node: model }, 'node', {
+            ...OPEN,
+            scope: () => ({ tenant: 1 }),
+        });
     const req = {
         params: { id: '1' },
         query: {},
@@ -240,7 +248,7 @@ describe('자기 참조 관계와 scope', () => {
                     },
                 },
                 'area',
-                { scope: () => ({ tenant: 7 }) },
+                { ...OPEN, scope: () => ({ tenant: 7 }) },
             );
         const request = (attributes: object, id?: string) =>
             ({

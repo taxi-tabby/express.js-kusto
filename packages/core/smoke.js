@@ -250,7 +250,10 @@ export default router.build();
         'src/app/routes/users/route.ts': `
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 const router = new ExpressRouter();
-router.CRUD('default', 'user', { only: ['index', 'show', 'create', 'update', 'destroy'] });
+router.CRUD('default', 'user', {
+    only: ['index', 'show', 'create', 'update', 'destroy'],
+    allowedAttributes: ['name'],
+});
 export default router.build();
 `,
         // 틀린 코드가 오류로 잡히지 않으면 @ts-expect-error 자체가 오류가 된다.
@@ -276,6 +279,8 @@ router.WITH('missing');
 router.WITH('tag', { value: 1 });
 // @ts-expect-error 없는 모델
 router.CRUD('default', 'missing', { only: ['index'] });
+// @ts-expect-error 받을 속성을 적지 않은 쓰기
+router.CRUD('default', 'user', { only: ['create'] });
 // @ts-expect-error 없는 DB
 export abstract class Wrong extends BaseRepository<'missing'> {}
 `,

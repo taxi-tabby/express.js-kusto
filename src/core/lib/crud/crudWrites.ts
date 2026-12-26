@@ -6,7 +6,7 @@ import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { CrudClientError } from '@lib/crud/crudClientError';
 import { CrudValidationError } from '@lib/crud/crudErrorResponse';
 import type { CrudRuntime, Where } from '@lib/crud/crudRuntime';
-import { DEFAULT_PRIMARY_KEY } from '@lib/crud/crudConstants';
+import { ALLOW_ALL, DEFAULT_PRIMARY_KEY } from '@lib/crud/crudConstants';
 import { getSmartPrimaryKeyParser } from '@lib/crud/primaryKeyParsers';
 
 /** 관계를 어떻게 바꿀지. 리소스 문서의 update 는 언제나 `replace` 다. */
@@ -199,7 +199,7 @@ function assertAllowed(rt: CrudRuntime, name: string, pointer: string): void {
         throw badRequest(`"${name}" cannot be set`, 'INVALID_ATTRIBUTES', pointer);
     }
     const { allowedAttributes } = rt.options;
-    if (allowedAttributes && !allowedAttributes.includes(name)) {
+    if (allowedAttributes !== ALLOW_ALL && !allowedAttributes?.includes(name)) {
         throw badRequest(`"${name}" cannot be set`, 'INVALID_ATTRIBUTES', pointer);
     }
 }

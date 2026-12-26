@@ -516,7 +516,7 @@ export default [
 
 보안/파싱/로깅 정책으로, 합리적 기본값을 제공하되 사용자가 조정·교체할 수 있습니다. `@core/index` 에서 `defaultGlobalMiddleware()` 로 가져옵니다(순서대로 적용).
 
-helmet(보안 헤더) → CORS(`CORS_WHITELIST` 화이트리스트) → cookie-parser → body-parser(JSON + URL-encoded, 50mb, `application/vnd.api+json`) → 요청 로깅(`Footwalk`)
+helmet(보안 헤더) → CORS(`CORS_WHITELIST` 화이트리스트) → cookie-parser → body-parser(JSON + URL-encoded, 1mb, `application/vnd.api+json`) → 요청 로깅(`Footwalk`)
 
 `src/app/routes/middleware.ts` 는 **얇고 선택적인** 사용자 파일입니다.
 
@@ -531,6 +531,7 @@ export default [
 
 - **파일이 없거나 정책 미들웨어가 0개면** 로더가 `defaultGlobalMiddleware()` 기본을 자동 적용합니다(안전한 기본값).
 - 정책을 조정하려면 옵션을 넘깁니다: `defaultGlobalMiddleware({ corsWhitelist, bodyLimit, helmet, disableRequestLog })`.
+- 본문이 `bodyLimit`(기본 1mb)을 넘으면 413 입니다. 본문은 인증보다 먼저 메모리에 읽히므로 필요한 만큼만 올리세요(`bodyLimit: '10mb'`). 파일은 `*_FILE` 라우트로 받으며 이 한도와 관계없습니다.
 - 쿠키 기반 인증(credentials)을 사용한다면 CSRF 대응을 이곳에서 직접 추가하세요(프레임워크 기본 CSRF 미들웨어는 제공하지 않습니다).
 
 #### 실효 요청 순서
@@ -1105,7 +1106,7 @@ router.CRUD('user', 'user', {
 });
 ```
 
-- **`CRUD`** - CRUD 엔드포인트를 자동으로 생성합니다. `only` 나 `except` 로 여는 액션을 적어야 합니다([CRUD 라우터 가이드](./06-crud-router.md)).
+- **`CRUD`** - CRUD 엔드포인트를 자동으로 생성합니다. `only` 나 `except` 로 여는 액션을 적어야 하고, 생성·수정을 열면 받을 속성(`allowedAttributes`)도 적어야 합니다([CRUD 라우터 가이드](./06-crud-router.md)).
 
 
 

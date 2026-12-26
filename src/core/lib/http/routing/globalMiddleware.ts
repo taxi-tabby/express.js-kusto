@@ -18,10 +18,16 @@ import { JSON_API_CONTENT_TYPE } from '@lib/crud/jsonApiConstants';
  * (필수 미들웨어 — req.kusto 주입 / clientIp / 전역 에러 — 는 Core 가 별도로 소유한다. 여기엔 없다.)
  */
 
+/**
+ * JSON·폼 본문의 기본 한도. 본문은 인증 미들웨어보다 먼저 통째로 메모리에 읽히므로 작게 둔다.
+ * 파일은 `*_FILE` 라우트로 받고, 큰 JSON 을 받는 앱만 `bodyLimit` 을 올린다.
+ */
+export const DEFAULT_BODY_LIMIT = '1mb';
+
 export interface GlobalMiddlewareOptions {
     /** CORS 허용 오리진. 미지정 시 env `CORS_WHITELIST`(JSON 배열 또는 콤마 구분)에서 읽음. */
     corsWhitelist?: string[];
-    /** body 파서 크기 한도(기본 '50mb'). */
+    /** body 파서 크기 한도(기본 {@link DEFAULT_BODY_LIMIT}). */
     bodyLimit?: string;
     /** helmet 옵션 override(미지정 시 기본 CSP). */
     helmet?: Parameters<typeof helmet>[0];
@@ -117,7 +123,7 @@ function requestLogMiddleware(req: Request, res: Response, next: NextFunction): 
  * helmet → cors → cookieParser → body(json+urlencoded) → requestLog.
  */
 export function defaultGlobalMiddleware(options: GlobalMiddlewareOptions = {}): RequestHandler[] {
-    const limit = options.bodyLimit ?? '50mb';
+    const limit = options.bodyLimit ?? DEFAULT_BODY_LIMIT;
     const whitelist = resolveCorsWhitelist(options.corsWhitelist);
     const stack: RequestHandler[] = [
         helmet(options.helmet ?? DEFAULT_HELMET),

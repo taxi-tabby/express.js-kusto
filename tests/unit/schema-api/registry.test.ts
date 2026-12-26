@@ -94,7 +94,13 @@ describe('CrudSchemaRegistry', () => {
         expect(crudInfo('User').allowedFilters).toEqual(['id']);
         registry.registerSchema('blog', 'user', '/users', { allowedFilters: [] });
         expect(crudInfo('User').allowedFilters).toEqual([]);
+        expect(crudInfo('User')).toMatchObject({ allowedIncludes: [], allowedParams: [] });
+        registry.registerSchema('blog', 'user', '/users', {
+            allowedIncludes: 'all',
+            allowedAttributes: 'all',
+        });
         expect(crudInfo('User').allowedIncludes).toEqual(['posts', 'profile']);
+        expect(crudInfo('User').allowedParams).toContain('email');
     });
 
     it('CRUD 가 없는 모델에는 액션도 경로도 지어내지 않는다', () => {

@@ -27,7 +27,7 @@ npm install @expressjs-kusto/core express@5 @prisma/client@7
 npm install -D prisma@7 typescript@5 ts-node @types/node @types/express
 ```
 
-**Use Prisma 7.** Without a version number, `npm install prisma` installs Prisma 8, a different ORM without `PrismaClient` that does not work with this framework. `npm audit fix --force` can also change Prisma to 8, so do not use it.
+**Use Prisma 7.** Without a version number, `npm install prisma` installs Prisma 8, a different ORM without `PrismaClient` that does not work with this framework. `npm audit fix --force` can also change Prisma to 8, so do not use it. Prisma 7 receives fixes until June 22, 2028; see the [plan after that](https://github.com/taxi-tabby/express.js-kusto/blob/main/docs/03-database-management.md#prisma-7-이후의-계획) (in Korean).
 
 Install only the adapter for your database:
 

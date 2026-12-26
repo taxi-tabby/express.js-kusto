@@ -41,7 +41,7 @@ router
     .WITH('authJwtRequired')                                // guards ONLY the next route (POST)
     .POST(createHandler)
     .WITH('authRateLimiterDefault', { maxRequests: 100 })  // before CRUD(): guards every CRUD route
-    .CRUD('default', 'user', { except: [], softDelete: { enabled: true, field: 'deletedAt' } });
+    .CRUD('default', 'user', { only: ['index', 'show', 'destroy'], softDelete: { enabled: true, field: 'deletedAt' } });
 
 export default router.build();
 ```
@@ -64,9 +64,13 @@ async (req: ValidatedRequest, res: Response, injected: Injectable, repo: Reposit
 
 Five parameters are injected automatically, and `req.validatedData` holds the validated body/query/params.
 
+## CRUD: nothing opens unasked
+
+`router.CRUD()` needs `only` or `except`. If it opens `create` or `update` it also needs `allowedAttributes`, the fields and relationships a client may set; otherwise the app does not boot. Never add fields such as `role` or an owner id there: set them in a `beforeCreate` hook. `?include_deleted=true` needs `softDelete.allowIncludeDeleted`. Use `'all'` for `allowedAttributes` or `allowedIncludes` only when every field of the models, including ones added later, may be public.
+
 ## CRUD include policy
 
-`router.CRUD()` converts the client's `?include=author,comments.author` into a Prisma `include` and loads relations in a single query (since Prisma itself does not support lazy loading, there is no structural N+1 risk). However, allowing this without limit poses a DoS / information-exposure risk, so the policy can be enforced through the following 4 options.
+`router.CRUD()` converts the client's `?include=author,comments.author` into a Prisma `include` and loads relations in a single query (since Prisma itself does not support lazy loading, there is no structural N+1 risk). Relations are closed until `allowedIncludes` names them, because an opened relation returns every field of the related model: hide fields such as `passwordHash` with `serializeIncludes`. The following 4 options set the policy.
 
 ```typescript
 router.CRUD('default', 'post', {
@@ -82,7 +86,7 @@ router.CRUD('default', 'post', {
 |---|---|---|
 | `maxIncludeCount` | Validates the number of include items the client sent | 400 `INCLUDE_LIMIT_EXCEEDED` |
 | `maxIncludeDepth` | Validates each item's dot depth | 400 `INCLUDE_DEPTH_EXCEEDED` |
-| `allowedIncludes` | Whitelist matching — allows an exact match or a prefix of an allowed path. Example: with `['comments.author']`, `comments` is also allowed, while `comments.posts` is rejected | 400 `INCLUDE_NOT_ALLOWED` |
+| `allowedIncludes` | The relations a client may see (`'all'` = every one). When omitted, only `defaultIncludes` are open. Also applies to `select`, relation filters and sorts, and the relation routes (404). Allows an exact match or a prefix of an allowed path. Example: with `['comments.author']`, `comments` is also allowed, while `comments.posts` is rejected | 400 `INCLUDE_NOT_ALLOWED` |
 | `defaultIncludes` | Merged with the client request and always loaded. Bypasses policy validation (server-trusted) | — |
 
 Validation/merging applies to the 4 operations `index`, `show`, `create`, and `update`. **`create` / `update` also accept the `?include=` query and populate the response's `included` array.**

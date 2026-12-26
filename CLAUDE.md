@@ -7,7 +7,7 @@ This project is a REST API server built with [Express.js-Kusto](https://github.c
 - Never edit `node_modules/@expressjs-kusto/core` or `.kusto/` (generated). Extend the framework from `src/app/` instead.
 - Read the `AGENTS.md` of a folder in `src/app/` before you change files there. It describes the conventions of that folder.
 - Express 5 route syntax: named wildcards (`/*name`), optional groups (`{...}`). `req.body` is `undefined` when no body parser matched.
-- `router.CRUD()` requires `only` or `except`. `WITH()` guards only the next route; use the folder's `middleware.ts` for a whole folder.
+- `router.CRUD()` requires `only` or `except`, and `allowedAttributes` when it opens `create` or `update`. Relations stay closed unless `allowedIncludes` names them; an opened relation returns every field, so hide secrets with `serializeIncludes`. `WITH()` guards only the next route; use the folder's `middleware.ts` for a whole folder.
 - Do not use `$runDistributedTransaction()`.
 - In server code, log with `log` from `@ext/winston`, not `console`.
 

@@ -80,6 +80,7 @@ Framework-essential middleware registered by `Core` (not user-overridable).
 Built-in replacement for npm `cors` 2.8 with the same options and headers; public through `@core/index`.
 
 - **Key exports**: `cors(options | delegate)`, types `CorsOptions`, `CorsOptionsDelegate`, `StaticOrigin`, `CustomOrigin`.
+- **Plain Node responses**: works without Express, like the original. Use only `getHeader`/`setHeader` here, never `res.vary()` or other Express methods.
 - **Keep closed on missing values**: a falsy `origin`, including an explicit `undefined`, sends no CORS header. Only an absent key means `'*'`. Never "fix" this into a default.
 - **Deliberate differences** (listed at the top of the file): unknown origin values (a Promise, a URL) allow nobody, stateless RegExp matching, `Vary: Origin` on rejected origins and origin errors, no options from `Object.prototype`.
 

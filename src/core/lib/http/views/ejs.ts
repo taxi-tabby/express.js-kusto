@@ -628,11 +628,19 @@ export const ejs: Ejs = {
 /**
  * `app.engine('ejs', ejsViewEngine(app))` 로 등록한다. `views`·`view cache`·`view options` 를 **앱에서**
  * 읽는다. `res.render(view, req.query)` 처럼 요청이 `settings` 를 채워도 옵션이 되지 않는다.
+ *
+ * 마운트한 하위 앱은 이 엔진을 물려받는다. `views` 는 Express 가 `this` 로 주는 View 에서 읽어 하위 앱의 것을
+ * 쓰지만, 나머지 둘은 `app` 의 것이다. 하위 앱에 따로 두려면 그 앱에도 등록한다.
  */
 export function ejsViewEngine(app: Application) {
-    return (filename: string, data: object, callback: EjsCallback): void => {
+    return function (
+        this: { root?: string | string[] } | undefined,
+        filename: string,
+        data: object,
+        callback: EjsCallback,
+    ): void {
         const options: EjsOptions = {
-            views: app.get('views'),
+            views: this?.root ?? app.get('views'),
             cache: app.enabled('view cache'),
             ...app.get('view options'),
         };

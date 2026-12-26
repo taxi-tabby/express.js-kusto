@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import express from 'express';
 import request from 'supertest';
 import { cors } from '@lib/http/routing/corsMiddleware';
@@ -20,6 +21,26 @@ async function send(options: Parameters<typeof cors>[0], req: Send = {}) {
     if (req.origin !== undefined) call.set('Origin', req.origin);
     return call.set(req.headers ?? {});
 }
+
+describe('cors — Express 밖', () => {
+    it.each(['get', 'options'] as const)(
+        'Node 의 http 서버에서도 동작한다 (%s)',
+        async (method) => {
+            const handler = cors({ origin: [ORIGIN] });
+            const server = createServer((req, res) => {
+                res.setHeader('Vary', 'Accept-Encoding, origin');
+                handler(req as express.Request, res as express.Response, () => res.end('app'));
+            });
+            const res = await request(server)[method]('/').set('Origin', ORIGIN);
+            expect(res.headers[ACAO]).toBe(ORIGIN);
+            expect(res.headers.vary).toBe(
+                method === 'get'
+                    ? 'Accept-Encoding, origin'
+                    : 'Accept-Encoding, origin, Access-Control-Request-Headers',
+            );
+        },
+    );
+});
 
 describe('cors — origin', () => {
     it('옵션이 없으면 모든 origin 을 연다', async () => {

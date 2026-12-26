@@ -359,6 +359,18 @@ describe('ejsViewEngine — Express 연결', () => {
         expect((await request(appWith()).get('/from-views')).text).toBe('[o]');
     });
 
+    it('마운트한 하위 앱의 include 는 하위 앱의 views 에서 찾는다', async () => {
+        const parent = express();
+        parent.engine('ejs', ejsViewEngine(parent));
+        parent.set('views', '/nowhere');
+        const child = express();
+        child.set('view engine', 'ejs');
+        child.set('views', [DIR, file('partials')]);
+        child.get('/', (_req, res) => res.render('from-views', { name: 'o' }));
+        parent.use('/child', child);
+        expect((await request(parent).get('/child')).text).toBe('[o]');
+    });
+
     it('view cache 와 view options 를 앱 설정에서 읽는다', async () => {
         const app = appWith({ 'view cache': true, 'view options': { root: DIR } });
         expect((await request(app).get('/absolute')).text).toBe('[o]');

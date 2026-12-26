@@ -24,9 +24,10 @@ import { cookieParser, cors, ejs } from '@core/index';
 
 ### 화면(`res.render`)을 쓴다면
 
-내장 엔진은 EJS 3 이 아니라 **EJS 7** 과 같습니다. 템플릿 문법은 그대로이고 다음 둘이 바뀝니다.
+내장 엔진은 EJS 3 이 아니라 **EJS 7** 과 같습니다. 태그 문법은 그대로이고 다음 셋이 바뀝니다.
 
 - `res.render('page', { delimiter: '?' })` 처럼 데이터에 섞은 옵션은 무시합니다. `app.set('view options', { delimiter: '?' })` 를 쓰세요. 요청 데이터가 옵션이 되는 것을 막습니다.
+- `locals` 가 `Object.prototype` 을 물려받지 않습니다. `locals.hasOwnProperty('user')` 나 `hasOwnProperty('user')` 를 쓴 화면은 오류가 나니 `'user' in locals` 로 바꾸세요. 한꺼번에 되돌리려면 `app.set('view options', { unsafePrototypeLocals: true })` 를 씁니다.
 - 브라우저용 함수를 만드는 `client` 옵션이 없습니다.
 
 EJS 3 을 계속 쓰려면 `ejs@3` 을 설치하고 확장의 `onInit` 에서 `app.engine('ejs', require('ejs').renderFile)` 로 바꿉니다.

@@ -160,6 +160,10 @@ export class Core {
         // 중첩 객체를 전제로 하므로 Express 4 의 기본값('extended', qs)을 유지한다.
         this._app.set('query parser', 'extended');
 
+        // Express 는 등록되지 않은 확장자를 같은 이름의 npm 패키지에서 찾는다. 확장의 onInit 이 다른 엔진으로
+        // 바꿀 수 있도록 그보다 먼저 등록한다.
+        this._app.engine('ejs', ejsViewEngine(this._app));
+
         // JSON parsing middleware is handled by global middleware.ts
         // No need to add express.json() here as it's already in src/app/routes/middleware.ts
 
@@ -229,8 +233,6 @@ export class Core {
     }
 
     private setupViews(): void {
-        // Express 는 등록되지 않은 확장자를 같은 이름의 npm 패키지에서 찾는다.
-        this._app.engine('ejs', ejsViewEngine(this._app));
         this._app.set('view engine', this._config.viewEngine);
         // webpack 은 `src/app/views` 를 번들 옆 `views/` 로 복사한다. dist 만 배포하면 설정 경로
         // (`./src/app/views`)는 없으므로 번들 쪽을 먼저 찾는다.

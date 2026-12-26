@@ -51,6 +51,14 @@ const joined = (value: string | string[] | undefined): string | undefined =>
 const isString = (value: unknown): value is string =>
     typeof value === 'string' || value instanceof String;
 
+/** `res.vary` 는 Express 에만 있다. 원본처럼 Node 의 http 응답에서도 동작해야 한다. */
+function addVary(res: Response, field: string): void {
+    const current = [res.getHeader('Vary') ?? []].flat().join(', ');
+    const fields = current.toLowerCase().split(/\s*,\s*/);
+    if (fields.includes('*') || fields.includes(field.toLowerCase())) return;
+    res.setHeader('Vary', current ? `${current}, ${field}` : field);
+}
+
 function isOriginAllowed(origin: string | undefined, allowed: StaticOrigin): boolean {
     if (Array.isArray(allowed)) return allowed.some((entry) => isOriginAllowed(origin, entry));
     if (isString(allowed)) return origin === String(allowed);
@@ -66,7 +74,7 @@ function setOrigin(res: Response, origin: StaticOrigin, requestOrigin: string | 
         res.setHeader('Access-Control-Allow-Origin', '*');
         return;
     }
-    res.vary('Origin');
+    addVary(res, 'Origin');
     const value = isString(origin)
         ? String(origin)
         : isOriginAllowed(requestOrigin, origin)
@@ -80,7 +88,7 @@ function setPreflightHeaders(req: Request, res: Response, options: CorsOptions):
     if (methods) res.setHeader('Access-Control-Allow-Methods', methods);
 
     const configured = options.allowedHeaders || options.headers;
-    if (!configured) res.vary('Access-Control-Request-Headers');
+    if (!configured) addVary(res, 'Access-Control-Request-Headers');
     const allowedHeaders = joined(configured || req.headers['access-control-request-headers']);
     if (allowedHeaders) res.setHeader('Access-Control-Allow-Headers', allowedHeaders);
 
@@ -98,7 +106,7 @@ export function cors(options?: CorsOptions | CorsOptionsDelegate): RequestHandle
         getOptions(req, (optionsError, given) => {
             const dynamic = typeof options === 'function';
             if (optionsError) {
-                res.vary('Origin');
+                addVary(res, 'Origin');
                 return next(optionsError);
             }
             const current: CorsOptions = Object.assign(Object.create(null), { origin: '*' }, given);
@@ -123,13 +131,13 @@ export function cors(options?: CorsOptions | CorsOptionsDelegate): RequestHandle
             const { origin } = current;
             if (!origin) {
                 // 고정된 옵션이면 모든 응답이 같다. 함수가 정했으면 origin 마다 다를 수 있다.
-                if (dynamic) res.vary('Origin');
+                if (dynamic) addVary(res, 'Origin');
                 return next();
             }
             if (typeof origin !== 'function') return respond(origin);
             origin(req.headers.origin, (originError, allowed) => {
                 if (allowed && !originError) return respond(allowed);
-                res.vary('Origin');
+                addVary(res, 'Origin');
                 next(originError || undefined);
             });
         });

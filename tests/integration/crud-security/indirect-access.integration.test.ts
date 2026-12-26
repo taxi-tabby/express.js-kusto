@@ -51,11 +51,10 @@ describe('CRUD 간접 접근 (통합)', () => {
     describe('삭제된 행은 목록 관계로도 보이지 않는다', () => {
         it.each(['/users/u1/posts', '/users/u1/relationships/posts'])('%s', async (url) => {
             expect(ids((await get(users(SOFT), url)).data)).toEqual(['p1', 'p4']);
-            expect(ids((await get(users(SOFT), `${url}?include_deleted=true`)).data)).toEqual([
-                'p1',
-                'p3',
-                'p4',
-            ]);
+            const deleted = `${url}?include_deleted=true`;
+            expect((await request(users(SOFT)).get(deleted)).status).toBe(403);
+            const open = users({ softDelete: { ...SOFT.softDelete, allowIncludeDeleted: true } });
+            expect(ids((await get(open, deleted)).data)).toEqual(['p1', 'p3', 'p4']);
         });
 
         it('include · select · 필터', async () => {

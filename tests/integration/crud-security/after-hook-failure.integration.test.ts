@@ -91,7 +91,8 @@ describe('CRUD after 훅의 실패 (통합)', () => {
 
     it('삭제와 복구', async () => {
         const hard = await request(app({ hooks: { afterDestroy: fail } })).delete('/users/u2');
-        expect(hard.status).toBe(204);
+        expect(hard.status).toBe(200);
+        expect(hard.body.meta).toEqual({ afterCommitFailed: true });
         expect(await user('u2')).toBeNull();
         expect(errorLog).toHaveBeenCalledTimes(1);
 

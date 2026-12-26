@@ -62,7 +62,7 @@ describe('CRUD soft delete 흐름 (통합)', () => {
     it('?include_deleted=true 일 때 deletedAt 이 채워진 row 도 반환한다', async () => {
         const app = buildTestApp(
             fixture,
-            { softDelete: { enabled: true, field: 'deletedAt' } },
+            { softDelete: { enabled: true, field: 'deletedAt', allowIncludeDeleted: true } },
             'User',
             '/users',
         );

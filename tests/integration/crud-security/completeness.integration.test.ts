@@ -200,15 +200,17 @@ describe('CRUD 완성도 (통합)', () => {
             });
         });
 
-        it('allowIncludeDeleted 로 include_deleted 를 막을 수 있다', async () => {
+        it('include_deleted 는 allowIncludeDeleted 로 연 요청만 쓸 수 있다', async () => {
             const guarded = {
                 softDelete: {
                     ...SOFT.softDelete,
                     allowIncludeDeleted: (req: any) => req.get('x-role') === 'admin',
                 },
             };
+            const open = { softDelete: { ...SOFT.softDelete, allowIncludeDeleted: true } };
             const url = '/posts/p1?include_deleted=true';
-            expect((await request(app(SOFT)).get(url)).status).toBe(200);
+            expect((await request(app(SOFT)).get(url)).status).toBe(403);
+            expect((await request(app(open)).get(url)).status).toBe(200);
             expect((await request(app(guarded)).get(url)).status).toBe(403);
             const admin = await request(app(guarded)).get(url).set('x-role', 'admin');
             expect(admin.status).toBe(200);

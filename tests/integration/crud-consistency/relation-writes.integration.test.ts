@@ -475,6 +475,7 @@ describe('CRUD 관계 쓰기 (통합)', () => {
             const { CrudRuntime } = require('@lib/crud/crudRuntime');
             const { prepareUpdate } = require('@lib/crud/crudWrites');
             const rt = new CrudRuntime('default', fixture.prisma, 'Ledger', {
+                allowedAttributes: 'all',
                 scope: () => ({ owner: 'a' }),
             });
             const data = {
@@ -506,6 +507,7 @@ describe('CRUD 관계 쓰기 (통합)', () => {
                 const { CrudRuntime } = require('@lib/crud/crudRuntime');
                 const { prepareUpdate } = require('@lib/crud/crudWrites');
                 const rt = new CrudRuntime('default', fixture.prisma, 'Comment', {
+                    allowedAttributes: 'all',
                     ...options,
                     scope: () => ({ authorId: 'u1' }),
                 });
@@ -537,6 +539,7 @@ describe('CRUD 관계 쓰기 (통합)', () => {
             const { CrudRuntime } = require('@lib/crud/crudRuntime');
             const { prepareUpdate } = require('@lib/crud/crudWrites');
             const rt = new CrudRuntime('default', fixture.prisma, 'Ledger', {
+                allowedAttributes: 'all',
                 scope: () => ({ OR: [{ owner: 'a' }, { parent: { is: { owner: 'a' } } }] }),
             });
             const attributes = { parentId: '2' };

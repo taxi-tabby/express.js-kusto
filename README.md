@@ -17,7 +17,7 @@ A TypeScript framework for building REST APIs on Express 5. Folders become URLs,
 ## Requirements
 
 - Node.js 20.19 or later in the 20.x line, 22.12 or later in the 22.x line, or 24 and later
-- Prisma 7, which new projects already include. Prisma 8 is a different ORM without `PrismaClient` and [does not work with this framework](./docs/03-database-management.md#prisma-는-7-을-씁니다).
+- Prisma 7, which new projects already include and which receives fixes until June 22, 2028. Prisma 8 is a different ORM without `PrismaClient` and [does not work with this framework](./docs/03-database-management.md#prisma-는-7-을-씁니다). See the [plan after Prisma 7](./docs/03-database-management.md#prisma-7-이후의-계획).
 
 ## Quick start
 
@@ -124,9 +124,9 @@ These steps need a running PostgreSQL server. For another database, first change
     export default router.build();
     ```
 
-This adds `GET /users` and `GET /users/:id`. If the model has relations, it also adds routes for reading them. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
+This adds `GET /users` and `GET /users/:id`. Relations stay closed until you name them in `allowedIncludes`. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
 
-You always choose which actions to open with `only` or `except`. CRUD endpoints have no authentication of their own, so read the [authentication guide](./docs/15-authentication.md) before you open `create`, `update` or `destroy`.
+You always choose which actions to open with `only` or `except`. If you open `create` or `update`, you also list the fields clients may set in `allowedAttributes`. CRUD endpoints have no authentication of their own, so read the [authentication guide](./docs/15-authentication.md) before you open `create`, `update` or `destroy`.
 
 ## Project structure
 

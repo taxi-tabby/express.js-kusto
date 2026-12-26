@@ -213,7 +213,7 @@ export {
 // 내부 위임용 value import (P1-10b: private wrapMiddleware 가 단일 출처에 위임)
 import { reasonOrError, wrapMiddleware } from '@lib/http/routing/middlewareHelpers';
 
-import type { CrudActionChoice } from '@lib/crud/crudConstants';
+import type { AllowList, CrudActionChoice } from '@lib/crud/crudConstants';
 import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
 
 /**
@@ -251,7 +251,7 @@ export interface FileUploadOptions {
 
 /** 업로드 한도의 기본값. multer 의 기본은 둘 다 무제한이다. */
 const DEFAULT_UPLOAD_LIMITS: FileUploadLimits = { fields: 100, parts: 1000 };
-/** 메모리 저장소의 파일당 기본 한도 — 전역 body-parser 의 기본(50mb)과 같다. */
+/** 메모리 저장소의 파일당 기본 한도. JSON 본문의 한도(`bodyLimit`)와는 별개다. */
 const DEFAULT_MEMORY_FILE_SIZE = 50 * 1024 * 1024;
 
 /** `STATIC` 의 옵션: `express.static` 옵션 전체와 마운트 경로. */
@@ -2929,11 +2929,13 @@ export class ExpressRouter {
             maxIncludeDepth?: number;
 
             /**
-             * 허용된 include 경로 화이트리스트.
-             * 미지정 시 모든 관계 허용. 지정 시 목록에 없는 경로는 400 으로 거부.
+             * 클라이언트가 볼 수 있는 관계 경로. 적은 것만 열리고, 적지 않으면
+             * {@link defaultIncludes} 만 열린다. 전부 열려면 `'all'`.
              * 정확 일치 또는 허용 경로의 얕은 부분 경로(prefix)가 허용된다.
+             * include · select · 관계 필터와 정렬 · 관계 조회 라우트에 모두 적용된다.
+             * NOTE: 관계 모델의 필드는 전부 나간다. 감출 필드는 {@link serializeIncludes} 로 뺀다.
              */
-            allowedIncludes?: string[];
+            allowedIncludes?: AllowList;
 
             /**
              * `?filter[...]` 에 쓸 수 있는 필드 경로 목록 (예: 'title', 'author.name').
@@ -2948,10 +2950,11 @@ export class ExpressRouter {
             allowedSorts?: string[];
 
             /**
-             * 클라이언트가 create/update/atomic 의 attributes 로 보낼 수 있는 필드 목록.
-             * 지정 시 목록에 없는 속성은 400 으로 거부한다.
+             * 클라이언트가 create/update/atomic 과 관계 수정으로 정할 수 있는 필드와 관계.
+             * 목록에 없으면 400. create 나 update 를 열면 반드시 적는다(없으면 부팅 실패).
+             * 전부 받으려면 `'all'`.
              */
-            allowedAttributes?: string[];
+            allowedAttributes?: AllowList;
 
             /** `?page[size]=` 의 최대값. 넘으면 400 (기본값: 1000). */
             maxPageSize?: number;
@@ -2986,7 +2989,7 @@ export class ExpressRouter {
                 enabled: boolean;
                 field: string;
                 /**
-                 * `?include_deleted=true` 로 삭제된 행을 볼 수 있는가 (기본값: true).
+                 * `?include_deleted=true` 로 삭제된 행을 볼 수 있는가 (기본값: false).
                  * 함수면 요청마다 정한다. 허용되지 않은 요청은 403.
                  */
                 allowIncludeDeleted?: boolean | ((req: Request) => boolean);

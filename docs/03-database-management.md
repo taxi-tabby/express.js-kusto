@@ -210,7 +210,7 @@ datasource db {
 
 ### Prisma 는 7 을 씁니다
 
-Prisma 8 은 7 의 다음 버전이 아니라 새로 만든 ORM 입니다. `PrismaClient` 와 `findMany` 같은 쿼리, `prisma generate` 가 없어 이 프레임워크에서 동작하지 않습니다. Prisma 7 은 2028년 6월 22일까지 버그와 보안 수정을 받습니다.
+Prisma 8 은 7 의 다음 버전이 아니라 새로 만든 ORM 입니다. `PrismaClient` 와 `findMany` 같은 쿼리, `prisma generate` 가 없어 이 프레임워크에서 동작하지 않습니다. Prisma 7 은 2028년 6월 22일까지 버그와 보안 수정을 받습니다. 그 뒤의 계획은 [아래](#prisma-7-이후의-계획)에 있습니다.
 
 - `npm install prisma` 처럼 버전을 적지 않으면 8 이 설치됩니다. `prisma@7`, `@prisma/client@7` 로 적으세요.
 - `npm audit fix --force` 는 Prisma 를 8 로 바꿉니다. `effect` 와 `mysql2` 경고는 `package.json` 에 다음을 넣고 `npm install` 하면 없어집니다. 새 템플릿에는 들어 있습니다.
@@ -223,6 +223,27 @@ Prisma 8 은 7 의 다음 버전이 아니라 새로 만든 ORM 입니다. `Pris
 ```
 >
 > 두 어댑터는 그 DB 를 쓰는 프로젝트에만 필요합니다. 설치하지 않아도 타입 검사와 빌드는 통과하고, 해당 provider 의 DB 가 있으면 부팅할 때 설치 명령을 로그로 알려 줍니다. 번들에 포함되지 않고 실행할 때 `node_modules` 에서 읽으므로 `dependencies` 에 설치하세요.
+
+### Prisma 7 이후의 계획
+
+2026년 12월 기준의 방향이며, 바뀌면 이 절을 고칩니다.
+
+**지금은 7 을 유지합니다.** Prisma 8 의 정식 지원은 PostgreSQL 뿐이고, 이 프레임워크가 지원하는 MySQL 과 SQLite 는 아직 Early Access 입니다([DB 별 상태](https://www.prisma.io/docs/orm/supported-databases)). 7 로 만든 프로젝트를 지금 고칠 필요는 없습니다.
+
+| 시기 | 할 일 |
+|---|---|
+| 지금 | Prisma 7 의 수정 버전을 따라갑니다. `kusto db` 는 8 이 설치되면 멈추고 되돌리는 명령을 알려 줍니다 |
+| MySQL·SQLite 가 8 에서 정식 지원될 때, 늦어도 2027년 하반기 | 8 지원 방식을 정하고 이 문서에 적습니다 |
+| 2028년 6월 22일 전 | 옮길 곳과 옮기는 방법을 갖춘 버전을 냅니다. 준비되지 않으면 7 의 지원 종료를 릴리스 노트로 먼저 알립니다 |
+
+**우선 검토하는 방식은 7 옆에 8 을 선택 기능으로 더하는 것입니다.** Prisma 는 PostgreSQL 에서 두 버전을 같은 DB 에 함께 연결해 [라우트별로 옮기는 방법](https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql-incremental)을 안내합니다. 이렇게 하면 한 번에 모든 쿼리를 다시 쓰지 않아도 됩니다.
+
+나중에 고칠 곳을 줄이려면 지금부터 이렇게 하세요.
+
+- 쿼리는 라우트 핸들러가 아니라 저장소(`src/app/repos/`)에 둡니다. 옮길 때 저장소만 고치면 됩니다.
+- 저장소는 Prisma 의 조회 옵션(`where`, `include`)을 인자로 받지 말고 `findByEmail(email)` 처럼 필요한 값을 받습니다.
+- 8 에 없는 `$extends` 를 새로 쓰지 않습니다.
+- `CRUD()` 의 HTTP 요청과 응답은 Prisma 의 형식이 아니므로 클라이언트는 영향을 받지 않습니다. Prisma 조건을 직접 쓰는 `scope` 와 `beforeIndex`·`beforeShow` 훅은 고쳐야 할 수 있습니다.
 
 > **DB 를 쓰지 않는 서비스**: `src/app/db/` 를 비우거나 지워도 `npm run build` 와 부팅이 됩니다. 0.2.12 이전에 만든 프로젝트는 `webpack.config.js` 가 `kusto update` 로 바뀌지 않으므로, `src/app/db/**` 를 복사하는 두 패턴에 `noErrorOnMissing: true` 를 직접 추가해야 합니다.
 

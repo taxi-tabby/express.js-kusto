@@ -34,13 +34,18 @@ describe('CRUD 액션 명시 (통합)', () => {
 
     it('only 에 적은 액션만 열린다', () => {
         expect(routesOf({ only: ['index', 'show'] }).every((r) => r.startsWith('get '))).toBe(true);
-        expect(routesOf({ only: ['create'] })).toEqual(['post /', 'post /atomic']);
+        expect(routesOf({ only: ['create'], allowedAttributes: ['title'] })).toEqual([
+            'post /',
+            'post /atomic',
+        ]);
     });
 
     it('except 는 빈 목록이어도 명시한 것이다 — 모두 연다', () => {
-        expect(routesOf({ except: [] })).toEqual(
+        expect(routesOf({ except: [], allowedAttributes: 'all' })).toEqual(
             expect.arrayContaining(['get /', 'post /', 'patch /:id', 'delete /:id']),
         );
-        expect(routesOf({ except: ['destroy'] })).not.toContain('delete /:id');
+        expect(routesOf({ except: ['destroy'], allowedAttributes: 'all' })).not.toContain(
+            'delete /:id',
+        );
     });
 });

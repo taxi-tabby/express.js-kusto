@@ -1,3 +1,5 @@
+import express from 'express';
+import request from 'supertest';
 import { defaultGlobalMiddleware, resolveCorsWhitelist } from '@lib/http/routing/globalMiddleware';
 
 describe('defaultGlobalMiddleware — 정책 스택', () => {
@@ -12,6 +14,32 @@ describe('defaultGlobalMiddleware — 정책 스택', () => {
 
     it('disableRequestLog 면 로깅 미들웨어를 빼 5개', () => {
         expect(defaultGlobalMiddleware({ disableRequestLog: true })).toHaveLength(5);
+    });
+
+    it('본문은 기본 1mb 까지 받고, 넘으면 413 이다. bodyLimit 으로 올릴 수 있다', async () => {
+        const send = async (bytes: number, bodyLimit?: string) => {
+            const app = express();
+            app.use(
+                defaultGlobalMiddleware({
+                    disableRequestLog: true,
+                    ...(bodyLimit !== undefined && { bodyLimit }),
+                }),
+            );
+            app.post('/', (_req, res) => {
+                res.json({ ok: true });
+            });
+            const { globalErrorMiddleware } = require('@lib/http/routing/frameworkMiddleware');
+            app.use(globalErrorMiddleware);
+            return (
+                await request(app)
+                    .post('/')
+                    .send({ text: 'a'.repeat(bytes) })
+            ).status;
+        };
+        const mb = 1024 * 1024;
+        expect(await send(mb - 100)).toBe(200);
+        expect(await send(mb + 1)).toBe(413);
+        expect(await send(mb + 1, '2mb')).toBe(200);
     });
 });
 

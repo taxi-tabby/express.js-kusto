@@ -48,6 +48,7 @@ const router = new ExpressRouter();
 // CRUD 메서드 사용 시 자동으로 스키마가 등록됩니다
 router.CRUD('default', 'user', {
   only: ['index', 'show', 'create', 'update'],
+  allowedAttributes: ['email', 'name'],
   softDelete: {
     enabled: true,
     field: 'deletedAt'

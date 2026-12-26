@@ -91,6 +91,14 @@ describe('@core/register', () => {
             router.WITH('authJwt', { secret: 1 });
             // @ts-expect-error
             router.CRUD('missing', 'item', { only: ['index'] });
+            router.CRUD('shop', 'item', { only: ['index', 'show', 'destroy'] });
+            router.CRUD('shop', 'item', { only: ['index', 'create'], allowedAttributes: ['title'] });
+            router.CRUD('shop', 'item', { only: ['update'], allowedAttributes: 'all', allowedIncludes: 'all' });
+            router.CRUD('shop', 'item', { except: ['create', 'update'] });
+            // @ts-expect-error
+            router.CRUD('shop', 'item', { only: ['index', 'create'] });
+            // @ts-expect-error
+            router.CRUD('shop', 'item', { only: ['update'], allowedAttributes: 'title' });
             // @ts-expect-error
             abstract class Bad extends BaseRepository<'missing'> {}
             export const client = prismaManager.getClient('shop').then((shop) => shop.item.findMany());

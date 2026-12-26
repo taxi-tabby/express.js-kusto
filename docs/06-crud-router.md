@@ -1,6 +1,6 @@
 # CRUD 라우터 가이드
 
-`router.CRUD(db, model, options)` 한 줄로 JSON:API v1.1 REST 엔드포인트를 만드는 방법입니다. 0.2.10 이하에서 올리는 경우 [0.2.11 마이그레이션](./12-migration-0.2.11.md)을 먼저 보세요.
+`router.CRUD(db, model, options)` 한 줄로 JSON:API v1.1 REST 엔드포인트를 만드는 방법입니다. 0.3 이하에서 올리는 경우 [0.4.0 마이그레이션](./18-migration-0.4.0.md)을 먼저 보세요.
 
 ## 1. 기본 사용법
 
@@ -15,6 +15,15 @@ export default router.build();
 
 **여는 액션은 반드시 적습니다.** `only` 도 `except` 도 없으면 타입 검사와 부팅이 실패합니다. 한 줄로 인증 없는 삭제까지 열리지 않게 하기 위해서입니다. 쓰기를 열 때는 [인증 가이드](./15-authentication.md)의 CRUD 보호를 함께 보세요.
 
+**적지 않은 것은 열리지 않습니다.** 응답에는 이 모델의 필드가 모두 나가지만, 다음은 적어야 열립니다.
+
+| 열 것 | 적지 않으면 | 옵션 |
+|---|---|---|
+| 액션 | 부팅 실패 | `only` / `except` |
+| 생성·수정으로 받을 속성과 관계 | 부팅 실패 | `allowedAttributes` |
+| 다른 모델의 행 보기 | 관계가 없는 것처럼 동작 | `allowedIncludes` |
+| 삭제된 행 보기 | 403 | `softDelete.allowIncludeDeleted` |
+
 이 문서의 나머지 예제는 설명하는 옵션만 보이려고 액션을 생략합니다.
 
 ### 만들어지는 엔드포인트
@@ -28,8 +37,8 @@ export default router.build();
 | `DELETE` | `/:id` | `destroy` | 삭제 (204, soft delete 면 200) |
 | `POST` | `/:id/recover` | `recover` + `softDelete` | 복구 |
 | `POST` | `/atomic` | `create`·`update`·`destroy` 중 하나 | 여러 쓰기를 한 트랜잭션으로 |
-| `GET` | `/:id/:relation` | `show` | 관계로 이어진 리소스 |
-| `GET` | `/:id/relationships/:relation` | `show` | 관계 식별자 |
+| `GET` | `/:id/:relation` | `show` | 관계로 이어진 리소스 (`allowedIncludes` 에 있는 관계만) |
+| `GET` | `/:id/relationships/:relation` | `show` | 관계 식별자 (`allowedIncludes` 에 있는 관계만) |
 | `POST` / `PATCH` / `DELETE` | `/:id/relationships/:relation` | `update` | 관계 추가 / 교체 / 제거 (204) |
 
 `only: ['index', 'show']` 인 라우터에는 쓰기 경로가 하나도 생기지 않습니다. 관계 라우트와 `/atomic` 은 별도 권한이 아니라 표의 액션을 부르는 다른 입구이며, 그 액션의 미들웨어·검증·훅·`scope` 를 똑같이 거칩니다.
@@ -79,7 +88,7 @@ router.CRUD('default', 'post', {
 router.CRUD('default', 'user', { allowedAttributes: ['name', 'email', 'posts'] });
 ```
 
-목록에 없는 속성과 관계는 400 입니다. 지정하지 않아도 다음은 언제나 거부됩니다: `attributes` 안의 관계 이름, 스칼라 필드의 객체·배열 값(Prisma 중첩 쓰기), 수정 시 기본 키 변경, soft delete 필드 직접 설정. 훅이 만든 값은 검사하지 않습니다.
+목록에 없는 속성과 관계는 400 입니다. `create` 나 `update` 를 열면 **반드시 적어야** 하고, 없으면 부팅이 실패합니다. `role` 처럼 클라이언트가 정하면 안 되는 필드가 모르는 사이에 열리지 않게 하기 위해서입니다. 관리자용처럼 정말 전부 받을 때만 `allowedAttributes: 'all'` 로 적으세요. 이때는 나중에 스키마에 더한 필드도 바로 열립니다. `'all'` 이어도 다음은 언제나 거부됩니다: `attributes` 안의 관계 이름, 스칼라 필드의 객체·배열 값(Prisma 중첩 쓰기), 수정 시 기본 키 변경, soft delete 필드 직접 설정. 훅이 만든 값은 검사하지 않습니다.
 
 ### 응답에서 감추기 (`serialize`, `serializeIncludes`)
 
@@ -104,7 +113,7 @@ router.CRUD('default', 'post', {
 });
 ```
 
-적으면 그 목록만으로 판단합니다(빈 배열 = 금지). 적지 않으면 응답에 보이는 필드와, `?include=` 로 볼 수 있는 관계의 보이는 필드를 허용합니다.
+적으면 그 목록만으로 판단합니다(빈 배열 = 금지). 적지 않으면 응답에 보이는 필드와, `allowedIncludes` 로 연 관계의 보이는 필드를 허용합니다.
 
 ### include 정책
 
@@ -117,7 +126,9 @@ router.CRUD('default', 'post', {
 });
 ```
 
-위반은 400 `INCLUDE_LIMIT_EXCEEDED` / `INCLUDE_DEPTH_EXCEEDED` / `INCLUDE_NOT_ALLOWED` 입니다. 이 정책은 `select`, 관계 필터·정렬, `GET /:id/:relation` 에도 적용됩니다.
+**`allowedIncludes` 를 적지 않으면 관계를 볼 수 없습니다**(`defaultIncludes` 에 적은 것은 이미 응답에 실리므로 열려 있습니다). 관계를 열면 그 모델의 필드가 모두 나갑니다. `author` 를 열면서 `passwordHash` 를 감추려면 `serializeIncludes: { author: { pick: ['name'] } }` 를 함께 적으세요. 모든 관계를 깊이 제한 없이 열려면 `allowedIncludes: 'all'` 입니다.
+
+위반은 400 `INCLUDE_LIMIT_EXCEEDED` / `INCLUDE_DEPTH_EXCEEDED` / `INCLUDE_NOT_ALLOWED` 입니다. 이 정책은 `select`, 관계 필터·정렬에도 적용되고, 관계 조회 라우트는 열지 않은 관계에 404 로 답합니다.
 
 ## 3. 동작 옵션
 
@@ -162,7 +173,7 @@ router.CRUD('default', 'user', {
 
 - `DELETE` 는 `field` 에 현재 시각을 적고, `/recover` 는 `null` 로 되돌립니다. `/atomic` 의 remove 도 같습니다.
 - 삭제된 행의 조회·수정·재삭제는 410 `RESOURCE_DELETED`, 삭제되지 않은 행의 복구는 409 입니다.
-- `?include_deleted=true` 는 **기본으로 허용**됩니다. 공개 API 라면 `allowIncludeDeleted` 를 `false` 나 함수로 두세요(허용되지 않으면 403).
+- `?include_deleted=true` 는 `allowIncludeDeleted` 를 `true` 나 함수로 적은 경우에만 쓸 수 있습니다. 허용되지 않으면 403 입니다.
 - 목록 관계를 통째로 교체하면(PATCH), 자식 모델에도 같은 필드가 있고 외래 키가 자식 쪽에 있을 때 빠진 자식은 soft delete 되고 다시 들어온 자식은 복구됩니다.
 - 같은 필드를 가진 모델이면 **목록 관계**(`include`, 관계 라우트, 관계 필터)에서도 삭제된 행이 빠집니다. 단일 관계(글의 작성자)는 삭제된 행이어도 보입니다. 가리키는 쪽이 아직 살아 있기 때문입니다.
 
@@ -181,7 +192,7 @@ router.CRUD('default', 'user', {
 });
 ```
 
-`body` 스키마는 `data.attributes` 를 검사합니다. 스키마에 최상위 `data` 키가 있으면 문서 전체를, `recover` 는 본문 전체를 검사합니다. 실패는 필드마다 `source.pointer` 가 붙은 422 이고, 통과한 값은 `req.validatedData` 에 있습니다(저장되는 값은 요청 원본이므로 가공은 `beforeCreate`/`beforeUpdate` 에서 합니다). **스키마에 없는 속성은 검사 없이 저장됩니다** — `role` 처럼 클라이언트가 정하면 안 되는 필드가 있으면 `allowedAttributes` 를 함께 적으세요.
+`body` 스키마는 `data.attributes` 를 검사합니다. 스키마에 최상위 `data` 키가 있으면 문서 전체를, `recover` 는 본문 전체를 검사합니다. 실패는 필드마다 `source.pointer` 가 붙은 422 이고, 통과한 값은 `req.validatedData` 에 있습니다(저장되는 값은 요청 원본이므로 가공은 `beforeCreate`/`beforeUpdate` 에서 합니다). **스키마에 없는 속성은 검사 없이 저장됩니다.** 받을 속성은 `allowedAttributes` 가 정합니다.
 
 ### 훅
 
@@ -196,8 +207,8 @@ router.CRUD('default', 'user', {
 
 **`after` 훅은 저장이 끝난 뒤에 돌므로 실패해도 요청은 성공입니다.** 되돌릴 수 없는 저장을 실패로 답하면 클라이언트가 다시 보내 두 번 저장하기 때문입니다. `HttpRejection` 을 던져도 같습니다.
 
-- 상태 코드는 평소와 같고(201·200·204), 본문이 있으면 `meta.afterCommitFailed: true` 가 붙습니다.
-- 훅이 감추려던 필드가 나가지 않게, `data` 에는 `type`·`id`·`links` 만 담깁니다.
+- 응답에 `meta.afterCommitFailed: true` 가 붙습니다. 상태 코드는 평소와 같습니다(201·200). 평소 본문 없이 204 로 답하는 완전 삭제와 관계 변경만 이때 `meta` 를 담은 200 으로 답합니다.
+- 훅이 감추려던 필드가 나가지 않게, `data` 가 있으면 `type`·`id`·`links` 만 담습니다.
 - 서버에는 `CRUD after hook failed` 오류 로그가 남습니다.
 - 저장한 뒤 `serialize` 함수가 던지거나, 훅이 `id` 없는 값을 돌려줘 응답을 만들지 못할 때도 같습니다(로그는 `CRUD response failed`).
 - `/atomic` 에서는 그 작업의 결과에만 표시되고 나머지 `after` 훅은 계속 돕니다.
@@ -288,7 +299,7 @@ filter[or][0][title_eq]=A&filter[or][1][title_eq]=B
 
 ## 6. 스키마를 읽지 못할 때
 
-필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. serializer 를 쓰는 라우터에서는 `serializeIncludes` 에 적힌 관계 경로만 열립니다.
+필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. 이름이 필드인지 관계인지 알 수 없으므로 `allowedIncludes: 'all'` 이 아니면 `select` 도 거부합니다. serializer 를 쓰는 라우터에서는 `serializeIncludes` 에 적힌 관계 경로만 열립니다.
 
 ## 7. 에러 처리
 

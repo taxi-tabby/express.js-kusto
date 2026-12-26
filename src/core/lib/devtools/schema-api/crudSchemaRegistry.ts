@@ -7,7 +7,12 @@ import {
     PrismaRelationInfo,
 } from '@lib/devtools/schema-api/crudSchemaTypes';
 import { PrismaSchemaAnalyzer } from '@lib/devtools/schema-api/prismaSchemaAnalyzer';
-import { CRUD_ACTIONS_WITH_RECOVER, type CrudAction } from '@lib/crud/crudConstants';
+import {
+    ALLOW_ALL,
+    CRUD_ACTIONS_WITH_RECOVER,
+    type AllowList,
+    type CrudAction,
+} from '@lib/crud/crudConstants';
 import { isDevelopmentEnvironment } from '@lib/config/environmentLoader';
 import { createPaginationCursor } from '@ext/util';
 import { log } from '@ext/winston';
@@ -21,8 +26,9 @@ export interface CrudRegistrationOptions {
     softDelete?: { enabled: boolean; field: string };
     allowedFilters?: readonly string[];
     allowedSorts?: readonly string[];
-    allowedIncludes?: readonly string[];
-    allowedAttributes?: readonly string[];
+    allowedIncludes?: AllowList;
+    defaultIncludes?: readonly string[];
+    allowedAttributes?: AllowList;
     serialize?: unknown;
     middleware?: Record<string, unknown>;
     validation?: Record<string, unknown>;
@@ -324,16 +330,19 @@ export class CrudSchemaRegistry {
                 includeMerge: options.includeMerge,
                 allowedFilters: [...(options.allowedFilters ?? visible)],
                 allowedSorts: [...(options.allowedSorts ?? visible)],
-                allowedIncludes: [
-                    ...(options.allowedIncludes ??
-                        (registration ? model.relations.map((relation) => relation.name) : [])),
-                ],
-                allowedAttributes: [
-                    ...(options.allowedAttributes ??
-                        (registration
-                            ? analyzer.getUpdatableFields(model.name).map((field) => field.name)
-                            : [])),
-                ],
+                allowedIncludes:
+                    options.allowedIncludes === ALLOW_ALL
+                        ? model.relations.map((relation) => relation.name)
+                        : [
+                              ...new Set([
+                                  ...(options.allowedIncludes ?? []),
+                                  ...(options.defaultIncludes ?? []),
+                              ]),
+                          ],
+                allowedAttributes:
+                    options.allowedAttributes === ALLOW_ALL
+                        ? analyzer.getUpdatableFields(model.name).map((field) => field.name)
+                        : [...(options.allowedAttributes ?? [])],
                 middleware: describeHandlers(options.middleware),
                 validation: options.validation,
                 hooks: describeHooks(options.hooks),

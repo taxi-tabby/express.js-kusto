@@ -27,7 +27,12 @@ import {
     runWrite,
     type RelationChange,
 } from '@lib/crud/crudWrites';
-import { CRUD_ACTIONS_WITH_RECOVER, DEFAULT_MAX_PAGE_SIZE } from '@lib/crud/crudConstants';
+import {
+    ALLOW_ALL,
+    ATTRIBUTE_ACTIONS,
+    CRUD_ACTIONS_WITH_RECOVER,
+    DEFAULT_MAX_PAGE_SIZE,
+} from '@lib/crud/crudConstants';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import {
     jsonApiCollectionResponse,
@@ -83,6 +88,14 @@ export function assertPagination(page: PageParam | undefined, maxPageSize: numbe
     }
 }
 
+/** 본문 없는 쓰기가 저장은 됐지만 after 훅이 실패했을 때의 응답 문서 */
+const AFTER_FAILED_DOCS = {
+    type: 'object',
+    description: 'Saved, but the after hook failed (meta.afterCommitFailed)',
+    required: ['meta'],
+    properties: { meta: { type: 'object' } },
+};
+
 /**
  * CRUD 엔진의 라우트 등록 (JSON:API v1.1).
  *
@@ -95,7 +108,9 @@ export class CrudRouteBuilder {
 
     /** `ExpressRouter.CRUD()` 의 본문 */
     public build(databaseName: string, modelName: string, options?: CrudOptions): void {
-        const actions = this.getEnabledActions(`${databaseName}.${modelName}`, options);
+        const target = `${databaseName}.${modelName}`;
+        const actions = this.getEnabledActions(target, options);
+        this.assertAttributesChosen(target, actions, options);
         // Schema API 등록. 켜졌는지는 레지스트리가 판단한다. 경로는 build() 뒤에 정해지므로 함수로 준다.
         this.ctx.schemaRegistry.registerSchema(
             databaseName,
@@ -148,6 +163,26 @@ export class CrudRouteBuilder {
         }
         if (options.only) return [...options.only];
         return CRUD_ACTIONS_WITH_RECOVER.filter((action) => !options.except?.includes(action));
+    }
+
+    /** 생성·수정을 열면서 받을 속성을 적지 않으면 `role` 같은 필드까지 열리므로 부팅을 막는다. */
+    private assertAttributesChosen(target: string, actions: string[], options?: CrudOptions): void {
+        const writes = ATTRIBUTE_ACTIONS.filter((action) => actions.includes(action));
+        if (writes.length === 0 || options?.allowedAttributes) return;
+        throw new Error(
+            `[kusto] CRUD ${target}: ${writes.join(', ')} 을(를) 열려면 클라이언트가 보낼 수 있는 ` +
+                `속성과 관계를 적어야 합니다. { allowedAttributes: ['title', 'author'] } 처럼 적으세요. ` +
+                `전부 받으려면 { allowedAttributes: '${ALLOW_ALL}' } 입니다.`,
+        );
+    }
+
+    /** 본문 없는 쓰기의 응답. 저장 뒤의 일이 실패했으면 알릴 본문이 필요하므로 204 대신 200 이다. */
+    private sendEmpty(res: Response, afterFailed: boolean): void {
+        if (!afterFailed) {
+            res.status(204).end();
+            return;
+        }
+        res.status(200).json({ jsonapi: { version: JSON_API_VERSION }, meta: AFTER_COMMIT_FAILED });
     }
 
     /**
@@ -403,7 +438,7 @@ export class CrudRouteBuilder {
         this.route(rt, 'destroy', 'delete', path, async (req, res) => {
             const { row, afterFailed } = await runWrite(rt, await prepareDestroy(rt, req));
             if (!softDeleteField) {
-                res.status(204).end();
+                this.sendEmpty(res, afterFailed);
                 return;
             }
             const timestamp = new Date().toISOString();
@@ -438,6 +473,7 @@ export class CrudRouteBuilder {
                           410: jsonApiErrorResponse(410),
                       }
                     : {
+                          200: AFTER_FAILED_DOCS,
                           204: {
                               type: 'object',
                               description: 'Successfully deleted (no content)',
@@ -577,8 +613,8 @@ export class CrudRouteBuilder {
                 if (rt.policy.hasSchema && !rt.graph.relation(rt.modelName, name)) {
                     throw rt.relationNotFound(name);
                 }
-                await runWrite(rt, await prepareRelationChange(rt, req, name, change));
-                res.status(204).end();
+                const prepared = await prepareRelationChange(rt, req, name, change);
+                this.sendEmpty(res, (await runWrite(rt, prepared)).afterFailed);
             });
             this.ctx.registerDocumentation(verb.toUpperCase(), path, {
                 summary: `${label} ${rt.modelName} relationship`,
@@ -591,6 +627,7 @@ export class CrudRouteBuilder {
                     },
                 },
                 responses: {
+                    200: AFTER_FAILED_DOCS,
                     204: { type: 'object', description: 'Relationship updated (no content)' },
                     400: jsonApiErrorResponse(400),
                     404: jsonApiErrorResponse(404),
@@ -624,7 +661,7 @@ export class CrudRouteBuilder {
     }
 
     private includeDeletedDocs(rt: CrudRuntime) {
-        if (!rt.softDeleteField || rt.options.softDelete?.allowIncludeDeleted === false) return {};
+        if (!rt.softDeleteField || !rt.options.softDelete?.allowIncludeDeleted) return {};
         return {
             include_deleted: {
                 type: 'boolean',

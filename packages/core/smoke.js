@@ -147,8 +147,6 @@ function createProject(tarball) {
                 '@types/express',
                 '@types/jest',
                 '@types/node',
-                'copy-webpack-plugin',
-                'dotenv',
                 'jest',
                 'prisma',
                 'ts-jest',
@@ -157,7 +155,6 @@ function createProject(tarball) {
                 'typescript',
                 'webpack',
                 'webpack-cli',
-                'webpack-node-externals',
             ]),
             _moduleAliases: Object.fromEntries(
                 Object.entries(rootPackage._moduleAliases).map(([alias, target]) => [

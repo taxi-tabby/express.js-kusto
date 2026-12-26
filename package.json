@@ -44,25 +44,17 @@
         "node": ">=20.19"
     },
     "dependencies": {
-        "@expressjs-kusto/react": "^0.9.0",
         "@types/archiver": "^7.0.0",
         "@types/yauzl": "^2.10.3",
         "archiver": "^7.0.1",
-        "body-parser": "^2.4.0",
         "commander": "^14.0.0",
         "cookie-parser": "^1.4.6",
         "cors": "^2.8.5",
-        "dotenv": "^16.4.5",
         "ejs": "^3.1.10",
         "express": "^5.3.0",
         "helmet": "^8.0.0",
-        "lucide-react": "^1.21.0",
-        "module-alias": "^2.2.3",
         "multer": "^2.5.0",
         "qs": "^6.15.2",
-        "react": "^19.2.7",
-        "react-dom": "^19.2.7",
-        "react-router-dom": "^7.18.8",
         "winston": "^3.12.0",
         "winston-daily-rotate-file": "^5.0.0",
         "yauzl": "^3.2.1"
@@ -77,7 +69,6 @@
         "@prisma/client": "^7.4.2",
         "@types/cookie-parser": "^1.4.7",
         "@types/cors": "^2.8.17",
-        "@types/ejs": "^3.1.5",
         "@types/express": "^5.0.6",
         "@types/jest": "^30.0.0",
         "@types/multer": "^2.0.0",
@@ -85,7 +76,6 @@
         "@types/qs": "^6.14.0",
         "@types/supertest": "^7.2.0",
         "better-sqlite3": "^12.9.0",
-        "copy-webpack-plugin": "^14.0.0",
         "eslint": "^9.39.4",
         "eslint-config-prettier": "^10.1.8",
         "globals": "^17.6.0",
@@ -100,8 +90,7 @@
         "typescript": "^5.8.3",
         "typescript-eslint": "^8.61.1",
         "webpack": "^5.114.3",
-        "webpack-cli": "^5.1.4",
-        "webpack-node-externals": "^3.0.0"
+        "webpack-cli": "^5.1.4"
     },
     "overrides": {
         "@istanbuljs/load-nyc-config": {

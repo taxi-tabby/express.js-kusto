@@ -1,8 +1,7 @@
-import { Request, Response, NextFunction, RequestHandler } from 'express';
+import express, { Request, Response, NextFunction, RequestHandler } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import bodyParser from 'body-parser';
 import { log } from '@ext/winston';
 import { keepRawBodyForProxy } from '@lib/http/routing/proxyMiddleware';
 import { redactUrlSecrets } from '@lib/http/errors/errorSanitizer';
@@ -129,12 +128,12 @@ export function defaultGlobalMiddleware(options: GlobalMiddlewareOptions = {}): 
         helmet(options.helmet ?? DEFAULT_HELMET),
         cors(buildCorsOptions(whitelist)),
         cookieParser(),
-        bodyParser.json({
+        express.json({
             type: ['application/json', JSON_API_CONTENT_TYPE],
             limit,
             verify: keepRawBodyForProxy,
         }),
-        bodyParser.urlencoded({ extended: true, limit, verify: keepRawBodyForProxy }),
+        express.urlencoded({ extended: true, limit, verify: keepRawBodyForProxy }),
     ];
     if (!options.disableRequestLog) {
         stack.push(requestLogMiddleware);

@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { parse } from 'dotenv';
+import { parseEnv } from './envParser';
 
 /**
  * `.env` 파일 로딩의 단일 출처. 우선순위: 실제 환경변수 > `.env.dev`/`.env.prod` > `.env`.
@@ -57,7 +57,7 @@ export function loadEnvFiles(
             result.missing.push(filePath);
             return;
         }
-        Object.assign(values, parse(fs.readFileSync(filePath)));
+        Object.assign(values, parseEnv(fs.readFileSync(filePath, 'utf8')));
         result.loaded.push(filePath);
     };
 

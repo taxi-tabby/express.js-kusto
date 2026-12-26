@@ -74,6 +74,20 @@ export function rewriteTsconfig(text: string, packageName: string): string {
 const REMOVED =
     /\b(?:updater:(?:generate|check|compare|update)|typecheck:core-strict)\b|bin\/kusto\.js/;
 
+/** 업데이터, 예전 코어, 예전 `webpack.config.js` 가 쓰던 패키지. */
+const NO_LONGER_USED = [
+    'archiver',
+    'yauzl',
+    '@types/archiver',
+    '@types/yauzl',
+    'body-parser',
+    'dotenv',
+    'module-alias',
+    '@types/ejs',
+    'copy-webpack-plugin',
+    'webpack-node-externals',
+];
+
 const POSTINSTALL = 'kusto generate || echo "[kusto] type generation skipped"';
 
 /** `package.json` 을 고치고, 자동으로 바꿀 수 없는 스크립트의 이름을 돌려준다. */
@@ -358,8 +372,7 @@ class Migration {
         }
 
         const pkg = JSON.parse(readText(this.at('package.json'))) as PackageJson;
-        const updaterOnly = ['archiver', 'yauzl', '@types/archiver', '@types/yauzl'];
-        const viaCore = new Set([...Object.keys(this.core.dependencies), ...updaterOnly]);
+        const viaCore = new Set([...Object.keys(this.core.dependencies), ...NO_LONGER_USED]);
         const unused = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter(
             (name) => {
                 if (!viaCore.has(name)) return false;

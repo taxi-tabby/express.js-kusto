@@ -99,7 +99,7 @@ The types of your modules, repositories and databases are written to `.kusto/gen
 
 ## Production bundles
 
-The webpack bundle **must include this package**. The server does not start if it is left external, because webpack must replace `process.env.NODE_ENV` and `process.env.WEBPACK_BUILD` inside it. In `webpack.config.js`, with `webpack-node-externals`:
+The webpack bundle **must include this package**. The server does not start if it is left external, because webpack must replace `process.env.NODE_ENV` and `process.env.WEBPACK_BUILD` inside it. The `webpack.config.js` of a generated project does this. If yours uses `webpack-node-externals`:
 
 ```js
 externals: [nodeExternals({ allowlist: [/^@expressjs-kusto\/core(\/|$)/] })];

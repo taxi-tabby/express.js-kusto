@@ -10,7 +10,7 @@
 #   builder  - full node:22(빌드 도구 포함)로 npm ci + 빌드(네이티브 모듈 컴파일)
 #   runner   - slim node:22 에 빌드 산출물 + node_modules 만 복사해 구동
 #
-# 주의: webpack 이 nodeExternals 를 쓰므로 dist/server.js 는 의존성을 번들하지
+# 주의: webpack.config.js 가 설치된 패키지를 밖에 두므로 dist/server.js 는 의존성을 번들하지
 # 않는다 → 런타임에 node_modules 가 반드시 필요하다. 또한 @prisma/client /
 # @prisma/adapter-* / better-sqlite3 가 devDependencies 로 선언되어 있어
 # dev 의존성을 prune 하면 런타임이 깨진다. 따라서 node_modules 전체를 옮긴다.

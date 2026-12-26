@@ -199,7 +199,7 @@ The detailed documentation is in Korean. Start with the [index](./docs/00-docume
 | [Extensions](./docs/10-extension-system.md) | Published extensions and writing your own |
 | [Zip updates](./docs/07-update-system.md) | `kusto update` for projects with `src/core` |
 
-Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md).
+Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md), [after 0.4.1](./docs/19-migration-fewer-dependencies.md).
 
 ## Working on the framework
 

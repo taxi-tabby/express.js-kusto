@@ -223,6 +223,8 @@ Read the `AGENTS.md` file in a folder before you change anything there.
 | `npm run test:coverage` | Runs all tests and reports coverage |
 | `npm run lint`, `npm run typecheck` | Checks the code |
 
+To make a release, use `npx kusto release`. See [Publishing](./packages/core/PUBLISHING.md) (in Korean).
+
 Tests that need a database use temporary SQLite files. To run them on PostgreSQL, use the settings of the PostgreSQL jobs in [`test.yml`](./.github/workflows/test.yml).
 
 To hide bulk formatting commits from `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs`.

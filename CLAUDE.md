@@ -33,6 +33,7 @@ npm run kusto -- db list                  # = npm run db -- list
 npm run kusto -- update check             # check for framework updates
 npm run kusto -- update apply --dry-run   # preview an update (no writes)
 npm run kusto -- generate                 # generate framework types
+npx kusto release --help                  # maintainers: status / version / build / test / publish (this repo only)
 npx kusto monitor                         # live htop-style dev dashboard (separate terminal)
 
 # Database (kusto-db CLI, via ts-node) — also `kusto db <...>`

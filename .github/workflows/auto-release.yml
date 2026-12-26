@@ -20,6 +20,9 @@ jobs:
         # A merged PR into main, or a manual dispatch — on the canonical repo only.
         if: (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true) && github.repository == 'taxi-tabby/express.js-kusto'
         runs-on: ubuntu-latest
+        outputs:
+            released: ${{ steps.guard.outputs.should_release }}
+            version: ${{ steps.version.outputs.package_version }}
 
         steps:
             - name: Checkout code
@@ -253,3 +256,20 @@ jobs:
                   echo "URL:      ${{ steps.create_release.outputs.html_url }}"
                   echo "Package:  ${{ steps.package.outputs.package_file }} (${{ steps.package.outputs.package_size }})"
                   echo "Map:      ${{ steps.mapfile.outputs.map_file }} (${{ steps.mapfile.outputs.file_count }} files)"
+
+    # 새 버전을 릴리스했으면 npm 배포를 시작한다. npm 은 배포하는 워크플로의 파일 이름을 확인하므로
+    # 여기서 직접 배포하거나 workflow_call 로 부르지 않고, npm-publish.yml 을 main 에서 따로 실행한다.
+    publish-npm:
+        needs: auto-release
+        if: needs.auto-release.outputs.released == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            actions: write
+        steps:
+            - name: Start the npm publish workflow
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  VERSION: ${{ needs.auto-release.outputs.version }}
+              run: gh workflow run npm-publish.yml --ref main -f version="$VERSION"

@@ -1,6 +1,6 @@
 # packages/core/ - npm Package Build
 
-Builds `src/core` into the npm package `@expressjs-kusto/core`. The source stays in `src/core`; nothing here is part of the server runtime, of the zip update package, or of new projects (`.gitattributes` `export-ignore`). Publishing is a separate, manually started workflow (`.github/workflows/npm-publish.yml`, see `PUBLISHING.md`).
+Builds `src/core` into the npm package `@expressjs-kusto/core`. The source stays in `src/core`; nothing here is part of the server runtime, of the zip update package, or of new projects (`.gitattributes` `export-ignore`). `packages/release` puts these scripts behind `kusto release`. Publishing is a separate workflow (`.github/workflows/npm-publish.yml`, see `PUBLISHING.md`): `auto-release.yml` starts it after it releases a new root version, and betas are started by hand.
 
 ## Files
 
@@ -20,7 +20,7 @@ Builds `src/core` into the npm package `@expressjs-kusto/core`. The source stays
 - **Responsibility**: `node packages/core/smoke-migrate.js [<git ref> | --template] [--pnpm | --yarn] [--extensions] [--docker] [--keep]` (CI: same workflow). Creates a project from `git archive <ref>` (default `HEAD`; CI also uses `framework-v0.2.13`; only committed files), checks that `kusto migrate` refuses a modified core and that the preview changes nothing, then applies it and starts the development server and the production bundle. `--template` installs the new project template (`packages/template`) instead of migrating, and also runs its lint, format check and a test. `--extensions` then installs the latest published `@expressjs-kusto/*` extensions and exercises each one in both servers; `--docker` builds and runs the template's Dockerfile (npm only).
 
 ### PUBLISHING.md
-- For maintainers: the first manual publish, connecting npm trusted publishing, later releases and the template branches.
+- For maintainers: the `kusto release` commands, the first manual publish, connecting npm trusted publishing, later releases and the template branches.
 
 ### README.md
 - The package's npm page: installation, aliases, the `kusto` command, migration, bundling.

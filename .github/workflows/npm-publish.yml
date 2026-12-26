@@ -1,7 +1,8 @@
 name: Publish npm package
 
 # `@expressjs-kusto/core` 를 npm 에 배포하고, 그 버전을 쓰는 새 프로젝트 템플릿을 `template` 브랜치
-# (시험판은 `template-beta`)에 올린다. 직접 실행할 때만 돈다(packages/core/PUBLISHING.md).
+# (시험판은 `template-beta`)에 올린다. 정식 버전은 auto-release.yml 이 릴리스를 만든 뒤 실행하고,
+# 시험판은 직접 실행한다(packages/core/PUBLISHING.md).
 # npm 의 Trusted publishing 이 이 파일 이름을 확인하므로 이름을 바꾸면 npm 의 설정도 바꿔야 한다.
 on:
     workflow_dispatch:
@@ -37,10 +38,9 @@ jobs:
               env:
                   VERSION: ${{ inputs.version }}
               run: |
-                  node packages/core/build.js .kusto/package "$VERSION"
-                  npm pack ./.kusto/package
-                  node packages/template/build.js .kusto/template
-                  tar -czf template.tgz -C .kusto/template .
+                  npm run kusto -- release build package template --as "$VERSION"
+                  mv .kusto/release/expressjs-kusto-core-*.tgz .
+                  tar -czf template.tgz -C .kusto/release/template .
             - uses: actions/upload-artifact@v4
               with:
                   name: package

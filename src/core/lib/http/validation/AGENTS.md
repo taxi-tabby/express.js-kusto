@@ -19,7 +19,7 @@ A static validator that checks data field by field against a schema (`Schema`) a
 
 - **Main exports**:
   - Types/interfaces: `ValidationError`, `ValidationResult`, `ValidatorType`(`string`/`number`/`boolean`/`array`/`object`/`email`/`url`/`uuid`/`file`/`binary`/`buffer`), `FieldSchema`(`type`/`required`/`min`/`max`/`minLength`/`maxLength`/`default`/`protocols`/`pattern`/`enum`/`custom`/`format`/`contentType`/`mediaType`/`properties`/`example`/`sensitive`/`confidential`, etc.), `Schema`
-  - `class Validator` — `static validate(data, schema, mode?: ValidationMode)`, `validateBody` / `validateQuery` / `validateParams`. The result holds only declared fields, with converted values.
+  - `class Validator` — `static validate(data, schema, mode?: ValidationMode)`, `validateBody` / `validateQuery` / `validateParams`. The result holds only declared fields: converted values for a request, the original values for a response.
 - **Rules**:
   - `number` accepts a whole decimal string only (`'5abc'`, `'0x1F'`, integers beyond the safe range are rejected); `boolean` accepts `true`/`false`. `pattern` is tested on the original value with `lastIndex` reset.
   - `properties` of an `object` is validated recursively; errors use dotted paths (`address.zip`) and undeclared nested keys are dropped.
@@ -27,7 +27,7 @@ A static validator that checks data field by field against a schema (`Schema`) a
   - Optional fields: `null` always passes, and `''` passes as a "clear this field" value — except for fields with `enum`/`pattern` and the types `email`/`uuid`/`url`/`number`/`boolean`, which reject `''`.
   - `url` accepts only http/https unless `protocols` is given.
   - `sensitive`/`confidential` fields (and objects containing one) report `[REDACTED]` instead of the value.
-  - `mode: 'response'`: `''` is a valid value everywhere, `url` schemes are not restricted, and removed undeclared fields are logged at Warn.
+  - `mode: 'response'`: checks never change a value. A numeric/boolean string in a `number`/`boolean` field is checked as converted but sent as the original string (a decimal string keeps its precision), and the mismatch is logged at Warn once per `FieldSchema` object, without the value. `''` is a valid value everywhere, `url` schemes are not restricted, and removed undeclared fields are logged at Warn.
 - **Dependencies**: `@ext/winston`(logging of extra fields), `@lib/crud/primaryKeyParsers`(`UUID_REGEX`, the UUID-format SSOT). Otherwise a pure validation utility.
 
 ### requestHandler.ts

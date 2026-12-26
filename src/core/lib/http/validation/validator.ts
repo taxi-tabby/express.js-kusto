@@ -27,7 +27,8 @@ export type ValidatorType =
     | 'buffer';
 
 /**
- * 무엇을 검증하는가. `'response'` 는 서버가 만든 데이터라 두 가지가 다르다:
+ * 무엇을 검증하는가. `'response'` 는 서버가 만든 데이터라 세 가지가 다르다:
+ * 값을 변환하지 않고(십진 문자열의 정밀도를 지킨다) 스키마와 타입이 다르면 알리기만 하며,
  * 빈 문자열은 (필수 필드에서도) 정상 값이고, `type: 'url'` 의 스킴을 제한하지 않는다.
  */
 export type ValidationMode = 'request' | 'response';
@@ -131,9 +132,21 @@ function isFileValue(value: any): boolean {
     );
 }
 
+/** 이미 알린 응답 필드. 목록 응답의 원소마다, 요청마다 같은 경고를 쌓지 않는다. */
+const reportedMismatches = new WeakSet<FieldSchema>();
+
+function reportMismatch(fieldName: string, schema: FieldSchema, value: unknown): void {
+    if (reportedMismatches.has(schema)) return;
+    reportedMismatches.add(schema);
+    log.Warn(
+        `Response field ${fieldName} is declared as ${schema.type} but the handler returned a ${typeof value}; sent unchanged`,
+    );
+}
+
 export class Validator {
     /**
-     * 필드 하나를 검증한다. 돌려주는 `value` 는 변환을 마친 값이며, `undefined` 면 결과에 넣지 않는다.
+     * 필드 하나를 검증한다. 돌려주는 `value` 는 요청이면 변환을 마친 값, 응답이면 원래 값이며,
+     * `undefined` 면 결과에 넣지 않는다.
      */
     private static validateField(
         original: any,
@@ -292,6 +305,11 @@ export class Validator {
             if (customResult === false) return fail(`${fieldName} failed custom validation`);
         }
 
+        const converted = schema.type === 'number' || schema.type === 'boolean';
+        if (mode === 'response' && converted && typeof original !== schema.type) {
+            reportMismatch(fieldName, schema, original);
+            return { errors: [], value: original };
+        }
         return { errors: [], value };
     }
 

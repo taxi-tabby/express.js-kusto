@@ -9,8 +9,8 @@
     "scripts": {
         "postinstall": "node -e \"try{require('./src/core/scripts/generate').generateAll()}catch(e){console.warn('[kusto] type generation skipped: '+e.message)}\"",
         "start": "ts-node ./src/index.ts",
-        "dev": "npm run generate && nodemon",
-        "dev:serve": "nodemon --config nodemon.serve.json",
+        "dev": "ts-node ./src/core/cli/kusto.ts dev",
+        "dev:serve": "ts-node ./src/core/cli/kusto.ts dev --serve",
         "serve": "node dist/server.js",
         "build": "npm run db -- generate --all && npm run generate -- --build && npm run typecheck && webpack --mode production && npm run kusto -- extensions build --production && npm run clean",
         "build:dev": "npm run generate -- --build && webpack --mode development && npm run kusto -- extensions build && npm run clean",
@@ -91,7 +91,6 @@
         "globals": "^17.6.0",
         "jest": "^29.7.0",
         "jest-util": "^29.7.0",
-        "nodemon": "^3.1.0",
         "prettier": "^3.8.4",
         "prisma": "^7.4.2",
         "supertest": "^7.2.2",
@@ -116,9 +115,6 @@
         },
         "archiver-utils": {
             "glob": "^14.0.9"
-        },
-        "nodemon": {
-            "minimatch": "^11.0.8"
         },
         "prisma": {
             "mysql2": "^3.24.7"

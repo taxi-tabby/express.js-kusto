@@ -76,6 +76,7 @@ registerModuleAliases(path.resolve(__dirname, '..'));
 
 | Command | What it does |
 |---|---|
+| `npx kusto dev` | Starts the development server and restarts it when a file in `src` or a `.env*` file changes. Needs `ts-node`. `--serve` runs `dist/server.js` instead |
 | `npx kusto db generate --all` | Generates the Prisma clients |
 | `npx kusto db migrate -d default -t dev -n "init"` | Creates and applies a migration |
 | `npx kusto generate` | Generates the framework types |

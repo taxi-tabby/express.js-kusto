@@ -366,6 +366,67 @@ async function serve(args, env, check) {
     }
 }
 
+/** `kusto dev` 가 하위 폴더에서도 서버를 켜고, 파일이 바뀌거나 고쳐지면 다시 켜고, 끝나면서 포트를 놓는지. */
+async function checkDev() {
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}/dev`;
+    const route = (body) => write({ 'src/app/routes/dev/route.ts': body });
+    const answer = (text) =>
+        route(`
+import { ExpressRouter } from '@lib/http/routing/expressRouter';
+const router = new ExpressRouter();
+router.GET((_req, res) => { res.send('${text}'); });
+export default router.build();
+`);
+    answer('one');
+    const child = spawn(process.execPath, [bin(PACKAGE, 'cli/kusto.js'), 'dev'], {
+        cwd: path.join(project, 'src/app'),
+        env: { ...process.env, HOST: '127.0.0.1', PORT: String(port) },
+    });
+    children.add(child);
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk));
+    child.stderr.on('data', (chunk) => (output += chunk));
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    const until = async (condition, what) => {
+        for (const deadline = Date.now() + 60000; !(await condition());) {
+            if (child.exitCode !== null || Date.now() > deadline) {
+                throw new Error(`kusto dev: ${what}\n${output}`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+    };
+    const fetched = () =>
+        fetch(url).then(
+            (response) => response.text(),
+            () => undefined,
+        );
+    const restarts = () => output.split('Restarting').length - 1;
+    try {
+        await until(async () => (await fetched()) === 'one', 'did not start');
+        // 스스로 만든 파일 때문에 다시 시작하면 안 된다.
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        assert.equal(restarts(), 0, output);
+        answer('two');
+        await until(async () => (await fetched()) === 'two', 'did not restart after a change');
+        route('const = ;');
+        await until(() => output.includes('Waiting for a file change'), 'did not report the crash');
+        answer('three');
+        await until(async () => (await fetched()) === 'three', 'did not recover');
+        assert.equal(restarts(), 3, output);
+    } finally {
+        // Windows 에는 다른 프로세스에 Ctrl+C 를 보낼 방법이 없다.
+        if (process.platform === 'win32') {
+            await run('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+        } else child.kill('SIGINT');
+        const code = await exited;
+        children.delete(child);
+        fs.rmSync(path.join(project, 'src/app/routes/dev'), { recursive: true });
+        if (process.platform !== 'win32') assert.equal(code, 0, output);
+    }
+    assert.equal(await fetched(), undefined, 'kusto dev left the server running');
+}
+
 /** `kusto monitor` 가 하위 폴더에서도 프로젝트 `.env` 의 포트를 읽어 이 서버의 화면을 그리는지. */
 async function checkMonitor(url) {
     fs.appendFileSync(path.join(project, '.env'), `PORT=${new URL(url).port}\n`);
@@ -509,6 +570,7 @@ async function main() {
             await checkMonitor(url);
         });
     });
+    await step('kusto dev', checkDev);
     await step('production bundle', async () => {
         resetDatabase();
         await kusto(['generate', '--build']);

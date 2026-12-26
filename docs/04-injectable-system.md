@@ -2,7 +2,7 @@
 
 Injectable 시스템은 Express.js 애플리케이션에서 의존성 주입을 통해 미들웨어와 서비스를 관리하는 시스템입니다. 이 시스템은 `app/routes`의 `route.ts` 파일에서 `WITH` 메서드를 통해 사용됩니다.
 
-Injectable 폴더의 파일들은 camelCase로 자동 변환되어 타입으로 생성되며, IDE에서 자동 완성 힌트를 제공합니다. `npm run dev` 및 `npm run dev:serve` 실행 시 nodemon에 의해 타입 생성 스크립트가 자동으로 실행되어 즉시 적용됩니다.
+Injectable 폴더의 파일들은 camelCase로 자동 변환되어 타입으로 생성되며, IDE에서 자동 완성 힌트를 제공합니다. `npm run dev` 및 `npm run dev:serve` 실행 시 타입 생성 스크립트가 자동으로 실행되어 즉시 적용됩니다.
 
 ## 시스템 구조
 
@@ -182,11 +182,11 @@ Injectable 폴더의 파일명은 자동으로 camelCase로 변환되어 TypeScr
 ### 개발 환경 자동 적용
 ```bash
 # 개발 서버 실행 시 자동으로 타입 생성
-npm run dev        # nodemon으로 개발 서버 실행
-npm run dev:serve  # nodemon으로 서브 서버 실행
+npm run dev        # 개발 서버 실행 (kusto dev)
+npm run dev:serve  # 빌드한 dist/server.js 실행 (kusto dev --serve)
 ```
 
-nodemon이 파일 변경을 감지하면 타입 생성 스크립트가 자동으로 실행되어 IDE에서 즉시 자동 완성 힌트를 사용할 수 있습니다.
+파일이 바뀌면 서버가 다시 시작하면서 타입 생성 스크립트가 자동으로 실행되어 IDE에서 즉시 자동 완성 힌트를 사용할 수 있습니다.
 
 ### IDE 자동 완성 예시
 ```typescript

@@ -27,6 +27,7 @@ import { loadEnvFiles } from '@lib/config/envFiles';
  * 흩어져 있던 진입점(db CLI, updater 스크립트, 타입 generate)을 하나의 commander 트리로
  * 묶는다. 기존 npm 스크립트(db / updater:* / generate)도 그대로 동작한다.
  *
+ *   kusto dev [--serve]            개발 서버(파일이 바뀌면 다시 시작)
  *   kusto db <...>                 데이터베이스/Prisma 관리 (기존 kusto-db CLI)
  *   kusto update check             업데이트 확인
  *   kusto update apply [opts]      최신 업데이트 다운로드·적용
@@ -59,6 +60,13 @@ kusto.hook('preAction', (_kusto, command) => {
         );
     }
 });
+
+// ── dev: 파일이 바뀌면 다시 시작하는 개발 서버 ──────────────────────────────────
+kusto
+    .command('dev')
+    .description('Start the development server and restart it when a file changes')
+    .option('--serve', 'Run the built bundle (dist/server.js) instead of src/index.ts')
+    .action((opts) => require('./dev/runDev').runDev(process.cwd(), opts));
 
 // ── db: 기존 db CLI program 을 'db' 서브커맨드로 마운트 ──────────────────────
 dbProgram.name('db').description('Database / Prisma management');

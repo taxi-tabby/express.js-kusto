@@ -111,7 +111,7 @@ TRUSTED_CLIENT_IP_HEADER=x-real-ip
 
 `route.ts` 또는 폴더 `middleware.ts` 가 로드/등록 중 던지면 — Express 4 경로 문법(`'/:id?'`, `'*'`, `'(re)'`)이 path-to-regexp v8 에 거부되는 경우와 위 `WITH()` 가드 포함 — **실패한 파일을 모두 모아** `BootFailure`(stage `'route'`)로 던지고, 프로세스는 `BOOT REFUSED` 를 출력하며 exit 1 합니다(`listen` 하지 않음). 예전에는 route.ts 는 조용히 404, 가드 `middleware.ts` 는 가드 없이 열렸습니다.
 
-- **dev**: 라우트 파일 오타는 다음 저장(nodemon 재시작)까지 프로세스를 종료시킵니다.
+- **dev**: 라우트 파일 오타는 다음 저장(재시작)까지 프로세스를 종료시킵니다.
 - **build 모드**: 번들이 minify 되어 실패 대상이 `@core/tmp/routes-map` 으로 표시되지만 원인 메시지는 그대로입니다.
 
 ## 6. 새 환경변수와 종료 처리

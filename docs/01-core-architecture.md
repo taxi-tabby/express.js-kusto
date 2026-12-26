@@ -185,6 +185,8 @@ app/repos/
 7. **라우트 탐색 및 등록**: `app/routes/` 폴더 구조에 따라 URL 경로 자동 생성. 이후 전역 JSON:API 에러 핸들러를 **맨 마지막**에 마운트(모든 라우트/미들웨어 에러 포착)
 8. **서버 실행**: 지정된 포트에서 HTTP 서버 시작
 
+`npm run dev` 는 `kusto dev` 를 실행합니다. `src` 의 `ts`·`js`·`json`·`env`·`prisma` 파일이나 루트의 `.env*` 파일이 바뀌면 1초 뒤에 Prisma 클라이언트와 타입을 다시 만들고 서버를 다시 켭니다. 테스트 파일(`*.test.ts`, `*.spec.ts`)과 생성된 Prisma 클라이언트는 보지 않습니다. 서버가 오류로 끝나면 다음 변경을 기다립니다. `rs` 를 입력하면 바로 다시 켜고, Ctrl+C 로 끝냅니다. `NODE_ENV` 는 언제나 `development` 입니다. `kusto dev --serve`(`npm run dev:serve`)는 소스 대신 빌드해 둔 `dist/server.js` 를 켭니다.
+
 
 
 > **미들웨어 소유 계층**: `req.kusto` 주입 · 클라이언트 IP 해석 · 전역 에러 핸들러 같은 **프레임워크 필수** 미들웨어는 Core 가 직접 소유·등록하므로 `src/app` 에 두지 않습니다(프레임워크 업데이트로 함께 갱신). 보안/파싱/로깅 **정책 스택**만 `src/app/routes/middleware.ts`(생략 시 `defaultGlobalMiddleware()` 기본)에서 조정합니다. 실효 요청 순서와 옵션은 [라우팅 시스템 문서](./02-routing-system.md)를 참고하세요.

@@ -12,7 +12,7 @@ Express.js-Kusto is a TypeScript framework for building REST APIs using Conventi
 
 ```bash
 # Development
-npm run dev              # Start dev server (runs generate + nodemon)
+npm run dev              # Start dev server, restart on file changes (= kusto dev)
 npm run start            # Start with ts-node directly
 npm run serve            # Run production build (dist/server.js)
 
@@ -24,7 +24,7 @@ npm run build:dev        # Development webpack build
 npm run typecheck              # tsc on src/** (tsconfig.webpack.json)
 npm run typecheck:core-strict  # src/core/** under exactOptionalPropertyTypes + noUncheckedIndexedAccess (must be 0 errors)
 
-# Type generation (auto-runs in dev mode via nodemon on file changes)
+# Type generation (auto-runs in dev mode on file changes)
 npm run generate         # Generate types for injectable/repository/db
 
 # Unified CLI (kusto) — single commander entry over db / update / generate
@@ -33,6 +33,7 @@ npm run kusto -- db list                  # = npm run db -- list
 npm run kusto -- update check             # check for framework updates
 npm run kusto -- update apply --dry-run   # preview an update (no writes)
 npm run kusto -- generate                 # generate framework types
+npx kusto dev                             # = npm run dev; --serve runs dist/server.js (= npm run dev:serve)
 npx kusto release --help                  # maintainers: status / version / build / test / publish (this repo only)
 npx kusto monitor                         # live htop-style dev dashboard (separate terminal)
 

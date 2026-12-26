@@ -1,15 +1,13 @@
-import type { Config } from 'jest';
-import { pathsToModuleNameMapper } from 'ts-jest';
-import * as fs from 'fs';
-import * as path from 'path';
+const fs = require('fs');
+const path = require('path');
+const { pathsToModuleNameMapper } = require('ts-jest');
 
 // 단일 소스: tsconfig.json 의 compilerOptions.paths 에서 jest 모듈 별칭을 파생한다.
 // 별칭을 한 곳(tsconfig)에서만 관리하므로 jest 가 tsconfig 와 drift 할 수 없다.
-const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'tsconfig.json'), 'utf-8')) as {
-    compilerOptions: { paths: Record<string, string[]> };
-};
+const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'tsconfig.json'), 'utf-8'));
 
-const config: Config = {
+/** @type {import('jest').Config} */
+module.exports = {
     preset: 'ts-jest',
     testEnvironment: 'node',
     rootDir: '.',
@@ -65,5 +63,3 @@ const config: Config = {
     },
     testTimeout: 30000,
 };
-
-export default config;

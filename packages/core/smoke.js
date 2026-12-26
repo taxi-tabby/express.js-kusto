@@ -117,7 +117,7 @@ function createProject(tarball) {
         );
     fs.mkdirSync(project);
     for (const file of [
-        'jest.config.ts',
+        'jest.config.js',
         'public',
         'src/app/routes/middleware.ts',
         'src/app/views',

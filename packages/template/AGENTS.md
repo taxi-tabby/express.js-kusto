@@ -11,7 +11,7 @@ Builds the project that `create-kusto-app` downloads: this repository's app file
 - **Exports**: `build(outDir, packageDir)`.
 
 ### files/
-- **Responsibility**: files that replace or have no counterpart in the root: `README.md`, `CLAUDE.md`, `.dockerignore`, `.gitattributes`, `pnpm-workspace.yaml`, and `jest.config.ts` and `eslint.config.js` without the framework's own rules. Copied flat; everything in it ends up in new projects, so do not add an `AGENTS.md` there.
+- **Responsibility**: files that replace or have no counterpart in the root: `README.md`, `CLAUDE.md`, `.dockerignore`, `.gitattributes`, `pnpm-workspace.yaml`, and `jest.config.js` and `eslint.config.js` without the framework's own rules. Copied flat; everything in it ends up in new projects, so do not add an `AGENTS.md` there.
 
 **Depends on**: the built core package (`cli/migrate.js`, `migration.json`), root files. Used by the publish workflow and tested by `packages/core/smoke-migrate.js --template`.
 

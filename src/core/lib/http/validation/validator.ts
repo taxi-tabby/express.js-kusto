@@ -89,6 +89,14 @@ const DEFAULT_URL_PROTOCOLS = ['http', 'https'];
 /** 빈 문자열이 올바른 값일 수 없는 타입. */
 const TYPES_REJECTING_EMPTY = new Set<ValidatorType>(['email', 'uuid', 'url', 'number', 'boolean']);
 
+function rejectsEmpty(schema: FieldSchema): boolean {
+    return (
+        TYPES_REJECTING_EMPTY.has(schema.type) ||
+        schema.enum !== undefined ||
+        schema.pattern !== undefined
+    );
+}
+
 /** 이 필드나 하위 필드가 비공개로 표시됐는가. */
 function isPrivate(schema: FieldSchema, seen = new Set<FieldSchema>()): boolean {
     // 트리처럼 자기 자신을 품은 스키마에서 끝없이 돌지 않게 한다.
@@ -174,6 +182,7 @@ export class Validator {
         fieldName: string,
         schema: FieldSchema,
         mode: ValidationMode,
+        isItem = false,
     ): { errors: ValidationError[]; value?: any } {
         const fail = (message: string): { errors: ValidationError[] } => ({
             errors: [
@@ -198,9 +207,11 @@ export class Validator {
             if (mode === 'response') return { errors: [], value: original };
             if (schema.required) return fail(`${fieldName} is required`);
             // 선택 필드의 빈 문자열은 "이 필드를 비운다" 는 값이다 — 단 빈 값이 있을 수 없는 필드는 거절한다.
-            return TYPES_REJECTING_EMPTY.has(schema.type) || schema.enum || schema.pattern
-                ? fail(`${fieldName} must not be empty`)
-                : { errors: [], value: original };
+            // 배열의 원소는 비울 필드가 아니므로 문자열이면 아래 규칙을 모두 거치고, 나머지는 거절한다.
+            if (isItem ? schema.type !== 'string' : rejectsEmpty(schema)) {
+                return fail(`${fieldName} must not be empty`);
+            }
+            if (!isItem) return { errors: [], value: original };
         }
 
         // 타입 검증과 변환
@@ -347,7 +358,7 @@ export class Validator {
             if ((item === undefined || item === null) && items.required !== false) {
                 errors.push({ field: path, message: `${path} is required`, value: item });
             } else {
-                const result = this.validateField(item, path, items, mode);
+                const result = this.validateField(item, path, items, mode, true);
                 errors.push(...result.errors);
                 value.push(result.value);
             }

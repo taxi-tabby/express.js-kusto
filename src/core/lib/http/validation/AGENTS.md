@@ -23,7 +23,7 @@ A static validator that checks data field by field against a schema (`Schema`) a
 - **Rules**:
   - `number` accepts a whole decimal string only (`'5abc'`, `'0x1F'`, integers beyond the safe range are rejected); `boolean` accepts `true`/`false`. `pattern` is tested on the original value with `lastIndex` reset.
   - `properties` of an `object` is validated recursively; errors use dotted paths (`address.zip`) and undeclared nested keys are dropped.
-  - `items` of an `array` validates every element as a field, after the length limits; error paths are `tags[1]`, `rows[0].id`. At most 20 element errors are collected per array (`MAX_ITEM_ERRORS`). A `null` element is rejected unless `items.required` is `false`. Without `items` the elements are not looked at.
+  - `items` of an `array` validates every element as a field, after the length limits; error paths are `tags[1]`, `rows[0].id`. At most 20 element errors are collected per array (`MAX_ITEM_ERRORS`). A `null` element is rejected unless `items.required` is `false`. In a request, an `''` element is never a "clear this field" value: only a `string` element may be `''`, and every rule still applies to it. Without `items` the elements are not looked at.
   - `enum` on an array is checked per element (for a request after `items` conversion; for a response against the original elements, so prefer an `enum` inside `items`). `default` fills only `undefined` (cloned per call).
   - Optional fields: `null` always passes, and `''` passes as a "clear this field" value — except for fields with `enum`/`pattern` and the types `email`/`uuid`/`url`/`number`/`boolean`, which reject `''`.
   - `url` accepts only http/https unless `protocols` is given.

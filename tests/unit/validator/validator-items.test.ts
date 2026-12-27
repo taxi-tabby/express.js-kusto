@@ -29,6 +29,20 @@ describe('배열 원소 검증 (items)', () => {
         expect(Validator.validate({ tags: [null] }, nullable).data).toEqual({ tags: [null] });
     });
 
+    it.each<FieldSchema>([
+        { type: 'object', properties: { id: { type: 'number', required: true } } },
+        { type: 'object', required: false },
+        { type: 'array' },
+        { type: 'number' },
+        { type: 'file' },
+        { type: 'string', minLength: 1 },
+        { type: 'string', custom: (value) => value !== '' },
+        { type: 'string', required: true },
+    ])('빈 문자열 원소는 "비우기" 가 아니라 값으로 검사한다: %j', (items) => {
+        const result = Validator.validate({ a: [''] }, { a: { type: 'array', items } });
+        expect(result.errors.map((error) => error.field)).toEqual(['a[0]']);
+    });
+
     it('요청에서는 원소도 변환하고, 배열의 enum 과 custom 은 변환한 값을 본다', () => {
         const custom = jest.fn(() => true);
         const schema: Schema = {

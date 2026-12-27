@@ -2,7 +2,11 @@ import { EventEmitter } from 'node:events';
 import * as os from 'node:os';
 import type { Writable } from 'node:stream';
 import { isNativeError } from 'node:util/types';
+import type { LogEntry } from './logBatch';
 import { formatTimestamp } from './logFile';
+import { LogOutputs, type LogOutputOptions, type LogOutputsOptions } from './logOutputs';
+
+export type { LogEntry, LogOutputOptions };
 
 // winston 의 트랜스포트가 읽는 심볼(triple-beam 패키지와 같다).
 const LEVEL = Symbol.for('level');
@@ -26,8 +30,8 @@ export interface LogSink {
     silent: boolean;
     /** 지정하면 그 종류의 비정상 종료 기록만, 레벨과 상관없이 받는다. */
     readonly only?: CrashKind;
-    /** 쓰지 못했으면 false. */
-    write(line: string): boolean;
+    /** 쓰지 못했으면 false. `toEntry` 는 외부로 보낼 형식을 만든다. */
+    write(line: string, toEntry: () => LogEntry): boolean;
     /** 모아 둔 줄을 쓴다. 쓰지 못했으면 false. */
     flush?(): boolean;
     close?(): void;
@@ -44,6 +48,8 @@ export interface LeveledLoggerOptions<L extends string> {
     level: string;
     sinks: LogSink[];
     format: (record: LogRecord) => string;
+    /** {@link LeveledLogger.addOutput} 의 설정. 없으면 더하는 출력을 모두 쓴다. */
+    outputs?: LogOutputsOptions;
 }
 
 export type LogMethod<R> = (message?: unknown, ...meta: unknown[]) => R;
@@ -54,6 +60,8 @@ export type LoggerWithLevels<L extends string> = LeveledLogger<L> & {
 } & { [K in L as `is${Capitalize<K>}Enabled`]: () => boolean };
 
 type Meta = Record<string, unknown>;
+
+const DRAIN_MS = 5000;
 
 const isObject = (value: unknown): value is Meta => typeof value === 'object' && value !== null;
 
@@ -178,10 +186,23 @@ export class LeveledLogger<L extends string> extends EventEmitter {
 
     private readonly sinks: LogSink[];
     private readonly format: (record: LogRecord) => string;
+    private readonly formatEntry: (record: LogRecord) => string;
     private readonly streams: LogStream[] = [];
+    private readonly outputs: LogOutputs;
     private readonly bound: Meta = {};
     private readonly onException = (err: unknown): void => this.crash('uncaughtException', err);
     private readonly onRejection = (err: unknown): void => this.crash('unhandledRejection', err);
+
+    /**
+     * 할 일이 끝난 프로세스는 모아 둔 로그를 보내고 끝난다. 보내고 나면 이벤트가 다시 오므로, 그때마다
+     * 로그를 남기는 리스너가 있어도 끝나도록 한 번만 보낸다. 다른 리스너의 로그까지 담으려고 미룬다.
+     */
+    private readonly onBeforeExit = (): void => {
+        this.outputs.ready();
+        if (!this.outputs.active) return;
+        process.off('beforeExit', this.onBeforeExit);
+        setImmediate(() => void this.drain());
+    };
 
     private constructor(options: LeveledLoggerOptions<L>) {
         super();
@@ -189,6 +210,19 @@ export class LeveledLogger<L extends string> extends EventEmitter {
         this.level = options.level;
         this.sinks = options.sinks;
         this.format = options.format;
+        this.outputs = new LogOutputs(
+            this.sinks,
+            options.outputs ?? {
+                selected: null,
+                level: options.level,
+                format: options.format,
+                report: (text) => process.stderr.write(`${text}\n`),
+            },
+            (limit, level) => this.allows(limit, level),
+        );
+        // 설정이 없으면 로거를 만든 쪽이 outputsReady() 를 부르지 않으므로 모아 두지 않는다.
+        if (!options.outputs) this.outputs.ready();
+        this.formatEntry = options.outputs?.format ?? options.format;
     }
 
     static create<L extends string>(options: LeveledLoggerOptions<L>): LoggerWithLevels<L> {
@@ -221,6 +255,7 @@ export class LeveledLogger<L extends string> extends EventEmitter {
 
     isLevelEnabled(level: string): boolean {
         return (
+            this.outputs.holds(level) ||
             this.sinks.some((sink) => !sink.silent && this.accepts(sink, level)) ||
             this.streams.some((stream) => this.allows(this.levelOf(stream), level))
         );
@@ -247,7 +282,34 @@ export class LeveledLogger<L extends string> extends EventEmitter {
         return this;
     }
 
-    /** 스트림이나 내장 출력을 뗀다. */
+    /**
+     * 로그를 묶음으로 외부에 보내는 출력을 더한다. `LOG_OUTPUTS` 에서 고르지 않은 출력이면 더하지 않고
+     * false 를 돌려준다. `send` 안에서 이 로거를 쓰면 그 로그도 다시 보내게 되므로 쓰지 않는다.
+     */
+    addOutput(output: LogOutputOptions<L | (string & {})>): boolean {
+        return this.outputs.add(output);
+    }
+
+    /** `LOG_OUTPUTS` 가 이 이름의 출력을 쓰게 했는지. 더하기 전에 설정을 확인할 때 쓴다. */
+    isOutputSelected(name: string): boolean {
+        return this.outputs.isSelected(name);
+    }
+
+    /** 더 더할 출력이 없음을 알린다. 고른 출력이 빠졌으면 알리고, 모아 둔 로그를 콘솔에 쓴다. */
+    outputsReady(): void {
+        this.outputs.ready();
+    }
+
+    /** {@link addOutput} 한 출력에 남은 로그를 보낸다. 모두 보냈으면 true. 프로세스를 끝내기 전에 기다린다. */
+    async drain(timeoutMs = DRAIN_MS): Promise<boolean> {
+        this.flush();
+        return this.outputs.drain(timeoutMs);
+    }
+
+    /**
+     * 스트림이나 출력을 뗀다. {@link addOutput} 한 출력에 남은 로그는 stderr 에 쓰므로, 보내려면 먼저
+     * {@link drain} 을 기다린다.
+     */
     remove(output: LogSink | Writable): this {
         const sink = this.sinks.indexOf(output as LogSink);
         if (sink !== -1) this.sinks.splice(sink, 1)[0]!.close?.();
@@ -265,7 +327,11 @@ export class LeveledLogger<L extends string> extends EventEmitter {
     watchProcess(onExit: () => void): this {
         process.on('uncaughtException', this.onException);
         process.on('unhandledRejection', this.onRejection);
-        process.on('exit', onExit);
+        process.on('beforeExit', this.onBeforeExit);
+        process.on('exit', () => {
+            this.outputs.abandon();
+            onExit();
+        });
         return this;
     }
 
@@ -291,7 +357,7 @@ export class LeveledLogger<L extends string> extends EventEmitter {
             stream.once('finish', once).once('error', once).once('close', once);
             stream.end();
         }
-        setImmediate(done);
+        void this.outputs.drain(DRAIN_MS).then(() => setImmediate(done));
         return this;
     }
 
@@ -299,8 +365,10 @@ export class LeveledLogger<L extends string> extends EventEmitter {
     close(): this {
         process.off('uncaughtException', this.onException);
         process.off('unhandledRejection', this.onRejection);
+        process.off('beforeExit', this.onBeforeExit);
+        this.outputs.ready();
         [...this.streams].forEach((stream) => this.remove(stream));
-        this.sinks.forEach((sink) => sink.close?.());
+        [...this.sinks].forEach((sink) => sink.close?.());
         this.emit('close');
         return this;
     }
@@ -327,12 +395,18 @@ export class LeveledLogger<L extends string> extends EventEmitter {
             const sinks = this.sinks.filter(
                 (sink) => !sink.silent && this.accepts(sink, level, kind),
             );
-            if (sinks.length === 0 && this.streams.length === 0) return false;
+            const holds = this.outputs.holds(level);
+            if (sinks.length === 0 && this.streams.length === 0 && !holds) return false;
 
             const record = toRecord(level, args, { ...this.defaultMeta, ...this.bound });
             const line = this.format(record);
+            const time = Date.now();
+            let entry: LogEntry | undefined;
+            const toEntry = (): LogEntry =>
+                (entry ??= { time, level, line: this.formatEntry(record) });
+            if (holds) this.outputs.hold(line, toEntry());
             const written = sinks.filter(
-                (sink) => sink.write(line) && (!kind || sink.flush?.() !== false),
+                (sink) => sink.write(line, toEntry) && (!kind || sink.flush?.() !== false),
             );
             for (const stream of this.streams) {
                 if (stream.destroyed || streamState(stream).ending) continue;

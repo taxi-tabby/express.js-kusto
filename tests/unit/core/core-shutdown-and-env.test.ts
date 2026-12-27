@@ -80,6 +80,35 @@ describe('Core.stop — drain 뒤에도 Prisma 를 끊는다', () => {
     });
 });
 
+describe('로그 출력', () => {
+    it('확장의 onInit 이 끝나면 더 연결될 출력이 없음을 알리고, Application.stop() 은 남은 로그를 보낸다', async () => {
+        const core = loadCore();
+        const { log } = require('@ext/winston');
+        const { extensionRegistry } = require('@lib/extensions/extensionRegistry');
+        const order: string[] = [];
+        jest.spyOn(log, 'outputsReady').mockImplementation(() => void order.push('ready'));
+        jest.spyOn(extensionRegistry, 'runInit').mockImplementation(async () => {
+            order.push('init');
+        });
+        const sent: string[] = [];
+        await core.initialize({ routesPath: './src/app/routes', port: 0, host: '127.0.0.1' });
+        expect(order).toEqual(['init', 'ready']);
+
+        log.addOutput({
+            name: 'remote',
+            level: 'Debug',
+            send: async (entries: { line: string }[]) => {
+                sent.push(...entries.map(({ line }) => JSON.parse(line).message));
+            },
+        });
+        await core.start();
+        const { Application } = require('@core/bootstrap/Application');
+        await new Application({ port: 0 }).stop();
+        expect(sent).toContain('Server stopped gracefully');
+        expect(sent.at(-1)).toBe('Application stopped successfully');
+    });
+});
+
 describe('resolveServerTimeouts — KEEP_ALIVE_TIMEOUT_MS / HEADERS_TIMEOUT_MS', () => {
     function resolve(keepAlive: string | undefined, headers: string | undefined) {
         if (keepAlive === undefined) delete process.env.KEEP_ALIVE_TIMEOUT_MS;

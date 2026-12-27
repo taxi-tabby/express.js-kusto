@@ -25,6 +25,7 @@
 | [`@expressjs-kusto/queue`](https://github.com/taxi-tabby/express.js-kusto-ext-queue) | `defineTask(...)` — 백그라운드 작업 큐 (Python 의 Celery 방식, Redis·PostgreSQL), 재시도, 결과 조회, 작업 연결 | 20 이상 |
 | [`@expressjs-kusto/rate-limit`](https://github.com/taxi-tabby/express.js-kusto-ext-rate-limit) | `router.RATE_LIMIT(...)` — 라우트별 요청 제한 (메모리·Redis) | 20 이상 |
 | [`@expressjs-kusto/metrics`](https://github.com/taxi-tabby/express.js-kusto-ext-metrics) | `/metrics` — 라우트별 요청 수·지연·오류 (Prometheus) | 22, 24, 26 이상 |
+| [`@expressjs-kusto/cloudwatch`](https://github.com/taxi-tabby/express.js-kusto-ext-cloudwatch) | 로그를 AWS CloudWatch Logs 로 전송 ([로그](./20-logging.md)) | 22 이상 |
 
 설정 방법은 각 저장소의 README 에 있습니다.
 
@@ -51,7 +52,7 @@ export default react({ /* options */ });
 
 - **react**: 위의 `declare module` 블록.
 - **socket·rate-limit**: 블록 대신 파일 맨 위에 `/// <reference types="@expressjs-kusto/socket/augment" />` 처럼 한 줄만 써도 됩니다.
-- **schedule·metrics·queue**: 라우터 메서드를 추가하지 않으므로 필요 없습니다.
+- **schedule·metrics·queue·cloudwatch**: 라우터 메서드를 추가하지 않으므로 필요 없습니다.
 
 ```typescript
 // 어느 route.ts 든
@@ -95,6 +96,7 @@ export function react(options?: ReactExtensionOptions): KustoExtension {
       // ctx: { app, config, registerMiddleware, log }
       // 예: 클라이언트 번들 정적 서빙
       // ctx.registerMiddleware(express.static(...));
+      // 로그를 외부로 보내려면 ctx.log.addOutput({ name, send }) — docs/20-logging.md
     },
 
     // 3) 빌드 훅 (`kusto extensions build`)

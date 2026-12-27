@@ -214,6 +214,7 @@ export class Core {
             log,
         };
         await extensionRegistry.runInit(ctx);
+        log.outputsReady(); // 로그 출력은 onInit 에서 더한다(log.addOutput)
     }
 
     private async loadRoutes(): Promise<void> {

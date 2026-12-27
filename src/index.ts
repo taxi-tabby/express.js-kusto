@@ -58,5 +58,6 @@ app.start()
             });
         }
         log.Error('Failed to start API Service', { error });
-        process.exit(1);
+        // 외부로 보내는 로그가 있으면 보낸 뒤에 끝낸다.
+        void log.drain().finally(() => process.exit(1));
     });

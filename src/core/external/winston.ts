@@ -310,20 +310,23 @@ function messageText(message: unknown): string {
     }
 }
 
+/** JSON 한 줄 (안전 직렬화 + 민감정보 마스킹). 프로덕션과 외부 출력이 쓴다. */
+function formatJson(record: LogRecord): string {
+    const { timestamp, level, message, stack, ...meta } = record;
+    return safeStringify({
+        timestamp,
+        level: level.toUpperCase(),
+        message,
+        ...(stack ? { stack } : {}),
+        ...meta,
+    });
+}
+
 function formatRecord(record: LogRecord): string {
+    if (IS_PRODUCTION) return formatJson(record);
+
     const { timestamp, level, message, stack, ...meta } = record;
     const levelLabel = level.toUpperCase();
-
-    if (IS_PRODUCTION) {
-        // 프로덕션: JSON 한 줄 (안전 직렬화 + 민감정보 마스킹)
-        return safeStringify({
-            timestamp,
-            level: levelLabel,
-            message,
-            ...(stack ? { stack } : {}),
-            ...meta,
-        });
-    }
 
     // 개발: 사람이 읽기 좋은 라인 (TTY 일 때만 색상)
     const color = COLOR_ENABLED ? customColors[level] || '' : '';
@@ -425,14 +428,31 @@ function fileSink(
     };
 }
 
-const sinks: LogSink[] = [consoleSink];
-if (ensureLogDirectory(LOG_DIR)) {
+/**
+ * 로그를 남길 곳(`LOG_OUTPUTS`, 쉼표로 구분): `console`, `file`, `log.addOutput()` 으로 더한 출력의
+ * 이름, 또는 `none`. 정하지 않으면 콘솔과 파일, 그리고 더한 출력 모두다.
+ */
+const selectedOutputs = ((): string[] | null => {
+    const names = (process.env.LOG_OUTPUTS ?? '')
+        .split(',')
+        .map((name) => name.trim().toLowerCase())
+        .filter(Boolean);
+    return names.length > 0 ? names.filter((name) => name !== 'none') : null;
+})();
+const isSelected = (name: string): boolean => selectedOutputs?.includes(name) ?? true;
+
+const sinks: LogSink[] = isSelected('console') ? [consoleSink] : [];
+if (!isSelected('file')) {
+    // 파일을 쓰지 않으면 폴더도 만들지 않는다.
+} else if (ensureLogDirectory(LOG_DIR)) {
     sinks.push(
         fileSink('file', '%DATE%.log', FILE_LEVEL),
         fileSink('errorFile', 'error-%DATE%.log', 'Error'),
         fileSink('exceptionFile', 'exceptions.log', 'Error', 'uncaughtException'),
         fileSink('rejectionFile', 'rejections.log', 'Error', 'unhandledRejection'),
     );
+} else if (sinks.length === 0) {
+    sinks.push(consoleSink);
 }
 
 export const log: LoggerWithLevels<LogLevelName> = LeveledLogger.create({
@@ -441,6 +461,14 @@ export const log: LoggerWithLevels<LogLevelName> = LeveledLogger.create({
     level: 'Silly',
     sinks,
     format: formatRecord,
+    outputs: {
+        // 콘솔과 파일은 여기서 정했으므로 기다릴 것이 아니다.
+        selected: selectedOutputs?.filter((name) => name !== 'file' && name !== 'console') ?? null,
+        level: FILE_LEVEL,
+        format: formatJson,
+        fallback: consoleSink,
+        report: reportLoggerProblem,
+    },
 });
 
 // 더한 스트림의 오류가 처리되지 않은 'error' 이벤트로 프로세스를 죽이지 않도록 방어한다.

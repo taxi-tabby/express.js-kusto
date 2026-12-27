@@ -23,7 +23,7 @@ Defines the extension contract and the context shapes hooks receive.
 - **Key exports**:
   - `interface KustoExtension` — `name`, optional `version`, `routerMethods?` (name -> impl), `onInit?`, `onBuild?`.
   - `type RouterMethodImpl`, `interface RouterContext` (re-exported from `@lib/http/routing/expressRouter` — the single source of truth for the router context).
-  - `interface ExtensionInitContext` (`app`, `config`, `registerMiddleware`, `log`), `interface ExtensionBuildContext` (`rootDir`, `appDir`, `isProduction`, `log`), `interface ExtensionRuntimeConfig` (a structural subset of `CoreConfig`, declared locally to avoid a back-edge into the bootstrap tier).
+  - `interface ExtensionInitContext` (`app`, `config`, `registerMiddleware`, `log`; external log outputs are added here with `log.addOutput`), `interface ExtensionBuildContext` (`rootDir`, `appDir`, `isProduction`, `log`), `interface ExtensionRuntimeConfig` (a structural subset of `CoreConfig`, declared locally to avoid a back-edge into the bootstrap tier).
   - `function defineExtension(ext)` (identity helper for authoring with full inference), `function isKustoExtension(value)` (runtime shape guard used by the loader).
 - **Dependencies**: type-only `express`, `@ext/winston` (for `typeof log`), and `@lib/http/routing/expressRouter` (`RouterContext`/`RouterMethodImpl`). No runtime imports.
 

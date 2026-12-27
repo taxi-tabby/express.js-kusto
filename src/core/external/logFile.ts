@@ -117,10 +117,11 @@ export class LogFile {
         if (this.sync || !this.scheduled || this.pending.length > MAX_PENDING_CHARS) this.flush();
         if (this.sync || this.scheduled) return;
         this.scheduled = true;
+        // 이것 때문에 프로세스가 더 돌지는 않게 한다. 남은 줄은 `exit` 에서 쓴다.
         setImmediate(() => {
             this.scheduled = false;
             this.flush();
-        });
+        }).unref();
     }
 
     /** 모은 줄을 쓴다. 쓰지 못하면 그 줄을 버리고 false. 던지지 않는다. */

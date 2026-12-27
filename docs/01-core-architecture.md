@@ -224,7 +224,7 @@ app/repos/
 ```ts
 process.on('SIGTERM', async () => {
     await app.drain(); // 진행 중 응답 대기 (유예: SHUTDOWN_DRAIN_MS)
-    await app.stop(); // 그 뒤 DB 연결 종료와 서버 정리
+    await app.stop(); // 그 뒤 DB 연결 종료와 서버 정리, 외부로 보낼 로그 전송
     process.exit(0);
 });
 ```

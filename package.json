@@ -29,7 +29,7 @@
         "node": ">=20.19"
     },
     "dependencies": {
-        "@expressjs-kusto/core": "^0.5.0",
+        "@expressjs-kusto/core": "^0.5.1",
         "@expressjs-kusto/react": "^0.12.0",
         "lucide-react": "^1.21.0",
         "react": "^19.2.7",

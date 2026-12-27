@@ -5,6 +5,7 @@ import * as path from 'path';
 import { log } from '@ext/winston';
 import { getElapsedTimeInString } from '@ext/util';
 import { ejsViewEngine } from '@lib/http/views/ejs';
+import type { StaticOptions } from '@lib/http/routing/expressRouter';
 import loadRoutes from '@lib/http/routing/loadRoutes_V6_Clean';
 import expressApp from '@core/bootstrap/expressAppSingleton';
 import { DocumentationGenerator } from '@lib/devtools/documentation/documentationGenerator';
@@ -30,6 +31,8 @@ export interface CoreConfig {
     port?: number;
     host?: string;
     trustProxy?: boolean;
+    /** `public` 폴더를 제공하는 `express.static` 의 옵션. 예: `{ maxAge: '1h' }` */
+    publicOptions?: Omit<StaticOptions, 'path'> | undefined;
 }
 
 /**
@@ -92,6 +95,7 @@ export class Core {
             port,
             host,
             trustProxy: process.env.TRUST_PROXY === 'true',
+            publicOptions: {},
         };
     }
 
@@ -173,7 +177,7 @@ export class Core {
             process.env.WEBPACK_BUILD === 'true'
                 ? path.join(__dirname, 'public') // dist/public in build environment
                 : path.join(process.cwd(), 'public'); // public in development
-        this._app.use(express.static(publicPath));
+        this._app.use(express.static(publicPath, this._config.publicOptions));
 
         // Serve development static files when AUTO_DOCS=true
         this._app.use(StaticFileMiddleware.serveStaticFiles());

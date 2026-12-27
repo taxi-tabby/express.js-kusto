@@ -205,6 +205,28 @@ app/repos/
 
 번들은 DB 폴더(`dist/src/app/db`), 뷰(`dist/views`), 정적 파일(`dist/public`)을 **`server.js` 의 위치**에서 찾습니다. 작업 디렉터리가 어디든 되므로 `dist/` 만 배포해도 됩니다. DB 폴더가 없으면 `Database folder not found` 경고를 남기고 DB 없이 부팅합니다. `.env` 파일은 작업 디렉터리에서 읽습니다.
 
+### `public` 폴더의 캐시 기간
+
+`public/` 의 파일은 앱의 미들웨어보다 먼저 답하므로, 전역 미들웨어에서 헤더를 바꿔도 닿지 않습니다. 기본은 `Cache-Control: public, max-age=0` 입니다. 바꾸려면 `src/index.ts` 에서 `publicOptions` 를 넘깁니다. `express.static` 의 옵션과 같습니다.
+
+```typescript
+const app = new Application({
+    // ...기존 설정
+    publicOptions: {
+        setHeaders: (res, filePath) => {
+            // 내용이 바뀌면 이름도 바뀌는 파일만 오래 저장하게 한다
+            if (filePath.endsWith('.woff2')) {
+                res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            }
+        },
+    },
+});
+```
+
+- 모든 파일에 같은 기간을 주려면 `publicOptions: { maxAge: '1h' }` 로 적습니다. `setHeaders` 에서 정한 `Cache-Control` 이 `maxAge` 보다 우선합니다.
+- `filePath` 는 디스크의 절대 경로입니다. Windows 에서는 구분자가 `\` 입니다.
+- `immutable` 이나 긴 `maxAge` 를 준 파일은 이름을 그대로 두고 내용만 바꾸면, 이미 받은 브라우저가 새 내용을 받지 않습니다.
+
 ### 서버 수명: keep-alive 와 종료 드레인
 
 **keep-alive 기본값 (프록시 뒤).** Node 의 기본 `keepAliveTimeout`(5초)은 리버스 프록시/로드밸런서 뒤에서 틀린 값입니다. 프록시는 앱으로의 연결을 풀링해 재사용하는데, 앱이 먼저 유휴 연결을 닫으면 프록시가 이미 닫힌 소켓에 요청을 써 클라이언트가 전송 계층 오류(재시도되지 않는 POST 실패)를 겪습니다. 그래서 Core 는 `server.keepAliveTimeout = 65000`, `server.headersTimeout = keepAliveTimeout + 5000` 을 기본으로 설정합니다(일반적인 60초 프록시 idle 보다 길게 — 연결을 닫는 쪽이 항상 프록시가 되도록).

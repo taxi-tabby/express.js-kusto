@@ -10,7 +10,17 @@ Folder for defining service modules and middleware that are auto-injected into r
 | `*.middleware.ts` | `export default () => instance` | factory invoked **once, no args**; the **return value** is stored |
 | `*.middleware.interface.ts` | **named `export interface`** (NOT `export default`) | type-only — never loaded at runtime, read only by codegen |
 
-`instance` from a middleware factory is an Express middleware function, an array of them, or an object whose values are middleware functions — do **not** double-curry (`() => () => …`). Params are not passed to the factory: `WITH(name, params)` injects them per-request at `req.with.<interfaceIdentifier>`. A module constructor is called with no args, so keep required dependencies out of the constructor (wire lazily, or via `req.kusto.injectable.*`). The interface file must live in the **same directory** as the `*.middleware.ts` it types. 6-arg injected handlers used as middleware should be branded with `injectedMiddleware(fn)` (`@lib/http/routing/middlewareHelpers`); otherwise dispatch falls back to the `fn.length >= 6` heuristic.
+`instance` from a middleware factory is an Express middleware function, an array of them, or an object whose values are middleware functions — do **not** double-curry (`() => () => …`). Params are not passed to the factory: `WITH(name, params)` injects them per-request at `req.with.<interfaceIdentifier>`. A module constructor is called with no args, so it cannot take required parameters (see "Using Other Resources in a Module"). The interface file must live in the **same directory** as the `*.middleware.ts` it types. 6-arg injected handlers used as middleware should be branded with `injectedMiddleware(fn)` (`@lib/http/routing/middlewareHelpers`); otherwise dispatch falls back to the `fn.length >= 6` heuristic.
+
+Extra named exports next to a module's default class (functions, types, constants) are allowed. Only the default export is registered.
+
+## Using Other Resources in a Module
+
+`import { kustoManager } from '@lib/data/di/kustoManager';`
+
+- **Another module**: read `kustoManager.injectable.<name>` inside a method or a getter. In a constructor or a field initializer it throws and boot is refused, because modules are still loading.
+- **Repository / database**: `kustoManager.getRepository('<name>')` and `kustoManager.db.getWrap('<db>')` also work in a constructor, because both managers are initialized before modules. `getWrap` throws when the database has no URL or no generated client.
+- **Two modules that call each other** need explicit return types on those methods, otherwise TypeScript may report `TS7023`.
 
 ## Naming Convention
 

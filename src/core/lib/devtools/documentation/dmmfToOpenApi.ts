@@ -83,7 +83,7 @@ export function fieldToSchema(
  */
 export function enumToOpenApi(name: string, values: string[]): OpenApiSchema {
     if (values.length === 0) {
-        log.warn('Enum has no values', { enumName: name });
+        log.Warn('Enum has no values', { enumName: name });
         return { type: 'string' };
     }
     return { type: 'string', enum: values };

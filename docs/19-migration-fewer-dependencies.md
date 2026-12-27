@@ -4,7 +4,7 @@
 
 ## 1. 확인할 것: 코어를 따라 설치되던 패키지
 
-`body-parser`, `cookie-parser`, `cors`, `dotenv`, `ejs`, `module-alias` 를 더는 함께 설치하지 않습니다. 앱 코드가 이 가운데 하나를 import 하는데 `package.json` 에 적지 않았다면 직접 설치하세요.
+`body-parser`, `cookie-parser`, `cors`, `dotenv`, `ejs`, `module-alias`, `winston`, `winston-daily-rotate-file` 을 더는 함께 설치하지 않습니다. 앱 코드가 이 가운데 하나를 import 하는데 `package.json` 에 적지 않았다면 직접 설치하세요.
 
 ```bash
 npm install dotenv
@@ -35,6 +35,17 @@ EJS 3 을 계속 쓰려면 `ejs@3` 을 설치하고 확장의 `onInit` 에서 `a
 ### 쿠키 서명
 
 `cookieParser(secret)` 의 비밀값 목록에 빈 문자열이나 문자열이 아닌 값이 있으면 이제 시작할 때 오류가 납니다. 빈 비밀값으로 만든 서명은 누구나 만들 수 있습니다.
+
+### 로그
+
+로거를 직접 구현했습니다. `log` 의 사용법, 출력 형식, `LOG_*` 환경변수, 로그 파일의 이름은 그대로이고 다음이 바뀝니다.
+
+- `process.exit()` 직전에 남긴 로그도 파일에 남습니다. 전에는 사라질 수 있었습니다.
+- 처리하지 않은 예외가 두 번째 났을 때 로거의 오류로 프로세스가 끝나던 문제가 없어졌습니다. 이제 문서대로 계속 돕니다.
+- `log.warn`, `log.info` 처럼 없는 메서드는 타입 오류가 됩니다. 전에도 실행하면 오류였습니다. `log.Warn`, `log.Info` 를 쓰세요.
+- `LOG_MAX_FILES` 를 넘긴 로그는 이름의 날짜로 판단해 지웁니다. 전에는 `logs/.*-audit.json` 에 기록된 파일만 지웠으므로, **기록이 끊겨 남아 있던 옛 로그가 처음 실행할 때 지워집니다.** 보관해야 한다면 먼저 옮기거나 `LOG_MAX_FILES=0` 으로 끄세요. `.*-audit.json` 파일은 이제 쓰지 않으니 지워도 됩니다.
+- `LOG_MAX_SIZE` 와 `LOG_MAX_FILES` 를 읽을 수 없으면 알리고 기본값(`20m`, `30d`)을 씁니다. `LOG_MAX_SIZE=1000000` 처럼 단위가 없으면 바이트입니다. `0` 은 제한 없음입니다.
+- winston 의 트랜스포트는 `log.add(new MyTransport())` 로 계속 쓸 수 있습니다. 이때 `winston-transport` 나 `winston` 은 직접 설치하세요. 로거의 `query`, `stream`, `profile`, `startTimer`, `configure`, `clear` 는 없습니다. 시간은 `logger.startTimer(label)` 로 잽니다.
 
 ## 2. 선택: nodemon 대신 `kusto dev`
 

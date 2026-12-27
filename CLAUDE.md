@@ -71,7 +71,7 @@ src/core/
 ├── index.ts              # public API barrel (curated re-exports)
 ├── register.ts           # project <-> core contract (leaf): registerProject(), interfaces the project fills
 ├── bootstrap/            # lifecycle: Application, Core, expressAppSingleton(@deprecated)
-├── external/             # 3rd-party wrappers (leaf, zero intra-core imports): winston, util
+├── external/             # leaf utilities, zero intra-core imports: logger (winston.ts), util
 ├── cli/                  # unified `kusto` CLI (commander) over db/update/generate
 ├── scripts/              # standalone build/codegen CLI tooling (operator-facing)
 └── lib/
@@ -302,9 +302,9 @@ Use `errorFormatter.ts` for consistent error responses. Environment-aware: detai
 
 ## Logging
 
-Winston (`@ext/winston`) with custom level methods (PascalCase): `Error`, `Warn`, `Info`, `Debug`, `Silly`, `SQL`, `Route`, `SessionDeclaration`, `Footwalk`, `Email`, `Auth` (plus a lowercase `error` alias used by winston's exception handling). Daily rotating file logs in `logs/`. Dev: human-readable colored line (color only on a TTY — respects `NO_COLOR`/`FORCE_COLOR`); prod: one-line structured JSON. Meta is serialized via a safe serializer that never throws (handles circular refs, `BigInt`, `Error`, `Buffer`, `Map`/`Set`, throwing getters) and **redacts** sensitive keys (`password`/`token`/`authorization`/`apikey`/`cookie`/… and `*_token`/`x-api-key` shapes) to `[REDACTED]`.
+The framework's own logger (`@ext/winston`; the path keeps the name of the package it replaced) with custom level methods (PascalCase): `Error`, `Warn`, `Info`, `Debug`, `Silly`, `SQL`, `Route`, `SessionDeclaration`, `Footwalk`, `Email`, `Auth` (plus a lowercase `error` alias used for uncaught exceptions). Daily rotating file logs in `logs/`. Dev: human-readable colored line (color only on a TTY — respects `NO_COLOR`/`FORCE_COLOR`); prod: one-line structured JSON. Meta is serialized via a safe serializer that never throws (handles circular refs, `BigInt`, `Error`, `Buffer`, `Map`/`Set`, throwing getters) and **redacts** sensitive keys (`password`/`token`/`authorization`/`apikey`/`cookie`/… and `*_token`/`x-api-key` shapes) to `[REDACTED]`.
 
-**Console level is env-aware** (`LOG_LEVEL` always overrides): `production`→`Info`, `test`→`Error`, otherwise→`Debug`. Because dev defaults to `Debug`, **`Silly` is hidden by default** — run with `LOG_LEVEL=Silly` to see per-item traces. Tunable env vars: `LOG_LEVEL` (or `silent`/`off`), `LOG_DIR`, `LOG_MAX_SIZE`, `LOG_MAX_FILES`, `LOG_FILE_LEVEL`, `LOG_REDACT=false` (disable redaction), `LOG_REDACT_KEYS=a,b` (extra keys). If the log directory can't be created, file logging degrades to console-only instead of crashing.
+**Console level is env-aware** (`LOG_LEVEL` always overrides): `production`→`Info`, `test`→`Error`, otherwise→`Debug`. Because dev defaults to `Debug`, **`Silly` is hidden by default** — run with `LOG_LEVEL=Silly` to see per-item traces. Tunable env vars: `LOG_LEVEL` (or `silent`/`off`), `LOG_DIR`, `LOG_MAX_SIZE`, `LOG_MAX_FILES`, `LOG_FILE_LEVEL`, `LOG_REDACT=false` (disable redaction), `LOG_REDACT_KEYS=a,b` (extra keys). If the log directory can't be created, file logging degrades to console-only instead of crashing. Log files are written synchronously, batched per tick, and flushed on `process.exit()`. `log.add(transport)` accepts winston 3 transports.
 
 ### Log message conventions (runtime code)
 

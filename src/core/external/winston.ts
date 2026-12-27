@@ -1,8 +1,14 @@
-import winston, { createLogger, transports, format, Logger } from 'winston';
-import DailyRotateFile from 'winston-daily-rotate-file';
-import { TransformableInfo } from 'logform';
-import path from 'path';
-import fs from 'fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+    LeveledLogger,
+    type LoggerWithLevels,
+    type LogRecord,
+    type LogSink,
+} from './leveledLogger';
+import { ensureDirectory, LogFile, parseLogRetention, parseLogSize } from './logFile';
+
+// 프레임워크의 로거. 파일 이름은 winston 을 쓰던 때의 공개 경로(`@ext/winston`)를 지키려고 남겼다.
 
 // ── 로그 레벨 / 색상(ANSI) / 이모지 정의 ──────────────────────────
 const LOG_SETTINGS = {
@@ -25,14 +31,10 @@ const RESET_COLOR = '\x1b[0m';
 // ── 타입 ─────────────────────────────────────────────────────────
 export type LogLevelName = keyof typeof LOG_SETTINGS;
 
-type CustomLevels = {
-    [K in LogLevelName]: winston.LeveledLogMethod;
-} & Logger;
-
-// 레벨/색상/이모지 매핑 (winston 설정 및 포맷터에서 사용)
+// 레벨/색상/이모지 매핑
 const customLevels = Object.fromEntries(
     Object.entries(LOG_SETTINGS).map(([key, value]) => [key, value.level]),
-);
+) as Record<LogLevelName, number>;
 const customColors = Object.fromEntries(
     Object.entries(LOG_SETTINGS).map(([key, value]) => [key, value.color]),
 ) as Record<string, string>;
@@ -297,48 +299,64 @@ export function safeStringify(value: unknown, opts: SafeStringifyOptions = {}): 
 // ── 포맷 ─────────────────────────────────────────────────────────
 const COLOR_ENABLED = isColorEnabled();
 
-function getLogFormat(): winston.Logform.Format {
-    const isProduction = process.env.NODE_ENV === 'production';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-    return format.combine(
-        format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss.SSS' }),
-        format.errors({ stack: true }),
-        format.printf((info: TransformableInfo) => {
-            const { timestamp, level, message, stack, ...meta } = info;
-            const levelLabel = String(level).toUpperCase();
-
-            if (isProduction) {
-                // 프로덕션: JSON 한 줄 (안전 직렬화 + 민감정보 마스킹)
-                return safeStringify({
-                    timestamp,
-                    level: levelLabel,
-                    message,
-                    ...(stack ? { stack } : {}),
-                    ...meta,
-                });
-            }
-
-            // 개발: 사람이 읽기 좋은 라인 (TTY 일 때만 색상)
-            const color = COLOR_ENABLED ? customColors[level as string] || '' : '';
-            const reset = COLOR_ENABLED ? RESET_COLOR : '';
-            const emoji = customEmojis[level as string] || '';
-
-            let logLine = `${timestamp} ${emoji} ${color}[${levelLabel}]${reset}: ${color}${message}${reset}`;
-            if (stack) {
-                logLine += `\n${color}${stack}${reset}`;
-            }
-            if (Object.keys(meta).length > 0) {
-                logLine += `\n${color}${safeStringify(meta, { space: 2 })}${reset}`;
-            }
-            return logLine;
-        }),
-    );
+/** 템플릿에 넣을 수 없는 값(심볼, 프로토타입 없는 객체)도 글자로 만든다. */
+function messageText(message: unknown): string {
+    try {
+        return String(message);
+    } catch {
+        return safeStringify(message);
+    }
 }
 
-// ── 트랜스포트 / 로거 인스턴스 ────────────────────────────────────
+function formatRecord(record: LogRecord): string {
+    const { timestamp, level, message, stack, ...meta } = record;
+    const levelLabel = level.toUpperCase();
+
+    if (IS_PRODUCTION) {
+        // 프로덕션: JSON 한 줄 (안전 직렬화 + 민감정보 마스킹)
+        return safeStringify({
+            timestamp,
+            level: levelLabel,
+            message,
+            ...(stack ? { stack } : {}),
+            ...meta,
+        });
+    }
+
+    // 개발: 사람이 읽기 좋은 라인 (TTY 일 때만 색상)
+    const color = COLOR_ENABLED ? customColors[level] || '' : '';
+    const reset = COLOR_ENABLED ? RESET_COLOR : '';
+    const emoji = customEmojis[level] || '';
+
+    let logLine = `${timestamp} ${emoji} ${color}[${levelLabel}]${reset}: ${color}${messageText(message)}${reset}`;
+    if (stack) {
+        logLine += `\n${color}${messageText(stack)}${reset}`;
+    }
+    if (Object.keys(meta).length > 0) {
+        logLine += `\n${color}${safeStringify(meta, { space: 2 })}${reset}`;
+    }
+    return logLine;
+}
+
+// ── 출력 / 로거 인스턴스 ──────────────────────────────────────────
+/** 로거 자신의 문제는 로거로 남길 수 없으므로 stderr 에 쓴다. */
+const reportLoggerProblem = (text: string): void => {
+    process.stderr.write(`[logger] ${text}\n`);
+};
+
+function readSetting<T>(name: string, fallback: string, parse: (raw: string) => T | null): T {
+    const raw = process.env[name] || fallback;
+    const value = parse(raw);
+    if (value !== null) return value;
+    reportLoggerProblem(`Invalid ${name} '${raw}': using ${fallback}`);
+    return parse(fallback)!;
+}
+
 const LOG_DIR = path.resolve(process.env.LOG_DIR || './logs');
-const LOG_MAX_SIZE = process.env.LOG_MAX_SIZE || '20m';
-const LOG_MAX_FILES = process.env.LOG_MAX_FILES || '30d';
+const maxSize = readSetting('LOG_MAX_SIZE', '20m', parseLogSize);
+const retention = readSetting('LOG_MAX_FILES', '30d', parseLogRetention);
 const FILE_LEVEL = ((): LogLevelName => {
     const lvl = normalizeLevel(process.env.LOG_FILE_LEVEL);
     return lvl && lvl !== 'silent' ? lvl : 'Info';
@@ -347,99 +365,96 @@ const FILE_LEVEL = ((): LogLevelName => {
 /** 로그 디렉토리 생성. 실패해도 throw 하지 않고 파일 로깅만 비활성화한다. */
 function ensureLogDirectory(dir: string): boolean {
     try {
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-        }
+        ensureDirectory(dir);
         return true;
     } catch (err) {
-        // 부트스트랩 단계라 winston 자신을 쓸 수 없으므로 console 로 한 번만 알린다.
-
-        console.warn(
-            `[winston] Failed to create log directory '${dir}': ${(err as Error)?.message}. File logging disabled.`,
+        reportLoggerProblem(
+            `Failed to create log directory '${dir}': ${(err as Error)?.message}. File logging disabled.`,
         );
         return false;
     }
 }
 
-let fileLoggingEnabled = ensureLogDirectory(LOG_DIR);
+const ignoreStreamError = (): void => undefined;
+
 const consoleLevel = resolveConsoleLevel();
-const consoleSilent = consoleLevel === 'silent';
-
-const activeTransports: winston.transport[] = [
-    new transports.Console({
-        level: consoleSilent ? 'Error' : consoleLevel,
-        silent: consoleSilent,
-        handleExceptions: true,
-        handleRejections: true,
-    }),
-];
-
-if (fileLoggingEnabled) {
-    // ensureLogDirectory 이후의 TOCTOU(디렉토리 삭제/권한 변경) 도 graceful 하게 강등한다.
-    try {
-        activeTransports.push(
-            new DailyRotateFile({
-                level: FILE_LEVEL,
-                dirname: LOG_DIR,
-                filename: '%DATE%.log',
-                datePattern: 'YYYY-MM-DD',
-                zippedArchive: true,
-                maxSize: LOG_MAX_SIZE,
-                maxFiles: LOG_MAX_FILES,
-                handleExceptions: true,
-                handleRejections: true,
-            }),
-            new DailyRotateFile({
-                level: 'Error',
-                dirname: LOG_DIR,
-                filename: 'error-%DATE%.log',
-                datePattern: 'YYYY-MM-DD',
-                zippedArchive: true,
-                maxSize: LOG_MAX_SIZE,
-                maxFiles: LOG_MAX_FILES,
-                handleExceptions: true,
-                handleRejections: true,
-            }),
-        );
-    } catch (err) {
-        console.warn(
-            `[winston] Failed to initialize file transports: ${(err as Error)?.message}. Console-only logging.`,
-        );
-        fileLoggingEnabled = false;
-    }
-}
-
-const loggerOptions: winston.LoggerOptions = {
-    levels: customLevels as unknown as winston.config.AbstractConfigSetLevels,
-    // 가장 자세한 레벨로 두고 실제 필터링은 각 transport 의 level 에 위임한다.
-    level: 'Silly',
-    format: getLogFormat(),
-    transports: activeTransports,
-    exitOnError: false,
+const consoleSink: LogSink = {
+    name: 'console',
+    level: consoleLevel === 'silent' ? 'Error' : consoleLevel,
+    silent: consoleLevel === 'silent',
+    write: (line) => {
+        const { stdout } = process;
+        // console.log 처럼, 받는 쪽이 닫힌 파이프(EPIPE)가 프로세스를 죽이지 않게 한다.
+        stdout.write(line + os.EOL, (err) => {
+            if (err && stdout.listenerCount('error') === 0) stdout.once('error', ignoreStreamError);
+        });
+        return true;
+    },
 };
 
-if (fileLoggingEnabled) {
-    loggerOptions.exceptionHandlers = [
-        new transports.File({ filename: path.join(LOG_DIR, 'exceptions.log') }),
-    ];
-    loggerOptions.rejectionHandlers = [
-        new transports.File({ filename: path.join(LOG_DIR, 'rejections.log') }),
-    ];
-} else if (consoleSilent) {
-    // 콘솔도 silent, 파일도 불가한 경우에도 크래시 로그가 완전히 사라지지 않도록
-    // stderr 로 강제 출력하는 예외 핸들러를 둔다.
-    const stderrHandler = new transports.Console({
-        level: 'Error',
-        stderrLevels: ['error', 'Error'],
+const files: LogFile[] = [];
+
+function fileSink(
+    name: string,
+    filename: string,
+    level: LogLevelName,
+    only?: LogSink['only'],
+): LogSink {
+    const file = new LogFile({
+        dirname: LOG_DIR,
+        filename,
+        maxSize,
+        retention,
+        // error 파일은 오류가 없으면 열리지 않으므로, 어느 파일이든 열릴 때 함께 정리한다.
+        onOpen: () =>
+            files.filter((other) => other !== file).forEach((other) => other.removeExpired()),
+        onError: (err) => reportLoggerProblem(`Log file error: ${err?.message ?? String(err)}`),
     });
-    loggerOptions.exceptionHandlers = [stderrHandler];
-    loggerOptions.rejectionHandlers = [stderrHandler];
+    files.push(file);
+    return {
+        name,
+        level,
+        silent: false,
+        ...(only && { only }),
+        write: (line) => {
+            file.write(line + os.EOL);
+            return true;
+        },
+        flush: () => file.flush(),
+        close: () => file.close(),
+    };
 }
 
-// 로거 생성
-export const log: CustomLevels = createLogger(loggerOptions) as CustomLevels;
+const sinks: LogSink[] = [consoleSink];
+if (ensureLogDirectory(LOG_DIR)) {
+    sinks.push(
+        fileSink('file', '%DATE%.log', FILE_LEVEL),
+        fileSink('errorFile', 'error-%DATE%.log', 'Error'),
+        fileSink('exceptionFile', 'exceptions.log', 'Error', 'uncaughtException'),
+        fileSink('rejectionFile', 'rejections.log', 'Error', 'unhandledRejection'),
+    );
+}
 
-// winston 의 handleExceptions/handleRejections 는 예외를 기록하고 프로세스를 살려 둔다. 그래서
+export const log: LoggerWithLevels<LogLevelName> = LeveledLogger.create({
+    levels: customLevels,
+    // 가장 자세한 레벨로 두고 실제 필터링은 각 출력의 level 에 위임한다.
+    level: 'Silly',
+    sinks,
+    format: formatRecord,
+});
+
+// 더한 스트림의 오류가 처리되지 않은 'error' 이벤트로 프로세스를 죽이지 않도록 방어한다.
+log.on('error', (err: Error) => {
+    reportLoggerProblem(`Log error: ${err?.message ?? String(err)}`);
+});
+
+log.watchProcess(() => {
+    log.flush();
+    // 뒤에 도는 exit 리스너가 남기는 로그는 모아 둘 틱이 없다.
+    for (const file of files) file.sync = true;
+});
+
+// 로거는 예외를 기록하고 프로세스를 살려 둔다. 그래서
 // 실패한 일회성 작업(job, seed)도 종료 코드 0 으로 끝나 CI 와 cron 이 성공으로 본다. 서버는 계속
 // 돌리되, 프로세스가 끝날 때의 코드만 1 로 남긴다. (모듈이 다시 로드돼도 리스너는 한 번만 건다.)
 const EXIT_CODE_GUARD = Symbol.for('kusto.failExitCodeOnUncaught');
@@ -452,12 +467,6 @@ if (!guardedProcess[EXIT_CODE_GUARD]) {
     process.on('uncaughtException', markFailed);
     process.on('unhandledRejection', markFailed);
 }
-
-// 트랜스포트 쓰기 실패(디스크 풀 등)로 인한 unhandled 'error' 이벤트가
-// 프로세스를 죽이지 않도록 방어한다.
-log.on('error', (err: Error) => {
-    process.stderr.write(`[winston] transport error: ${err?.message ?? String(err)}\n`);
-});
 
 // ── 로거 유틸리티 함수들 ─────────────────────────────────────────
 export const logger = {

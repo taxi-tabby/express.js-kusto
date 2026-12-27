@@ -10,8 +10,6 @@ const DEPENDENCIES = [
     'helmet',
     'multer',
     'qs',
-    'winston',
-    'winston-daily-rotate-file',
 ];
 
 /** 루트 `package.json` 에 없는 패키지의 버전 범위. `@types/express` 가 쓰는 범위와 같다. */
@@ -42,6 +40,8 @@ const PUBLIC_PATHS = [
     'lib/config/environmentLoader',
     'scripts/ensureGenerated',
     // 앱 코드가 쓴다.
+    // `log` 의 타입. 선언 파일을 만드는 프로젝트(declaration: true)가 이름을 적을 수 있어야 한다.
+    'external/leveledLogger',
     'external/util',
     'external/winston',
     'lib/crud/jsonApiConstants',

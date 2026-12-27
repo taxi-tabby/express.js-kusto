@@ -38,11 +38,10 @@ module.exports = tseslint.config(
         rules: { '@typescript-eslint/no-require-imports': 'off' },
     },
     {
-        // 운영자 도구/빌드 스크립트/설정 + 로거 구현은 console 허용 (CLAUDE.md)
+        // 운영자 도구/빌드 스크립트/설정은 console 허용 (CLAUDE.md)
         files: [
             'src/core/scripts/**',
             'src/core/cli/**',
-            'src/core/external/winston.ts',
             'tests/**',
             '**/*.js',
             '**/*.config.*',

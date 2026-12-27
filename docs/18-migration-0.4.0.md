@@ -70,3 +70,4 @@ export default [...defaultGlobalMiddleware({ bodyLimit: '10mb' })];
 ## 📖 문서 네비게이션
 
 **◀️ 이전**: [📦 npm 패키지로 전환](./17-migration-npm-package.md)
+**▶️ 다음**: [⬆️ 0.5.0 마이그레이션](./19-migration-fewer-dependencies.md)

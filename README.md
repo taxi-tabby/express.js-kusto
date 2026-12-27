@@ -170,7 +170,7 @@ If the project installs the framework from npm:
 npm install @expressjs-kusto/core@latest
 ```
 
-Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier.
+Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier. Version 0.5.0 no longer installs `cors`, `dotenv`, `ejs`, `winston` and some other packages for you, and views follow EJS 7: see the [0.5.0 migration guide](./docs/19-migration-fewer-dependencies.md).
 
 If the project has a `src/core` folder, [move it to the npm package](./docs/17-migration-npm-package.md):
 
@@ -195,10 +195,11 @@ The detailed documentation is in Korean. Start with the [index](./docs/00-docume
 | [Authentication](./docs/15-authentication.md) | Login, tokens and row ownership |
 | [CRUD schema API](./docs/08-crud-schema-api.md) | Reading model information during development |
 | [Live monitor](./docs/09-dev-monitor.md) | The `kusto monitor` dashboard |
+| [Logging](./docs/20-logging.md) | Where logs go: console, files, CloudWatch or your own |
 | [Extensions](./docs/10-extension-system.md) | Published extensions and writing your own |
 | [Zip updates](./docs/07-update-system.md) | `kusto update` for projects with `src/core` |
 
-Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md), [after 0.4.1](./docs/19-migration-fewer-dependencies.md).
+Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md), [0.5.0](./docs/19-migration-fewer-dependencies.md).
 
 ## Working on the framework
 

@@ -1,5 +1,5 @@
 ﻿import { Request, Response, NextFunction, RequestHandler as ExpressRequestHandler } from 'express';
-import { Validator, Schema, FieldSchema } from '@lib/http/validation/validator';
+import { Validator, Schema, FieldSchema, ValidatorType } from '@lib/http/validation/validator';
 import { log } from '@ext/winston';
 import { DependencyInjector } from '@lib/data/di/dependencyInjector';
 import type { Injectable } from '@core/register';
@@ -12,7 +12,7 @@ import {
     serializeDirectJson,
 } from '@lib/http/serialization/serializer';
 import { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
-import { isHttpErrorStatus } from '@lib/http/errors/errorCodes';
+import { ERROR_CODES, isHttpErrorStatus } from '@lib/http/errors/errorCodes';
 import { ErrorHandler, GENERIC_SERVER_ERROR } from '@lib/http/errors/errorHandler';
 import { ErrorFormatter } from '@lib/http/errors/errorFormatter';
 import { redactUrlSecrets } from '@lib/http/errors/errorSanitizer';
@@ -98,7 +98,9 @@ export type ExtractFieldType<T extends FieldSchema> = T['type'] extends 'string'
       : T['type'] extends 'boolean'
         ? boolean
         : T['type'] extends 'array'
-          ? any[]
+          ? T extends { items: infer I extends FieldSchema }
+              ? ItemType<I>[]
+              : any[]
           : T['type'] extends 'object'
             ? any
             : T['type'] extends 'email'
@@ -113,6 +115,85 @@ export type ExtractFieldType<T extends FieldSchema> = T['type'] extends 'string'
                       ? Buffer
                       : any;
 
+/**
+ * 배열 원소와 그 안의 필드. 원소 밖의 `object` 는 기존 코드의 컴파일이 깨지지 않게 `any` 로 두지만,
+ * `items` 는 새로 생긴 것이라 하위 필드와 `null` 까지 정확히 적는다.
+ */
+type ItemType<T extends FieldSchema> = T extends { required: false }
+    ? NestedType<T> | null
+    : NestedType<T>;
+
+type NestedType<T extends FieldSchema> = T extends {
+    type: 'object';
+    properties: infer P extends Schema;
+}
+    ? {
+          [K in keyof P]: P[K] extends { required: true }
+              ? NestedType<P[K]>
+              : P[K] extends { default: unknown }
+                ? NestedType<P[K]> | null
+                : NestedType<P[K]> | null | undefined;
+      }
+    : ExtractFieldType<T>;
+
+/** 검증 전에 문자열로 바뀌는 값: BigInt, Date, Decimal, 바이트. */
+type Stringable = string | bigint | Uint8Array | { toJSON(): string };
+
+/** 하위 필드를 적지 않은 `object`. 배열과, Date 처럼 문자열이 되는 값은 실행할 때 거절된다. */
+type PlainObject = object & {
+    readonly [Symbol.iterator]?: never;
+    readonly toJSON?: () => object;
+};
+
+// 첫 줄: `const total: FieldSchema = ...` 처럼 넓게 적은 필드는 타입을 알 수 없으므로 막지 않는다.
+type ResponseValue<T extends FieldSchema> = ValidatorType extends T['type']
+    ? any
+    : T['type'] extends 'number'
+      ? number
+      : T['type'] extends 'boolean'
+        ? boolean
+        : T['type'] extends 'array'
+          ? T extends { items: infer I extends FieldSchema }
+              ? readonly (I extends { required: false }
+                    ? ResponseValue<I> | null
+                    : ResponseValue<I>)[]
+              : readonly unknown[]
+          : T['type'] extends 'object'
+            ? T extends { properties: infer P extends Schema }
+                ? ResponseFields<P>
+                : PlainObject
+            : Stringable;
+
+type AlwaysSent<F> = F extends { default: unknown }
+    ? false
+    : F extends { required: true }
+      ? true
+      : false;
+
+type ResponseFields<S extends Schema> = [keyof S] extends [never]
+    ? Record<string, never>
+    : { [K in keyof S as AlwaysSent<S[K]> extends true ? K : never]: ResponseValue<S[K]> } & {
+          [K in keyof S as AlwaysSent<S[K]> extends true ? never : K]?:
+              ResponseValue<S[K]> | (S[K] extends { required: true } ? never : null) | undefined;
+      };
+
+/**
+ * 응답 스키마에 맞는 반환값의 타입. 핸들러에서 `return { ... } satisfies ResponseBody<typeof response, 200>`
+ * 로 쓰면 빠진 필드, 다른 타입, 선언하지 않은 필드와 상태 코드를 컴파일할 때 찾는다.
+ *
+ * 상태 코드는 응답 설정에 따옴표 없이 적어야 한다. 변수나 펼침(`...row`)에 든 선언하지 않은 필드는 TypeScript 가 알려 주지 않는다.
+ */
+export type ResponseBody<
+    TConfig extends ResponseConfig,
+    TStatus extends keyof TConfig & number,
+> = TConfig[TStatus] extends Schema ? ResponseFields<TConfig[TStatus]> : never;
+
+export interface InvalidField {
+    source: 'body' | 'query' | 'params';
+    /** 점과 대괄호로 적은 경로. 예: `address.zip`, `tags[1]` */
+    field: string;
+}
+
 export interface ApiResponse {
     success: boolean;
     data?: any;
@@ -124,6 +205,8 @@ export interface ApiResponse {
          * (선택 필드라 하위호환).
          */
         code?: string;
+        /** 요청 검증에 실패한 필드. 환경과 무관하게 싣고, 보낸 값은 싣지 않는다. */
+        fields?: InvalidField[];
         details?: any;
     };
     timestamp: string;
@@ -179,7 +262,15 @@ export class RequestHandler {
                     `Validation errors for ${req.method} ${redactUrlSecrets(req.originalUrl)}`,
                     { errors },
                 );
-                return this.sendError(res, 422, 'Validation failed', undefined, errors);
+                // 어느 필드인지는 환경과 무관하게 알린다. 보낸 값과 이유는 개발 모드의 details 에만 있다.
+                return this.sendError(
+                    res,
+                    422,
+                    'Validation failed',
+                    ERROR_CODES.VALIDATION_ERROR,
+                    errors,
+                    errors.map(({ source, field }) => ({ source, field })),
+                );
             }
 
             // 검증된 데이터를 request 객체에 저장
@@ -317,6 +408,7 @@ export class RequestHandler {
         message: string = 'Internal server error',
         code?: string,
         details?: any,
+        fields?: InvalidField[],
     ): void {
         let publicCode: string | undefined = code;
         let diagnostic: unknown = details;
@@ -331,6 +423,7 @@ export class RequestHandler {
             error: {
                 message,
                 ...(publicCode ? { code: publicCode } : {}),
+                ...(fields ? { fields } : {}),
                 // 개발 모드에서만 상세 정보 제공
                 ...(exposeDetails && diagnostic ? { details: diagnostic } : {}),
             },
@@ -401,6 +494,17 @@ export class RequestHandler {
                 .replace(/\/\/.*$/gm, '') // 한 줄 주석 제거
                 .replace(/^\s*\*.*$/gm, ''); // JSDoc 라인 제거
 
+            // 조건식의 결과인 리터럴: `status(ok ? 200 : 409)`. 비교하거나 계산하는 수는 세지 않는다.
+            const result = `(?:[?:]|\\|\\||&&)\\s*${code}(?=\\s*(?:[:),;\\n]|$))`;
+            const insideCall = `(?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*?${result}`;
+            const conditionalPattern = new RegExp(
+                `(?:^|[.\\s])(?:status|sendStatus)\\s*\\(${insideCall}|` +
+                    // 대입문은 연산자에서 줄이 바뀔 때만 다음 줄까지 본다. 두 갈래가 같은 줄바꿈에 맞으면
+                    // 역추적이 지수로 늘어나므로 겹치지 않게 적는다.
+                    `\\bstatus(?:Code)?\\s*=(?![=>])(?:[^;\\n]|(?<=[?:=]\\s*)\\n|(?<![?:=]\\s*)\\n(?=\\s*[?:]))*?${result}|` +
+                    `throw\\s+new\\s+[\\w$]+\\s*\\((?:[^(),]|\\([^()]*\\))*?${result}`,
+            );
+
             // 상태 코드 설정을 감지하는 정규식 (변수 사용 패턴도 포함)
             const statusSetPattern = new RegExp(
                 `(?<!['"\`])(?:\\.|\\s|^)status\\s*\\(\\s*(?:${code}|[a-zA-Z_$][a-zA-Z0-9_$]*\\s*(?:===?|==|===)\\s*${code})\\s*\\)|` + // .status(code) 또는 .status(변수) 패턴
@@ -429,6 +533,7 @@ export class RequestHandler {
             );
 
             if (
+                !conditionalPattern.test(handlerWithoutComments) &&
                 !statusSetPattern.test(handlerWithoutComments) &&
                 !errorHandlerPattern.test(handlerWithoutComments)
             ) {

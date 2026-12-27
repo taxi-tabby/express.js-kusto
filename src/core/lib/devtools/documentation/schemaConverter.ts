@@ -19,7 +19,10 @@ const KNOWN_TYPES: ReadonlySet<ValidatorType> = new Set([
  * validator.ts 의 FieldSchema 한 개를 OpenAPI 3.1 schema 로 변환한다.
  * 알 수 없는 type 은 fail-fast (throw).
  */
-export function fieldToOpenApi(field: FieldSchema): OpenApiSchema {
+export function fieldToOpenApi(
+    field: FieldSchema,
+    parents: readonly FieldSchema[] = [],
+): OpenApiSchema {
     if (!KNOWN_TYPES.has(field.type)) {
         throw new Error(`Unknown FieldSchema type: ${String(field.type)}`);
     }
@@ -62,10 +65,18 @@ export function fieldToOpenApi(field: FieldSchema): OpenApiSchema {
             break;
     }
 
-    if (field.type === 'object' && field.properties) {
-        const { properties, required } = schemaToOpenApi(field.properties);
+    // 자기 자신을 품은 스키마(트리)는 안쪽을 다시 펼치지 않는다.
+    const repeated = parents.includes(field);
+    const path = [...parents, field];
+
+    if (field.type === 'object' && field.properties && !repeated) {
+        const { properties, required } = schemaToOpenApi(field.properties, path);
         result.properties = properties;
         if (required) result.required = required;
+    }
+
+    if (field.type === 'array' && field.items && !repeated) {
+        result.items = fieldToOpenApi(field.items, path);
     }
 
     // min/max 는 숫자면 값, 문자열·배열이면 길이다. minLength/maxLength 는 언제나 길이다.
@@ -84,7 +95,7 @@ export function fieldToOpenApi(field: FieldSchema): OpenApiSchema {
 
     if (field.enum !== undefined) {
         // 배열 필드의 enum 은 원소마다 검사한다.
-        if (result.type === 'array') result.items = { enum: field.enum };
+        if (result.type === 'array') result.items = { ...result.items, enum: field.enum };
         else result.enum = field.enum;
     }
     if (field.description !== undefined) result.description = field.description;
@@ -97,12 +108,15 @@ export function fieldToOpenApi(field: FieldSchema): OpenApiSchema {
 /**
  * validator.ts 의 Schema (필드명 → FieldSchema 매핑) 를 OpenAPI 3.1 object schema 로 변환한다.
  */
-export function schemaToOpenApi(schema: Schema): OpenApiObjectSchema {
+export function schemaToOpenApi(
+    schema: Schema,
+    parents: readonly FieldSchema[] = [],
+): OpenApiObjectSchema {
     const properties: Record<string, OpenApiSchema> = {};
     const required: string[] = [];
 
     for (const [name, field] of Object.entries(schema)) {
-        properties[name] = fieldToOpenApi(field);
+        properties[name] = fieldToOpenApi(field, parents);
         if (field.required) required.push(name);
     }
 

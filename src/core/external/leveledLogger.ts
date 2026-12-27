@@ -204,6 +204,8 @@ export class LeveledLogger<L extends string> extends EventEmitter {
         setImmediate(() => void this.drain());
     };
 
+    private onExit: () => void = () => undefined;
+
     private constructor(options: LeveledLoggerOptions<L>) {
         super();
         this.levels = options.levels;
@@ -328,10 +330,11 @@ export class LeveledLogger<L extends string> extends EventEmitter {
         process.on('uncaughtException', this.onException);
         process.on('unhandledRejection', this.onRejection);
         process.on('beforeExit', this.onBeforeExit);
-        process.on('exit', () => {
+        this.onExit = () => {
             this.outputs.abandon();
             onExit();
-        });
+        };
+        process.on('exit', this.onExit);
         return this;
     }
 
@@ -366,6 +369,7 @@ export class LeveledLogger<L extends string> extends EventEmitter {
         process.off('uncaughtException', this.onException);
         process.off('unhandledRejection', this.onRejection);
         process.off('beforeExit', this.onBeforeExit);
+        process.off('exit', this.onExit);
         this.outputs.ready();
         [...this.streams].forEach((stream) => this.remove(stream));
         [...this.sinks].forEach((sink) => sink.close?.());

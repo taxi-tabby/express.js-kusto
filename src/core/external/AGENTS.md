@@ -43,7 +43,7 @@ Key internal behavior: `LOG_SETTINGS` is the single source of truth for levels/c
 - `log`, `child`, `isLevelEnabled`, `level`, `silent`, `defaultMeta`, `transports`, `add`, `remove`, `flush`, `end`, `close` follow winston 3. `addOutput`, `outputsReady` and `drain` belong to `LogOutputs` (below). `remove` also takes a built-in output from `transports`. `add` takes an objectMode `Writable`; winston transports (readable-stream 3, without `writableObjectMode`) work because the stream state is checked, records carry `Symbol.for('level')`/`'message'`/`'splat'` and `pipe`/`unpipe` are emitted with the logger. Not supported: `query`, `stream`, `profile`, `startTimer`, `configure`, `clear`.
 - `LogSink`: a line output. `only` limits it to one crash kind regardless of level. If a crash record reaches no sink it goes to stderr.
 - `LogSink.write(line, toEntry)`: `line` is the console/file format; `toEntry()` builds the external `LogEntry` (always masked JSON) once per record.
-- `watchProcess(onExit)` registers the exception, rejection, `beforeExit` (sends what is queued) and `exit` listeners.
+- `watchProcess(onExit)` registers the exception, rejection, `beforeExit` (sends what is queued) and `exit` listeners. `close()` removes all of them, so a reloaded module does not leave listeners behind.
 
 ## logOutputs.ts — external outputs
 
@@ -59,7 +59,7 @@ Key internal behavior: `LOG_SETTINGS` is the single source of truth for levels/c
 
 ## logFile.ts — rotating append file
 
-- `LogFile`: writes are synchronous: the first line of a tick at once, the rest of the tick with one write (at once when `sync` is set or 64K characters are waiting). Nothing is lost on `process.exit()`, and a killed process still leaves the first line. `setImmediate` comes from `node:timers`, so jest fake timers do not hold logs back.
+- `LogFile`: writes are synchronous: the first line of a tick at once, the rest of the tick with one write (at once when `sync` is set, after `close()`, or when 64K characters are waiting). Nothing is lost on `process.exit()`, and a killed process still leaves the first line. `setImmediate` comes from `node:timers`, so jest fake timers do not hold logs back.
 - Names: `<day>.log`, `<day>.log.1`, `.2`, ...; finished files become `.gz` (written to `.gz.tmp` first, `wx` so only one process compresses a file). Without `%DATE%` the file never rotates.
 - No state file: the current file, the next number and what to delete come from the folder listing and `fstat`, so several processes can share a folder and a file deleted from outside is recreated. An existing `.gz` is never overwritten. Retention (`removeExpired`, run when any log file opens via `onOpen`) removes only names of its own pattern.
 - `ensureDirectory`, `parseLogSize`, `parseLogRetention`, `formatTimestamp` (also the record timestamp).

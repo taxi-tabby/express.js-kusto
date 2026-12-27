@@ -84,7 +84,7 @@ const isCode = (err: unknown, ...codes: string[]): boolean =>
  * 저장하지 않고 폴더의 파일 이름과 실제 크기로 판단한다.
  */
 export class LogFile {
-    /** true 면 모으지 않고 바로 쓴다. 이벤트 루프가 더 돌지 않는 `exit` 중에 쓴다. */
+    /** true 면 모으지 않고 바로 쓴다. `exit` 중이거나 {@link close} 한 뒤에는 나중에 써 줄 곳이 없다. */
     sync = false;
 
     private readonly options: LogFileOptions;
@@ -143,8 +143,9 @@ export class LogFile {
         }
     }
 
-    /** 남은 줄을 쓰고 파일을 놓는다. 다시 쓰면 다시 연다. */
+    /** 남은 줄을 쓰고 파일을 놓는다. 다시 쓰면 다시 열고, 그때부터는 모으지 않는다. */
     close(): void {
+        this.sync = true;
         this.flush();
         this.release();
     }

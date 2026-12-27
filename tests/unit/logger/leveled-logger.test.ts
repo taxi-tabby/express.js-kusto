@@ -242,3 +242,17 @@ describe('add / remove', () => {
         expect(order).toEqual(['stream', 'logger']);
     });
 });
+
+describe('watchProcess', () => {
+    it('close 하면 process 에 건 리스너를 모두 뗀다', () => {
+        const events = ['uncaughtException', 'unhandledRejection', 'beforeExit', 'exit'];
+        const counts = () => events.map((event) => process.listenerCount(event));
+        const before = counts();
+        const { log } = setup();
+        log.watchProcess(() => undefined);
+        expect(counts()).toEqual(before.map((count) => count + 1));
+        log.close();
+        log.close();
+        expect(counts()).toEqual(before);
+    });
+});

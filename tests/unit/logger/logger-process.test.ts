@@ -32,6 +32,7 @@ function run(source: string, env: Record<string, string> = {}) {
                 FORCE_COLOR: '',
                 LOG_LEVEL: '',
                 LOG_FILE_LEVEL: '',
+                LOG_OUTPUTS: '',
                 LOG_MAX_SIZE: '',
                 LOG_MAX_FILES: '',
                 LOG_REDACT: '',
@@ -133,5 +134,99 @@ describe('로거 프로세스', () => {
         expect(stdout.replace(/\r/g, '')).toMatch(
             /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} 💡 \[INFO\]: hi\n\{\n {2}"a": 1\n\}\n$/,
         );
+    });
+
+    it('LOG_OUTPUTS=console 이면 로그 폴더를 만들지 않는다', () => {
+        const target = path.join(dir, 'logs');
+        const { stdout } = run(`log.Info('a')`, { LOG_OUTPUTS: 'console', LOG_DIR: target });
+        expect(json(stdout)).toHaveLength(1);
+        expect(fs.existsSync(target)).toBe(false);
+    });
+
+    it('LOG_OUTPUTS=file 이면 콘솔에 쓰지 않고, none 이면 아무 데도 쓰지 않는다', () => {
+        expect(run(`log.Info('a')`, { LOG_OUTPUTS: ' File ' }).stdout).toBe('');
+        expect(logs(/^\d/)).toHaveLength(1);
+        expect(run(`log.Info('b')`, { LOG_OUTPUTS: 'none' }).stdout).toBe('');
+        expect(logs(/^\d/)).toHaveLength(1);
+    });
+
+    const REMOTE = (send: string) => `log.addOutput({ name: 'remote', send: ${send} });`;
+
+    it('할 일이 끝난 프로세스는 모아 둔 로그를 보내고 끝난다', () => {
+        const { stdout, stderr } = run(
+            `log.Info('early');
+             ${REMOTE(`async (all) => { await new Promise((r) => setTimeout(r, 50)); all.forEach((e) => process.stdout.write('sent ' + e.line + '\\n')); }`)}
+             log.Error('late', { password: 'p' });`,
+            { LOG_OUTPUTS: 'remote', NODE_ENV: 'development' },
+        );
+        const sent = json(stdout.replace(/^sent /gm, ''));
+        expect(sent.map((line) => line.message)).toEqual(['early', 'late']);
+        expect(sent[1]).toMatchObject({ level: 'ERROR', password: '[REDACTED]' });
+        expect(stderr).toBe('');
+    });
+
+    it('보내지 못하고 끝나면 콘솔을 쓰지 않을 때 stderr 에 남긴다', () => {
+        const source = `${REMOTE('() => new Promise(() => {})')}
+            process.on('exit', () => log.Warn('in exit')); log.Error('fatal'); process.exit(1);`;
+        const only = run(source, { LOG_OUTPUTS: 'remote' });
+        expect(json(only.stderr).map((line) => line.message)).toEqual(['fatal', 'in exit']);
+
+        const both = run(source, { LOG_OUTPUTS: 'console,remote' });
+        expect(json(both.stdout).map((line) => line.message)).toEqual(['fatal', 'in exit']);
+        expect(both.stderr).toMatch(/^\[logger\].*remote/);
+        expect(both.stderr).not.toContain('fatal');
+    });
+
+    it('LOG_OUTPUTS 를 정하지 않고 출력을 더해도 콘솔과 파일에 그대로 쓴다', () => {
+        const { stdout } = run(`${REMOTE('async () => {}')} log.Info('a');`);
+        expect(json(stdout)).toHaveLength(1);
+        expect(logs(/^\d/)).toHaveLength(1);
+    });
+
+    it('LOG_OUTPUTS=file 인데 폴더를 만들 수 없으면 콘솔에 쓴다', () => {
+        const blocked = path.join(dir, 'file');
+        fs.writeFileSync(blocked, '');
+        const { stdout } = run(`log.Info('a')`, { LOG_OUTPUTS: 'file', LOG_DIR: blocked });
+        expect(json(stdout)).toHaveLength(1);
+    });
+
+    it('연결되지 않은 출력만 고른 프로세스의 로그는 콘솔에 남는다', () => {
+        const { stdout, stderr } = run(`log.Info('job')`, { LOG_OUTPUTS: 'cloudwatch' });
+        expect(json(stdout).map((line) => line.message)).toEqual(['job']);
+        expect(stderr).toContain("'cloudwatch'");
+    });
+
+    it('연결을 기다리는 동안 난 예외는 콘솔이 꺼져 있어도 stderr 에 남는다', () => {
+        const { stderr } = run(`setTimeout(() => { throw new Error('boom'); }, 1);`, {
+            LOG_OUTPUTS: 'remote',
+            LOG_LEVEL: 'silent',
+        });
+        expect(stderr).toContain('uncaughtException: boom');
+    });
+
+    it('다른 출력이 받지 않는 레벨의 로그는 개수가 아니라 내용을 남긴다', () => {
+        const { stderr } = run(
+            `${REMOTE('() => new Promise(() => {})')} log.Info('detail'); log.Error('both'); process.exit(0);`,
+            { LOG_OUTPUTS: 'console,remote', LOG_LEVEL: 'Error' },
+        );
+        const lines = stderr.trim().split(/\r?\n/);
+        expect(lines.filter((line) => line.startsWith('{'))).toEqual([
+            expect.stringContaining('"detail"'),
+        ]);
+        expect(lines.filter((line) => line.startsWith('[logger]'))).toEqual([
+            expect.stringContaining('1 log line'),
+        ]);
+    });
+
+    it.each(['file', 'remote'])('beforeExit 에서 로그를 남겨도 프로세스가 끝난다: %s', (output) => {
+        const { status, stdout } = run(
+            `let rounds = 0;
+             process.on('beforeExit', () => { log.Info('round ' + ++rounds); if (rounds > 50) process.exit(9); });
+             ${REMOTE(`async (all) => { await new Promise((r) => setTimeout(r, 20)); all.forEach((e) => process.stdout.write(e.line + '\\n')); }`)}`,
+            { LOG_OUTPUTS: output },
+        );
+        expect(status).toBe(0);
+        if (output === 'remote') expect(json(stdout)[0].message).toBe('round 1');
+        else expect(logs(/^\d/)[0].message).toBe('round 1');
     });
 });

@@ -8,6 +8,8 @@ The leaf tier that provides the logging subsystem plus general-purpose utility f
 external/
 ├── winston.ts   # the framework logger: levels/colors/emojis, env settings, safe serialization + sensitive-data masking, line format, `log` singleton
 ├── leveledLogger.ts  # LeveledLogger: arguments -> record -> line -> sinks; child, add/remove, uncaught exceptions
+├── logOutputs.ts  # LogOutputs: outputs added at run time, holding lines until they are connected, console fallback
+├── logBatch.ts  # LogBatch: queue, batching, retry and drain of one external output
 ├── logFile.ts   # LogFile: append file with daily/size rotation, gzip and retention
 ├── moduleAliases.ts  # registerModuleAliases(projectRoot): path alias registration for `require` with an explicit project root (workspace/monorepo safe)
 ├── projectRoot.ts    # project root for a source or npm-installed core
@@ -18,6 +20,8 @@ external/
 ## winston.ts — the framework logger
 
 Reads the settings, builds the sinks and exports the singleton. It used to wrap the `winston` package; the file name stays because `@ext/winston` is a public path. Imports only `./leveledLogger`, `./logFile` and Node built-ins.
+
+`LOG_OUTPUTS` (comma-separated, case-insensitive) selects the outputs: `console`, `file` (all four files; without it no folder is created), the name of an output added with `log.addOutput()`, or `none`. Unset means console, file and every added output. If `file` is the only output and its folder cannot be created, the console is used.
 
 Main exports:
 - `log` (default + named) — a `LeveledLogger` singleton with custom level methods. Level methods (PascalCase): `Error`, `Warn`, `Info`, `Debug`, `Silly`, `SQL`, `Route`, `SessionDeclaration`, `Footwalk`, `Email`, `Auth` (plus a lowercase `error` alias, the level of uncaught-exception records). Used globally across the core/app runtime via `import { log } from '@ext/winston'`.
@@ -36,9 +40,22 @@ Key internal behavior: `LOG_SETTINGS` is the single source of truth for levels/c
 - `LeveledLogger.create({ levels, level, sinks, format })` returns a logger with one method and one `is<Level>Enabled()` per level. Log calls never throw: failures become an `error` event.
 - Arguments: `(message)`, `({ message, ...meta })`, `(Error)`, `(message, meta)`, `(message, Error)` (its message is appended, its stack/cause/own properties are kept). Passed objects are never modified. Non-object meta is dropped. `toRecord` is the only place with these rules.
 - An unknown level is not written and becomes an `error` event. `defaultMeta` is merged into every record, below `child` meta.
-- `log`, `child`, `isLevelEnabled`, `level`, `silent`, `defaultMeta`, `transports`, `add`, `remove`, `flush`, `end`, `close` follow winston 3. `remove` also takes a built-in output from `transports`. `add` takes an objectMode `Writable`; winston transports (readable-stream 3, without `writableObjectMode`) work because the stream state is checked, records carry `Symbol.for('level')`/`'message'`/`'splat'` and `pipe`/`unpipe` are emitted with the logger. Not supported: `query`, `stream`, `profile`, `startTimer`, `configure`, `clear`.
+- `log`, `child`, `isLevelEnabled`, `level`, `silent`, `defaultMeta`, `transports`, `add`, `remove`, `flush`, `end`, `close` follow winston 3. `addOutput`, `outputsReady` and `drain` belong to `LogOutputs` (below). `remove` also takes a built-in output from `transports`. `add` takes an objectMode `Writable`; winston transports (readable-stream 3, without `writableObjectMode`) work because the stream state is checked, records carry `Symbol.for('level')`/`'message'`/`'splat'` and `pipe`/`unpipe` are emitted with the logger. Not supported: `query`, `stream`, `profile`, `startTimer`, `configure`, `clear`.
 - `LogSink`: a line output. `only` limits it to one crash kind regardless of level. If a crash record reaches no sink it goes to stderr.
-- `watchProcess(onExit)` registers the exception, rejection and `exit` listeners.
+- `LogSink.write(line, toEntry)`: `line` is the console/file format; `toEntry()` builds the external `LogEntry` (always masked JSON) once per record.
+- `watchProcess(onExit)` registers the exception, rejection, `beforeExit` (sends what is queued) and `exit` listeners.
+
+## logOutputs.ts — external outputs
+
+- `add(options)` (= `log.addOutput`): returns `false` when `LOG_OUTPUTS` does not select the name (`isOutputSelected(name)` asks first); throws on a duplicate name or unknown level. Default level: `LOG_FILE_LEVEL`.
+- Until `ready()` (= `log.outputsReady()`, called by `Core` after the extensions' `onInit`), lines up to the default level are held and handed over on `add`. The wait also ends when every selected name is added, after 10,000 lines or 30 seconds, and on `beforeExit`, `exit` and `close`. Selected names still missing are reported on stderr and, if there is no other output, the console is used until one is added. A held line does not count as written, so a crash record without another output is on stderr at once.
+- `leave()` (on `exit`, `close` and `remove`): lines not sent go to stderr; for those the console or a file has too, only their number.
+- On `beforeExit` the queue is drained once, so a listener that logs every time cannot keep the process alive.
+
+## logBatch.ts — one external output
+
+- Sends one batch at a time, in order: when `maxEntries`/`maxBytes` are reached or after `intervalMs`. A rejected batch is sent again with exponential backoff, at most 0.5 s apart while draining (at-least-once delivery); an error with `retryable: false` drops the batch. Over `maxQueuedBytes` the oldest lines are dropped. Failure, recovery and drops are reported on stderr.
+- Its timers never keep the process alive; `drain(timeoutMs)` does. Uses `node:timers`, so jest fake timers do not affect it.
 
 ## logFile.ts — rotating append file
 

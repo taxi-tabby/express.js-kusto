@@ -46,6 +46,7 @@ EJS 3 을 계속 쓰려면 `ejs@3` 을 설치하고 확장의 `onInit` 에서 `a
 - `LOG_MAX_FILES` 를 넘긴 로그는 이름의 날짜로 판단해 지웁니다. 전에는 `logs/.*-audit.json` 에 기록된 파일만 지웠으므로, **기록이 끊겨 남아 있던 옛 로그가 처음 실행할 때 지워집니다.** 보관해야 한다면 먼저 옮기거나 `LOG_MAX_FILES=0` 으로 끄세요. `.*-audit.json` 파일은 이제 쓰지 않으니 지워도 됩니다.
 - `LOG_MAX_SIZE` 와 `LOG_MAX_FILES` 를 읽을 수 없으면 알리고 기본값(`20m`, `30d`)을 씁니다. `LOG_MAX_SIZE=1000000` 처럼 단위가 없으면 바이트입니다. `0` 은 제한 없음입니다.
 - winston 의 트랜스포트는 `log.add(new MyTransport())` 로 계속 쓸 수 있습니다. 이때 `winston-transport` 나 `winston` 은 직접 설치하세요. 로거의 `query`, `stream`, `profile`, `startTimer`, `configure`, `clear` 는 없습니다. 시간은 `logger.startTimer(label)` 로 잽니다.
+- 새 환경변수 `LOG_OUTPUTS` 로 로그를 남길 곳을 고릅니다. 정하지 않으면 지금처럼 콘솔과 파일입니다. 외부로 보내는 방법은 [로그](./20-logging.md)에 있습니다.
 
 ## 2. 선택: nodemon 대신 `kusto dev`
 

@@ -17,6 +17,7 @@ export { HttpRejection, rejectionToBody } from '@lib/http/errors/httpRejection';
 // Router and utilities
 export { ExpressRouter, injectedMiddleware } from '@lib/http/routing/expressRouter';
 export { log, logger } from '@ext/winston';
+export type { LogEntry, LogOutputOptions } from '@ext/leveledLogger';
 
 // Boot loader failure (a repository/module/middleware load failure refuses boot)
 export { BootFailure } from '@lib/data/bootFailure';

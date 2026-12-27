@@ -30,6 +30,7 @@
 | 17 | **[📦 npm 패키지로 전환](./17-migration-npm-package.md)** | 10분 | ⭐⭐ | `src/core` 를 복사하는 대신 `@expressjs-kusto/core` 를 설치하는 방식으로 바꾸기 |
 | 18 | **[⬆️ 0.4.0 마이그레이션](./18-migration-0.4.0.md)** | 5분 | ⭐⭐ | `CRUD()` 의 관계·받을 속성·삭제된 행이 닫힌 기본값으로 바뀜, 본문 한도 1MB |
 | 19 | **[⬆️ 0.4.1 다음 버전 마이그레이션](./19-migration-fewer-dependencies.md)** | 3분 | ⭐ | `nodemon`·`dotenv` 등을 코어에서 뺌, `kusto dev` |
+| 20 | **[📝 로그](./20-logging.md)** | 5분 | ⭐ | `LOG_OUTPUTS` 로 남길 곳 고르기(콘솔·파일·CloudWatch), 다른 곳으로 보내기 |
 
 
 

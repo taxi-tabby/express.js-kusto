@@ -54,6 +54,7 @@ export class Application {
         log.Info('Stopping application...');
         await this.core.stop();
         log.Info('Application stopped successfully');
+        await log.drain(); // 외부로 보낼 로그. stop() 뒤에는 대개 process.exit() 가 온다
     }
 
     /**

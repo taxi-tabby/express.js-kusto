@@ -39,13 +39,7 @@ module.exports = tseslint.config(
     },
     {
         // 운영자 도구/빌드 스크립트/설정은 console 허용 (CLAUDE.md)
-        files: [
-            'src/core/scripts/**',
-            'src/core/cli/**',
-            'tests/**',
-            '**/*.js',
-            '**/*.config.*',
-        ],
+        files: ['src/core/scripts/**', 'src/core/cli/**', 'tests/**', '**/*.js', '**/*.config.*'],
         rules: { 'no-console': 'off' },
     },
     {

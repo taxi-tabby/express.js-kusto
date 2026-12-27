@@ -57,6 +57,20 @@ const logs = (pattern: RegExp): any[] =>
         .flatMap((name) => json(fs.readFileSync(path.join(dir, name), 'utf8')));
 
 describe('로거 프로세스', () => {
+    it('close 한 뒤에 남긴 로그도 process.exit 에서 사라지지 않는다', () => {
+        run(
+            `log.Info('before'); log.close(); log.Info('one'); log.Info('two');
+            process.on('exit', () => { log.Info('three'); log.Info('four'); }); process.exit(0);`,
+        );
+        expect(logs(/^\d.*\.log$/).map(({ message }) => message)).toEqual([
+            'before',
+            'one',
+            'two',
+            'three',
+            'four',
+        ]);
+    });
+
     it('process.exit 직전과 exit 이벤트에서 남긴 로그도 파일에 남는다', () => {
         const { stdout } = run(
             `process.on('exit', () => log.Warn('in exit'));

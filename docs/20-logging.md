@@ -83,6 +83,48 @@ export default defineExtension({
 - 선택 옵션: `level`, `intervalMs`(1000), `maxEntries`(1000), `maxBytes`(1MB), `maxEntryBytes`(256KB, 넘는 줄은 잘라서 JSON 이 아니게 됨), `maxQueuedBytes`(16MB, 넘으면 오래된 것부터 버림), `sendTimeoutMs`(30000), `retryMs`(1000), `entryOverheadBytes`(0).
 - 고르지 않은 출력이면 더하지 않고 `false` 를 돌려줍니다.
 
+## 요청마다 ID 붙이기
+
+한 요청이 남긴 로그를 모아 보려면 확장 하나를 추가합니다. 핸들러와 모듈의 `log` 호출은 고치지 않아도 됩니다.
+
+```typescript
+// src/app/extensions/requestId.ts
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { defineExtension } from '@core/index';
+
+const requestId = new AsyncLocalStorage<string>();
+
+export default defineExtension({
+    name: 'request-id',
+    onInit({ registerMiddleware, log }) {
+        registerMiddleware((req, res, next) => {
+            const given = req.get('x-request-id');
+            // 요청자가 정하는 값이므로 길이와 글자를 제한한다
+            const id = given && /^[\w-]{1,64}$/.test(given) ? given : randomUUID();
+            res.setHeader('x-request-id', id);
+            requestId.run(id, next);
+        });
+
+        let base = log.defaultMeta; // 이미 붙이던 메타는 유지한다
+        Object.defineProperty(log, 'defaultMeta', {
+            configurable: true,
+            get: () => {
+                const id = requestId.getStore();
+                return id ? { ...base, requestId: id } : base;
+            },
+            set: (meta: typeof base) => {
+                base = meta;
+            },
+        });
+    },
+});
+```
+
+- 요청 로그 줄에도 붙습니다. 클라이언트가 중간에 끊은 요청(`aborted`)도 같습니다.
+- 받은 `x-request-id` 는 요청자가 고른 값이라 겹칠 수 있습니다. 로그를 찾는 데만 쓰고 인증이나 중복 검사에는 쓰지 마세요. 앞단 프록시가 ID 를 주지 않는다면 `given` 을 빼고 항상 새로 만드세요.
+- 요청 밖의 로그(부팅, 예약 작업)에는 `requestId` 가 없습니다.
+
 ## 로그가 사라지지 않게 하려면
 
 - **부팅 로그:** 외부 출력이 연결되기 전의 로그는 `LOG_FILE_LEVEL` 까지 모아 두었다가 보냅니다(최대 1만 줄, 30초). 고른 출력이 연결되지 않으면 stderr 로 알리고, 다른 출력이 없으면 콘솔에 씁니다.

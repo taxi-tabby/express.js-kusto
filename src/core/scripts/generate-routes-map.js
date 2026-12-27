@@ -16,6 +16,13 @@ const virtualFileSystem = {
     structure: {},
 };
 
+/** 지난 빌드의 맵이 이번 결과로 쓰이지 않게 지우고 끝낸다. */
+function fail(message) {
+    fs.rmSync(OUTPUT_FILE, { force: true });
+    console.error(`❌ ${message}`);
+    process.exit(1);
+}
+
 /**
  * 디렉토리 스캔 및 라우트 맵 생성
  */
@@ -64,15 +71,14 @@ function scanDirectory(dir, virtualPath = '/') {
             }
         }
     } catch (error) {
-        console.error(`❌ Error scanning directory ${dir}:`, error);
+        fail(`Cannot read routes directory ${dir}: ${error.message}`);
     }
 }
 
 // 라우트 디렉토리 확인
 console.log(`🔍 Checking routes directory: ${ROUTES_DIR}`);
 if (!fs.existsSync(ROUTES_DIR)) {
-    console.error(`❌ Routes directory does not exist: ${ROUTES_DIR}`);
-    process.exit(1);
+    fail(`Routes directory does not exist: ${ROUTES_DIR}`);
 }
 
 // 라우트 디렉토리 스캔

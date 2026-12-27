@@ -305,6 +305,17 @@ function forwardRejection(result: unknown, next: NextFunction): void {
     }
 }
 
+/**
+ * 핸들러가 응답 대신 데이터를 돌려주기만 했는가. `return res.json()` 의 `res`, 스트림, 타이머처럼
+ * 흔히 돌려주는 값과 섞이지 않게 평범한 객체와 배열만 본다.
+ */
+function isUnsentData(value: unknown, res: Response): boolean {
+    if (res.headersSent || res.writableEnded || res.destroyed) return false;
+    if (typeof value !== 'object' || value === null) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return Array.isArray(value) || prototype === Object.prototype || prototype === null;
+}
+
 export class ExpressRouter {
     // mergeParams: true — 부모 마운트 경로의 파라미터(예: 폴더 컨벤션 `[parentId]` 의
     // `:parentId`)가 이 Router 내부 라우트에도 흘러들게 한다. 이전에는 false(Express 기본값)라,
@@ -691,6 +702,7 @@ export class ExpressRouter {
         ) => any,
         serializer?: ResponseSerializer<any>,
     ): RequestHandler {
+        let warnedUnsent = false;
         return async (req: Request, res: Response, next: NextFunction) => {
             const fail = (error: unknown): void => next(reasonOrError(error));
             // serialize 는 반환값뿐 아니라 핸들러가 직접 부른 res.json() 에도 적용한다.
@@ -709,6 +721,12 @@ export class ExpressRouter {
                     const shaped = await applyResponseSerializer(result, serializer, req);
                     direct?.restore();
                     res.json(serialize(shaped));
+                } else if (!serializer && !warnedUnsent && isUnsentData(result, res)) {
+                    warnedUnsent = true;
+                    const route = typeof req.route?.path === 'string' ? req.route.path : req.path;
+                    log.Warn(
+                        `${req.method} ${req.baseUrl}${route} returned a value without sending a response. The returned value is not sent; call res.json().`,
+                    );
                 }
             } catch (error) {
                 fail(error);

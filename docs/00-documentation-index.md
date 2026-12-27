@@ -30,7 +30,8 @@
 | 17 | **[📦 npm 패키지로 전환](./17-migration-npm-package.md)** | 10분 | ⭐⭐ | `src/core` 를 복사하는 대신 `@expressjs-kusto/core` 를 설치하는 방식으로 바꾸기 |
 | 18 | **[⬆️ 0.4.0 마이그레이션](./18-migration-0.4.0.md)** | 5분 | ⭐⭐ | `CRUD()` 의 관계·받을 속성·삭제된 행이 닫힌 기본값으로 바뀜, 본문 한도 1MB |
 | 19 | **[⬆️ 0.5.0 마이그레이션](./19-migration-fewer-dependencies.md)** | 5분 | ⭐ | 코어를 따라 설치되던 패키지, EJS 7, 로거, `kusto dev` |
-| 20 | **[📝 로그](./20-logging.md)** | 5분 | ⭐ | `LOG_OUTPUTS` 로 남길 곳 고르기(콘솔·파일·CloudWatch), 다른 곳으로 보내기 |
+| 20 | **[📝 로그](./20-logging.md)** | 5분 | ⭐ | `LOG_OUTPUTS` 로 남길 곳 고르기(콘솔·파일·CloudWatch), 다른 곳으로 보내기, 요청 ID 붙이기 |
+| 21 | **[🧪 테스트](./21-testing.md)** | 5분 | ⭐⭐ | 부팅 검사, 모듈·미들웨어 바꿔 끼우기, 포트를 열지 않고 앱에 요청 보내기 |
 
 
 

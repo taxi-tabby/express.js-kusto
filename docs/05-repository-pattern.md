@@ -106,6 +106,37 @@ export default class ItemRepository extends BaseRepository<'product'> {
 | `$runDistributedTransaction()` | `public async` | 분산 트랜잭션 실행, 실패 시 자동 롤백 처리 (⚠️ 사용 권장하지 않음) | `await this.$runDistributedTransaction(operations)` |
 | `$batchOperation()` | `public async` | 작업 함수 배열을 `batchSize`(기본 100) 개씩 묶어 묶음마다 트랜잭션 하나로 실행 | `await this.$batchOperation(items.map((item) => (tx) => tx.item.create({ data: item })), 50)` |
 
+#### `$transaction()` 의 기본값
+
+`this.$transaction()` 은 격리 수준 `Serializable`, 시도 1회(재시도 없음), `maxWait` 5초, `timeout` 30초로 실행합니다. 호출할 때 두 번째 인자로 바꿀 수 있습니다.
+
+앱 전체의 기본값을 바꾸려면 `BaseRepository` 대신 상속할 추상 클래스를 하나 둡니다. 파일 이름이 `.repository.ts` 로 끝나지 않으면 리포지터리로 등록되지 않습니다.
+
+```typescript
+// repos/appRepository.ts
+import { BaseRepository } from '@lib/data/database/baseRepository';
+import type { DatabaseClientMap, DatabaseNamesUnion } from '@core/register';
+
+export abstract class AppRepository<T extends DatabaseNamesUnion> extends BaseRepository<T> {
+    public override $transaction<R>(
+        callback: (tx: DatabaseClientMap[T]) => Promise<R>,
+        options?: Parameters<BaseRepository<T>['$transaction']>[1],
+    ): Promise<R> {
+        return super.$transaction(callback, {
+            isolationLevel: 'ReadCommitted',
+            retryAttempts: 3,
+            ...options,
+        });
+    }
+}
+```
+
+- `$batchOperation()` 도 이 기본값을 따릅니다.
+- 재시도하면 콜백이 처음부터 다시 실행됩니다. 메일 발송처럼 되돌릴 수 없는 일은 콜백 밖에서 하세요.
+- SQLite 는 `Serializable` 만 지원하므로 `isolationLevel` 을 바꾸지 마세요.
+
+> **`this.client.$transaction()` 은 다릅니다.** Prisma 의 메서드를 그대로 부르므로 위 기본값이 적용되지 않습니다. Prisma 의 기본값은 `maxWait` 2초, `timeout` 5초로 더 짧고, 격리 수준은 DB 의 기본값입니다.
+
 #### `$transaction()` 에러 전달과 `isExpectedError`
 
 콜백 안에서 던진 에러는 **원본 객체 그대로** 호출부에 전달됩니다. 도메인 에러 클래스(`class DomainRejected extends Error`)를 던지면 호출부 `catch` 에서 `instanceof DomainRejected` 판정이 유지되며, `transactionId`/`attempts` 속성이 best-effort 로 덧붙여집니다(`Object.freeze` 된 에러는 그대로 던져집니다). `Error` 가 아닌 원시값만 `Error` 로 감싸집니다.

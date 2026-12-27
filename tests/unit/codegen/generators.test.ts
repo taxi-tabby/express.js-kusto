@@ -94,6 +94,24 @@ describe('타입 생성기', () => {
         expect(problems(source)).toEqual([]);
     });
 
+    it('기본 클래스 옆에 이름 있는 함수를 내보낸 모듈은 모듈로만 등록한다', () => {
+        write(
+            'injectable/order/access.module.ts',
+            [
+                'export default class OrderAccess {}',
+                'export function authorizeOrder(): boolean { return true; }',
+            ].join('\n'),
+        );
+        const source = generate();
+        const list = (name: string) =>
+            source.match(new RegExp(`const ${name} = \\{([\\s\\S]*?)\\};`))?.[1]?.trim();
+        expect(list('modules')).toBe(
+            "'orderAccess': () => import('@app/injectable/order/access.module'),",
+        );
+        expect(list('middlewares')).toBe('');
+        expect(source).not.toContain('authorizeOrder');
+    });
+
     it('인터페이스를 내보내지 않은 파라미터 파일은 이름을 지어내지 않고 멈춘다', () => {
         write('injectable/auth/jwt.middleware.interface.ts', 'export type JwtParams = object;\n');
         const result = run();

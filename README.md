@@ -196,6 +196,7 @@ The detailed documentation is in Korean. Start with the [index](./docs/00-docume
 | [CRUD schema API](./docs/08-crud-schema-api.md) | Reading model information during development |
 | [Live monitor](./docs/09-dev-monitor.md) | The `kusto monitor` dashboard |
 | [Logging](./docs/20-logging.md) | Where logs go: console, files, CloudWatch or your own |
+| [Testing](./docs/21-testing.md) | Boot checks, replacing modules and middleware, requests without a port |
 | [Extensions](./docs/10-extension-system.md) | Published extensions and writing your own |
 | [Zip updates](./docs/07-update-system.md) | `kusto update` for projects with `src/core` |
 

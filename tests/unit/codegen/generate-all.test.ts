@@ -68,6 +68,39 @@ describe('generate.js — .kusto/generated', () => {
         ).toBe(false);
     });
 
+    it('읽지 못한 라우트 폴더가 있으면 빌드용 맵을 남기지 않고 멈춘다', () => {
+        write('src/app/routes/route.ts', 'export default {};');
+        write('src/app/routes/admin/route.ts', 'export default {};');
+        write('.kusto/build/routes-map.ts', '// 지난 빌드');
+        // 권한이 없는 폴더를 OS 와 무관하게 흉내 낸다.
+        write(
+            'deny.js',
+            `const fs = require('fs');
+            const read = fs.readdirSync;
+            fs.readdirSync = (dir, ...rest) => {
+                if (/routes.admin$/.test(String(dir))) throw new Error('EACCES: permission denied');
+                return read(dir, ...rest);
+            };`,
+        );
+        const deny = path.join(root, 'deny.js').replace(/\\/g, '/');
+        const generate = (...args: string[]) =>
+            spawnSync(process.execPath, [path.join(SCRIPTS, args[0]!), ...args.slice(1)], {
+                cwd: root,
+                encoding: 'utf8',
+                env: { ...process.env, NODE_OPTIONS: `--require "${deny}"` },
+            });
+
+        expect(generate('generate-routes-map.js').status).toBe(1);
+        const build = generate('generate.js', '--build');
+        expect(build.status).toBe(1);
+        expect(build.stderr).toContain('Failed: generate-routes-map.js');
+        expect(build.stderr).toContain(path.join('src', 'app', 'routes', 'admin'));
+        expect(build.stderr).toContain('EACCES');
+        expect(fs.existsSync(path.join(root, '.kusto/build/routes-map.ts'))).toBe(false);
+        // postinstall 이 부르는 일반 generate 는 라우트를 읽지 않는다.
+        expect(generate('generate.js').status).toBe(0);
+    });
+
     it('생성기 하나가 실패하면 종료 코드 1', () => {
         write('src/app/injectable/a.middleware.interface.ts', 'export type A = object;');
         expect(run('generate.js')).toBe(1);

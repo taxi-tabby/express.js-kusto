@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks';
 import express, { Request, Response, NextFunction, RequestHandler } from 'express';
 import helmet from 'helmet';
 import { log } from '@ext/winston';
@@ -109,7 +110,8 @@ function requestLogMiddleware(req: Request, res: Response, next: NextFunction): 
     const url = redactUrlSecrets(req.originalUrl ?? '?');
     const startedAt = Date.now();
     let told = false;
-    const tell = (outcome: string): void => {
+    // 끊긴 연결의 `close` 는 소켓 쪽에서 불려 요청의 비동기 컨텍스트(AsyncLocalStorage)가 없다.
+    const tell = AsyncResource.bind((outcome: string): void => {
         if (told) return;
         told = true;
         const ip = req.ip;
@@ -118,7 +120,7 @@ function requestLogMiddleware(req: Request, res: Response, next: NextFunction): 
             `[${method}] i[${ip || ips}] ${url} ${outcome} ${Date.now() - startedAt}ms`,
             {},
         );
-    };
+    });
     res.on('finish', () => tell(String(res.statusCode)));
     // 헤더를 보내기 전에 끊겼으면 상태 코드가 없다 — Express 의 초기값 200 을 답한 것처럼 적지 않는다.
     res.on('close', () => tell(res.headersSent ? `aborted:${res.statusCode}` : 'aborted'));

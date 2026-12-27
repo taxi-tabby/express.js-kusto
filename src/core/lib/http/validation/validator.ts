@@ -59,6 +59,11 @@ export interface FieldSchema {
     mediaType?: string; // MIME type specification
     /** `type: 'object'` 의 하위 필드. 지정하면 하위 필드까지 검증하고 선언한 것만 남긴다. */
     properties?: { [key: string]: FieldSchema };
+    /**
+     * `type: 'array'` 의 원소. 지정하면 원소마다 검증한다. `null` 원소는 여기에 `required: false` 를
+     * 적었을 때만 받는다.
+     */
+    items?: FieldSchema;
     example?: any; // Example value for documentation and validation
     description?: string; // Human-readable description for documentation
     /** 검증 오류에 값을 싣지 않는다. */
@@ -72,6 +77,8 @@ export interface Schema {
 }
 
 const REDACTED = '[REDACTED]';
+/** 배열 하나에서 모으는 원소 오류의 상한. 큰 배열 하나가 오류 수십만 개를 만들지 않게 한다. */
+const MAX_ITEM_ERRORS = 20;
 /** RFC 5321 의 주소 길이 상한. 정규식보다 먼저 자른다. */
 const MAX_EMAIL_LENGTH = 254;
 /** 도메인 라벨에서 점을 빼 역추적이 겹치지 않게 한다(입력 길이에 선형). */
@@ -82,12 +89,24 @@ const DEFAULT_URL_PROTOCOLS = ['http', 'https'];
 /** 빈 문자열이 올바른 값일 수 없는 타입. */
 const TYPES_REJECTING_EMPTY = new Set<ValidatorType>(['email', 'uuid', 'url', 'number', 'boolean']);
 
+function rejectsEmpty(schema: FieldSchema): boolean {
+    return (
+        TYPES_REJECTING_EMPTY.has(schema.type) ||
+        schema.enum !== undefined ||
+        schema.pattern !== undefined
+    );
+}
+
 /** 이 필드나 하위 필드가 비공개로 표시됐는가. */
-function isPrivate(schema: FieldSchema): boolean {
+function isPrivate(schema: FieldSchema, seen = new Set<FieldSchema>()): boolean {
+    // 트리처럼 자기 자신을 품은 스키마에서 끝없이 돌지 않게 한다.
+    if (seen.has(schema)) return false;
+    seen.add(schema);
     return (
         schema.sensitive === true ||
         schema.confidential === true ||
-        Object.values(schema.properties ?? {}).some(isPrivate)
+        Object.values(schema.properties ?? {}).some((field) => isPrivate(field, seen)) ||
+        (schema.items !== undefined && isPrivate(schema.items, seen))
     );
 }
 
@@ -143,6 +162,16 @@ function reportMismatch(fieldName: string, schema: FieldSchema, value: unknown):
     );
 }
 
+/** 배열 원소에서 빠진 필드를 이미 알린 스키마. */
+const reportedItemExtras = new WeakSet<Schema>();
+
+/** 객체나 배열을 비공개로 표시했으면 안의 값도 싣지 않는다. */
+function hideNested(schema: FieldSchema, errors: ValidationError[]): ValidationError[] {
+    return schema.sensitive === true || schema.confidential === true
+        ? errors.map((error) => ({ ...error, value: REDACTED }))
+        : errors;
+}
+
 export class Validator {
     /**
      * 필드 하나를 검증한다. 돌려주는 `value` 는 요청이면 변환을 마친 값, 응답이면 원래 값이며,
@@ -153,6 +182,7 @@ export class Validator {
         fieldName: string,
         schema: FieldSchema,
         mode: ValidationMode,
+        isItem = false,
     ): { errors: ValidationError[]; value?: any } {
         const fail = (message: string): { errors: ValidationError[] } => ({
             errors: [
@@ -177,9 +207,11 @@ export class Validator {
             if (mode === 'response') return { errors: [], value: original };
             if (schema.required) return fail(`${fieldName} is required`);
             // 선택 필드의 빈 문자열은 "이 필드를 비운다" 는 값이다 — 단 빈 값이 있을 수 없는 필드는 거절한다.
-            return TYPES_REJECTING_EMPTY.has(schema.type) || schema.enum || schema.pattern
-                ? fail(`${fieldName} must not be empty`)
-                : { errors: [], value: original };
+            // 배열의 원소는 비울 필드가 아니므로 문자열이면 아래 규칙을 모두 거치고, 나머지는 거절한다.
+            if (isItem ? schema.type !== 'string' : rejectsEmpty(schema)) {
+                return fail(`${fieldName} must not be empty`);
+            }
+            if (!isItem) return { errors: [], value: original };
         }
 
         // 타입 검증과 변환
@@ -214,14 +246,7 @@ export class Validator {
                         `${fieldName}.`,
                     );
                     if (nested.errors.length > 0) {
-                        // 객체를 비공개로 표시했으면 안의 필드 값도 싣지 않는다.
-                        const hideValues =
-                            schema.sensitive === true || schema.confidential === true;
-                        return {
-                            errors: hideValues
-                                ? nested.errors.map((e) => ({ ...e, value: REDACTED }))
-                                : nested.errors,
-                        };
+                        return { errors: hideNested(schema, nested.errors) };
                     }
                     value = nested.data;
                 }
@@ -271,6 +296,13 @@ export class Validator {
             }
         }
 
+        // 원소 검증 — 길이를 넘은 배열은 원소를 보기 전에 거절했다.
+        if (schema.items && Array.isArray(value)) {
+            const checked = this.validateItems(value, fieldName, schema.items, mode);
+            if (checked.errors.length > 0) return { errors: hideNested(schema, checked.errors) };
+            value = checked.value;
+        }
+
         // 숫자 범위 검증
         if (typeof value === 'number') {
             if (schema.min !== undefined && value < schema.min) {
@@ -313,6 +345,28 @@ export class Validator {
         return { errors: [], value };
     }
 
+    private static validateItems(
+        list: any[],
+        fieldName: string,
+        items: FieldSchema,
+        mode: ValidationMode,
+    ): { errors: ValidationError[]; value: any[] } {
+        const errors: ValidationError[] = [];
+        const value: any[] = [];
+        for (const [index, item] of list.entries()) {
+            const path = `${fieldName}[${index}]`;
+            if ((item === undefined || item === null) && items.required !== false) {
+                errors.push({ field: path, message: `${path} is required`, value: item });
+            } else {
+                const result = this.validateField(item, path, items, mode, true);
+                errors.push(...result.errors);
+                value.push(result.value);
+            }
+            if (errors.length >= MAX_ITEM_ERRORS) break;
+        }
+        return { errors, value };
+    }
+
     /** 스키마에 선언한 필드만 검증해 모은다. 선언하지 않은 필드는 결과에 넣지 않고 알린다. */
     private static validateFields(
         data: any,
@@ -336,7 +390,10 @@ export class Validator {
         const extra = Object.keys(source).filter(
             (key) => !Object.prototype.hasOwnProperty.call(schema, key),
         );
-        if (extra.length > 0) {
+        // 배열이면 원소마다 같은 경고가 나오므로 스키마마다 한 번만 알린다.
+        const isItem = prefix.includes('[');
+        if (extra.length > 0 && !(isItem && reportedItemExtras.has(schema))) {
+            if (isItem) reportedItemExtras.add(schema);
             const names = extra.map((key) => `${prefix}${key}`).join(', ');
             // 응답에서 빠진 필드는 핸들러와 스키마가 어긋났다는 뜻이라 경고로 남긴다.
             if (mode === 'response') log.Warn(`Response fields not in schema removed: ${names}`);

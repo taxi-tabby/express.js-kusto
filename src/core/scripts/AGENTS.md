@@ -41,7 +41,7 @@ scripts/
 - **Exports**: `generateRepositoryTypes`. **Depends on**: `./fnCamelConvert`.
 
 ### generate-routes-map.js
-- **Responsibility**: build-time only. Writes `.kusto/build/routes-map.ts`, a virtual file system of static imports of every `route.ts` / `middleware.ts`, so the webpack bundle can load routes without a runtime fs scan (consumed by `@lib/http/routing/loadRoutes_V6_Clean` in build mode). Only the `.ts` names count, the same rule as the source-mode loader; a leftover `route.js` is ignored.
+- **Responsibility**: build-time only. Writes `.kusto/build/routes-map.ts`, a virtual file system of static imports of every `route.ts` / `middleware.ts`, so the webpack bundle can load routes without a runtime fs scan (consumed by `@lib/http/routing/loadRoutes_V6_Clean` in build mode). Only the `.ts` names count, the same rule as the source-mode loader; a leftover `route.js` is ignored. A missing routes folder or a folder that cannot be read exits 1, names the folder and deletes the `routes-map.ts` of an earlier build, so a bundle never ships without some of its routes.
 
 ### generate-extensions-map.js
 - **Responsibility**: build-time only. Writes `.kusto/build/extensions-map.ts` statically importing each activation file in `src/app/extensions/` (same pattern as routes-map; consumed by `@lib/extensions/loadExtensions` in build mode).

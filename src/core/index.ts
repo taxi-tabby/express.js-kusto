@@ -76,6 +76,7 @@ export {
     RequestHandler,
     RequestConfig,
     ResponseConfig,
+    ResponseBody,
     ValidatedRequest,
     createValidatedHandler,
     withValidation,

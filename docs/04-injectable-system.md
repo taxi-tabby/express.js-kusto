@@ -31,9 +31,10 @@ DI 로더(`@lib/data/di/dependencyInjector`)는 세 유형을 서로 다르게 �
 | `*.middleware.ts` | `export default () => instance` | 부팅 시 팩토리를 **무인자로 1회 호출**하고 그 **반환값**(`instance`)을 저장 |
 | `*.middleware.interface.ts` | **named `export interface`** (default 아님) | 런타임 미로드 — codegen 전용(타입만) |
 
-- **module**: `new`가 인자를 주지 않으므로 생성자에 **필수 인자를 두지 마세요**(의존성은 메서드 내부 또는 `req.kusto.injectable.*`로 lazy하게).
+- **module**: `new`가 인자를 주지 않으므로 생성자에 **필수 인자를 두지 마세요**. 다른 모듈이나 DB 는 [`kustoManager`](#모듈-안에서-다른-모듈-리포지터리-db-쓰기)로 가져옵니다.
 - **middleware**: 팩토리는 `() => instance` 형태이며 **이중 커링(`() => () => …`) 금지**. `instance`는 ① 명명 미들웨어 객체 `{ name: (req,res,next)=>… }`, ② 단일 미들웨어, ③ 미들웨어 배열 중 하나입니다. 파라미터는 팩토리가 아니라 `WITH(name, params)`가 **요청마다** `req.with.<인터페이스 식별자>`로 주입합니다.
 - **interface**: 짝이 되는 `*.middleware.ts`와 **같은 폴더**에 둬야 `WITH(name, params)` 타입체크 + `req.with` 주입이 연결됩니다. 세 유형 중 이 파일만 `export default`를 쓰지 않습니다.
+- **module 의 이름 있는 export**: 기본 클래스 옆에 함수나 타입을 함께 내보내도 됩니다. 등록되는 것은 `default` 뿐이고, 나머지는 `import { authorizeOrder } from '@app/injectable/...'` 로 씁니다.
 - 6-인자 주입형 핸들러를 미들웨어로 쓸 땐 `injectedMiddleware(fn)`(`@lib/http/routing/middlewareHelpers`)로 브랜딩하세요(아니면 `fn.length >= 6` 휴리스틱에 의존).
 
 ## 구현 예시
@@ -135,6 +136,32 @@ async (req, res, injected, repo, db) => {
     const result = await module.someMethod();
 }    
 ```
+
+### 모듈 안에서 다른 모듈, 리포지터리, DB 쓰기
+
+핸들러 밖에는 `injected` 가 없으므로 `kustoManager` 를 import 합니다.
+
+```typescript
+// order/service.module.ts
+import { kustoManager } from '@lib/data/di/kustoManager';
+
+export default class OrderService {
+    private readonly orders = kustoManager.getRepository('order');
+
+    private get mail() {
+        return kustoManager.injectable.mailSender;
+    }
+
+    public async confirm(id: string, email: string): Promise<void> {
+        await this.orders.markConfirmed(id);
+        await this.mail.send(email);
+    }
+}
+```
+
+- **다른 모듈**: `kustoManager.injectable.x` 는 메서드나 getter 안에서 읽습니다. 생성자와 필드 초기값에서는 모듈을 아직 싣는 중이라 오류가 나고 부팅이 멈춥니다.
+- **리포지터리와 DB**: `kustoManager.getRepository('name')` 과 `kustoManager.db.getWrap('name')` 은 모듈보다 먼저 준비되므로 생성자에서도 됩니다. 단, `getWrap` 은 그 DB 의 접속 주소가 없거나 클라이언트를 생성하지 않았으면 오류를 냅니다. 생성자에서 불렀다면 부팅이 멈춥니다.
+- **서로 부르는 두 모듈**: 메서드에 반환 타입을 적으세요. 없으면 TypeScript 가 타입을 추론하지 못해 `TS7023` 오류가 날 수 있습니다.
 
 ## 주요 특징
 

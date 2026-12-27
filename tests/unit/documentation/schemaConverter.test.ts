@@ -112,6 +112,34 @@ describe('schemaConverter', () => {
             });
         });
 
+        it('배열의 items 는 원소 스키마가 되고 enum 과 합쳐진다', () => {
+            expect(
+                fieldToOpenApi({
+                    type: 'array',
+                    items: { type: 'object', properties: { id: { type: 'uuid', required: true } } },
+                }),
+            ).toEqual({
+                type: 'array',
+                items: {
+                    type: 'object',
+                    properties: { id: { type: 'string', format: 'uuid' } },
+                    required: ['id'],
+                },
+            });
+            expect(
+                fieldToOpenApi({ type: 'array', items: { type: 'string' }, enum: ['a'] }),
+            ).toEqual({ type: 'array', items: { type: 'string', enum: ['a'] } });
+        });
+
+        it('자기 자신을 품은 스키마는 한 번만 펼친다', () => {
+            const node: FieldSchema = { type: 'object', properties: {} };
+            node.properties!.children = { type: 'array', items: node };
+            expect(fieldToOpenApi(node)).toEqual({
+                type: 'object',
+                properties: { children: { type: 'array', items: { type: 'object' } } },
+            });
+        });
+
         it('배열의 enum 은 원소에 적용된다', () => {
             expect(fieldToOpenApi({ type: 'array', enum: ['a', 'b'] })).toEqual({
                 type: 'array',

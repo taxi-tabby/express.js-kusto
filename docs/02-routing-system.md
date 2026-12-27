@@ -120,6 +120,8 @@ router
     .PUT(putHandler);
 ```
 
+이 메서드들에서 `serialize` 를 지정하지 않은 핸들러가 돌려준 값은 전송되지 않으므로 `res.json()` 으로 응답하세요. 응답을 시작하지 않은 채 객체나 배열을 돌려주면 라우트마다 한 번 경고 로그를 남깁니다. `*_VALIDATED` 는 돌려준 값을 보냅니다.
+
 #### 1-1. 명시적 경로 (`options.path`)
 
 동사 메서드(`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`)와 `*_VALIDATED` · `*_FILE` 계열은 마지막 옵션 인자의 `path` 로 리터럴 세그먼트를 포함한 경로를 받습니다. 미지정 시 `/` 입니다.
@@ -265,12 +267,65 @@ router
 | `enum` | 허용 값 목록. 배열 필드는 원소마다 검사합니다. |
 | `default` | 값이 없을 때만 채웁니다(`null` · `''` 는 보낸 값입니다). |
 | `properties` | `object` 의 하위 필드까지 검증합니다. 오류는 `address.zip` 처럼 점 경로로 나오고, 선언하지 않은 하위 필드는 버립니다. |
+| `items` | `array` 의 원소를 필드 하나처럼 검증합니다. `items` 가 없으면 원소는 보지 않습니다. 아래 "배열 원소" 를 보세요. |
 | `url` | http/https 만 받습니다. 다른 스킴은 `protocols: ['ftp']` 처럼 지정합니다. |
 | `sensitive` · `confidential` | 검증 오류에 값 대신 `[REDACTED]` 를 싣습니다. |
 
+**배열 원소(`items`):**
+
+```typescript
+tags: { type: 'array', maxLength: 20, items: { type: 'string', maxLength: 30 } },
+rows: {
+    type: 'array',
+    required: true,
+    items: { type: 'object', properties: { id: { type: 'number', required: true } } }
+}
+```
+
+- `req.validatedData.body.rows` 의 타입은 `{ id: number }[]` 가 되고, `/docs` 에도 원소의 스키마가 나옵니다. `items` 가 없는 배열은 지금처럼 `any[]` 입니다.
+- 오류는 `tags[1]`, `rows[0].id` 처럼 위치로 나옵니다. 배열 하나에서 원소 오류가 20개 모이면 검사를 멈춥니다.
+- 길이를 먼저 검사하므로 `maxLength` 를 적으면 너무 긴 배열은 원소를 보지 않고 거절합니다.
+- `null` 원소는 거절합니다. 받으려면 `items` 에 `required: false` 를 적습니다.
+- 요청의 빈 문자열 원소는 `string` 일 때만 받으며, `minLength` · `pattern` · `custom` 같은 규칙도 적용합니다. 아래 "선택 필드 비우기" 는 원소에 적용되지 않습니다.
+- 전에는 `items` 를 적어도 무시했습니다. 이미 적어 둔 라우트가 있다면 이제 검사하므로, 맞지 않는 요청은 422 가 되고 맞지 않는 응답은 500 이 됩니다.
+
+**검증 실패(422):** 어느 필드가 틀렸는지는 모든 환경에서 알립니다. 보낸 값과 이유가 담긴 `details` 는 `NODE_ENV=development` 에서만 나갑니다.
+
+```json
+{
+    "success": false,
+    "error": {
+        "message": "Validation failed",
+        "code": "VALIDATION_ERROR",
+        "fields": [{ "source": "body", "field": "tags[1]" }]
+    },
+    "timestamp": "..."
+}
+```
+
 **선택 필드 비우기:** 필수가 아닌 필드는 `null` 과 빈 문자열 `''` 을 "이 필드를 비운다" 는 값으로 받아 `validatedData` 에 그대로 넣습니다. 단 `enum` · `pattern` 이 있거나 타입이 `email` · `uuid` · `url` · `number` · `boolean` 인 필드는 `''` 을 거절합니다(`null` 은 통과). 그러니 핸들러는 "안 보냄"(`undefined`)과 "비움"(`null` · `''`)을 구분해 처리하세요.
 
-**응답:** BigInt · Date · Decimal 은 문자열로, `Buffer` 는 base64 로 바뀐 **뒤에** 검증됩니다(스키마에는 `string` 으로 적습니다). 배열을 돌려주면 원소마다 스키마를 적용합니다. `number`·`boolean` 으로 적은 칸에 `"0.10"`·`"true"` 같은 문자열을 돌려주면 **바꾸지 않고 문자열 그대로** 보내며, 스키마와 다르다는 경고를 필드마다 한 번 남깁니다(요청 값은 스키마의 타입으로 바뀝니다). 봉투의 `success` 는 상태 코드가 400 미만일 때만 `true` 입니다. 최상위에 선언하지 않은 필드가 있으면 500, 중첩 객체의 그런 필드는 경고를 남기고 뺍니다.
+**응답:** BigInt · Date · Decimal 은 문자열로, `Buffer` 는 base64 로 바뀐 **뒤에** 검증됩니다(스키마에는 `string` 으로 적습니다). 배열을 돌려주면 원소마다 스키마를 적용합니다. `number`·`boolean` 으로 적은 칸에 `"0.10"`·`"true"` 같은 문자열을 돌려주면 **바꾸지 않고 문자열 그대로** 보내며, 스키마와 다르다는 경고를 필드마다 한 번 남깁니다(요청 값은 스키마의 타입으로 바뀝니다). 봉투의 `success` 는 상태 코드가 400 미만일 때만 `true` 입니다. 최상위에 선언하지 않은 필드가 있으면 500, 중첩 객체의 그런 필드는 경고를 남기고 뺍니다. `properties` 가 없는 객체와 `items` 가 없는 배열은 안을 보지 않으므로 그대로 나갑니다.
+
+**응답 검증은 핸들러가 끝난 뒤에 합니다.** 스키마와 다르거나 선언하지 않은 상태 코드면 500 이 나가지만, 핸들러가 DB 에 쓴 내용은 되돌아가지 않습니다. 어긋남은 컴파일할 때 찾는 편이 낫습니다. 응답 설정을 `satisfies ResponseConfig` 로 선언하고 반환값에 `ResponseBody` 를 붙이세요.
+
+```typescript
+import { ExpressRouter, type ResponseBody, type ResponseConfig } from '@core/index';
+
+const response = {
+    200: { id: { type: 'string', required: true }, name: { type: 'string' } }
+} satisfies ResponseConfig;
+
+new ExpressRouter().GET_VALIDATED({}, response, async () => {
+    return { id: '1', name: 'kim' } satisfies ResponseBody<typeof response, 200>;
+});
+```
+
+빠진 필수 필드, 다른 타입, 선언하지 않은 필드와 상태 코드가 컴파일 오류가 됩니다. 목록은 `ResponseBody<typeof response, 200>[]` 로 적습니다. 단 `{ ...user }` 나 변수에 들어 있는 **선언하지 않은 필드는 TypeScript 가 알려 주지 않습니다.** DB 행을 그대로 돌려준다면 `{ serialize: { pick: ['id', 'name'] } }` 로 보낼 필드를 고르세요. `serialize` 는 검증보다 먼저 적용됩니다.
+
+**오류 응답**은 `res.status()` 로 만들기보다 `throw new HttpRejection(404, 'NOT_FOUND', '...')` 로 던지는 편이 간단합니다. 응답 설정에 적지 않은 상태 코드도 그대로 나갑니다.
+
+**선언만 하고 쓰지 않은 상태 코드:** 운영이 아닌 환경에서 시작할 때 핸들러 소스를 훑어, 응답 설정에 있는데 핸들러에 없는 상태 코드를 경고합니다. `STRICT_STATUS_CODE_CHECK=true` 면 경고에 그치지 않고 그 라우트가 500 으로 답합니다. 소스에서 알아보지 못하는 코드(서비스가 던지는 상태 코드, 복잡한 식으로 계산한 코드)는 응답 설정에 `__skipImplementationCheck: [409]` 로 적습니다.
 
 **응답 정제(`serialize`):** 핸들러가 값을 돌려주든 `res.json()` 을 직접 부르든 똑같이 적용됩니다. 상태가 400 이상인 본문은 건드리지 않습니다.
 

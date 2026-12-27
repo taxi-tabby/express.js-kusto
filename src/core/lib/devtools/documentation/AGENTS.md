@@ -57,7 +57,7 @@ documentation/
 - **Depends on**: `@lib/devtools/documentation/openApiTypes` (`OpenApiServer`), `@ext/winston` (`log`).
 
 ### schemaConverter.ts
-- **Role**: converts the `FieldSchema`/`Schema` of `@lib/http/validation/validator` (the request/response schemas of validated routes) into OpenAPI 3.1 schema. Object fields recurse into `properties`; `description`, `minLength`/`maxLength` and per-item array `enum` are kept. Unknown types fail-fast (throw).
+- **Role**: converts the `FieldSchema`/`Schema` of `@lib/http/validation/validator` (the request/response schemas of validated routes) into OpenAPI 3.1 schema. Object fields recurse into `properties` and arrays into `items`; `description`, `minLength`/`maxLength` and per-item array `enum` are kept. Unknown types fail-fast (throw).
 - **Main exports**: `fieldToOpenApi(field)`, `schemaToOpenApi(schema)`.
 - **Depends on**: `@lib/http/validation/validator` (`FieldSchema`, `Schema`, `ValidatorType`), `@lib/devtools/documentation/openApiTypes`.
 

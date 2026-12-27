@@ -90,6 +90,45 @@ describe('validateHandlerImplementation — 선언한 상태 코드의 구현 �
         expect(found[0]).toContain('404');
     });
 
+    it.each([
+        ['삼항', 'res.status(ok ? 200 : 409).json({})'],
+        ['호출이 든 삼항', 'res.status(isTaken(find(id)) ? 200 : 409).json({})'],
+        ['줄바꿈', 'res.status(\n  ok\n    ? 200\n    : 409,\n)'],
+        ['sendStatus', 'res.sendStatus(ok ? 204 : 409)'],
+        ['statusCode 대입', 'res.statusCode = ok ? 200 : 409;'],
+        ['줄 끝의 연산자', 'res.statusCode =\n  ok ?\n  200 :\n  409;'],
+        ['변수에 담은 상태', 'const status = ok ? 200 : 409; res.status(status)'],
+        ['거절의 첫 인자', "throw new HttpRejection(\n  taken ? 422 : 409,\n  'X',\n  'x',\n)"],
+        ['줄바꿈된 대입', 'res.statusCode = ok\n  ? 200\n  : 409;'],
+    ])('조건식 안의 리터럴도 구현으로 본다: %s', (_label, body) => {
+        const source = `async (req, res) => { ${body} }`;
+        expect(RequestHandler.validateHandlerImplementation({ 200: {}, 409: {} }, source)).toEqual(
+            [],
+        );
+    });
+
+    it.each([
+        ['비교하는 수', 'res.status(count > 409 ? 200 : 404)'],
+        ['계산하는 수', 'res.statusCode = ok ? 200 : base - 409;'],
+        ['다른 객체의 status()', 'order.status(seat, 409)'],
+        ['다른 수의 일부', 'res.status(ok ? 200 : 4090)'],
+        ['status 밖의 수', 'res.status(ok ? 200 : 404).json({ seats: seats - 409 })'],
+    ])('상태 코드가 아닌 수는 구현으로 보지 않는다: %s', (_label, body) => {
+        const source = `async (req, res) => { ${body} }`;
+        expect(
+            RequestHandler.validateHandlerImplementation({ 200: {}, 409: {} }, source),
+        ).toHaveLength(1);
+    });
+
+    it.each([
+        ['줄 끝마다 연산자', `status = ${'? \n'.repeat(500)}`],
+        ['괄호 더미', `res.status(${'(()())'.repeat(500)}(`],
+    ])('코드가 없는 긴 식에서 멈추지 않는다: %s', (_label, body) => {
+        const startedAt = Date.now();
+        RequestHandler.validateHandlerImplementation({ 200: {}, 409: {} }, body);
+        expect(Date.now() - startedAt).toBeLessThan(1000);
+    });
+
     describe('STRICT_STATUS_CODE_CHECK=true 에서 createHandler', () => {
         const saved = process.env.STRICT_STATUS_CODE_CHECK;
         beforeEach(() => {

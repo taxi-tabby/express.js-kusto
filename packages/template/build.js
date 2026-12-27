@@ -58,7 +58,7 @@ const DEPENDENCIES = new Set([
 
 /** `--react` 를 고르지 않으면 `create-kusto-app` 이 지운다. 이 저장소는 쓰지 않아 루트에는 없다. */
 const REACT_DEPENDENCIES = {
-    '@expressjs-kusto/react': '^0.9.0',
+    '@expressjs-kusto/react': '^0.12.0',
     'lucide-react': '^1.21.0',
     react: '^19.2.7',
     'react-dom': '^19.2.7',

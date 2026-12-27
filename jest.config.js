@@ -1,14 +1,12 @@
-import type { Config } from 'jest';
-import { pathsToModuleNameMapper } from 'ts-jest';
-import * as fs from 'fs';
-import * as path from 'path';
+const fs = require('fs');
+const path = require('path');
+const { pathsToModuleNameMapper } = require('ts-jest');
 
 // 별칭은 tsconfig.json 의 paths 에서만 관리한다.
-const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'tsconfig.json'), 'utf-8')) as {
-    compilerOptions: { paths: Record<string, string[]> };
-};
+const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'tsconfig.json'), 'utf-8'));
 
-const config: Config = {
+/** @type {import('jest').Config} */
+module.exports = {
     testEnvironment: 'node',
     testMatch: ['**/tests/**/*.test.ts'],
     // 빌드 결과에도 Prisma 클라이언트의 package.json 이 있어 이름이 겹친다.
@@ -20,5 +18,3 @@ const config: Config = {
         '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.test.json' }],
     },
 };
-
-export default config;

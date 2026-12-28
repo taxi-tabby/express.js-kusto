@@ -119,14 +119,17 @@ These steps need a running PostgreSQL server. For another database, first change
 
     const router = new ExpressRouter({ tag: 'Users' });
 
-    router.CRUD('default', 'user', { only: ['index', 'show'] });
+    router.CRUD('default', 'user', {
+        only: ['index', 'show'],
+        serialize: { pick: ['name'] }, // the only fields clients can read, besides the id
+    });
 
     export default router.build();
     ```
 
-This adds `GET /users` and `GET /users/:id`. Relations stay closed until you name them in `allowedIncludes`. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
+This adds `GET /users` and `GET /users/:id`. **Without `serialize`, every field of the model is public**, including a `passwordHash` you add later, so list the fields you want to show. Relations stay closed until you name them in `allowedIncludes`. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
 
-You always choose which actions to open with `only` or `except`. If you open `create` or `update`, you also list the fields clients may set in `allowedAttributes`. CRUD endpoints have no authentication of their own, so read the [authentication guide](./docs/15-authentication.md) before you open `create`, `update` or `destroy`.
+You always choose which actions to open with `only` or `except`. If you open `create` or `update`, you also list the fields clients may set in `allowedAttributes`. CRUD endpoints have no authentication of their own: anyone can call `index` and `show` too. Read the [authentication guide](./docs/15-authentication.md) before you open data that is not public, or any of `create`, `update` and `destroy`.
 
 ## Project structure
 

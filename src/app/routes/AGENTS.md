@@ -41,7 +41,7 @@ router
     .WITH('authJwtRequired')                                // guards ONLY the next route (POST)
     .POST(createHandler)
     .WITH('authRateLimiterDefault', { maxRequests: 100 })  // before CRUD(): guards every CRUD route
-    .CRUD('default', 'user', { only: ['index', 'show', 'destroy'], softDelete: { enabled: true, field: 'deletedAt' } });
+    .CRUD('default', 'user', { only: ['index', 'show', 'destroy'], serialize: { pick: ['name'] }, softDelete: { enabled: true, field: 'deletedAt' } });
 
 export default router.build();
 ```
@@ -64,7 +64,9 @@ async (req: ValidatedRequest, res: Response, injected: Injectable, repo: Reposit
 
 Five parameters are injected automatically, and `req.validatedData` holds the validated body/query/params.
 
-## CRUD: nothing opens unasked
+## CRUD: nothing opens unasked, except response fields
+
+**Without `serialize`, every field of the model is returned** by `index`, `show`, `create` and `update`, and can be filtered and sorted on, including `passwordHash` and fields added later. Always write `serialize: { pick: [...] }` with the fields clients may see (`omit` does not cover fields added later). `index` and `show` need authentication too unless the data is public.
 
 `router.CRUD()` needs `only` or `except`. If it opens `create` or `update` it also needs `allowedAttributes`, the fields and relationships a client may set; otherwise the app does not boot. Never add fields such as `role` or an owner id there: set them in a `beforeCreate` hook. `?include_deleted=true` needs `softDelete.allowIncludeDeleted`. Use `'all'` for `allowedAttributes` or `allowedIncludes` only when every field of the models, including ones added later, may be public.
 

@@ -9,13 +9,18 @@
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 
 const router = new ExpressRouter();
-router.CRUD('default', 'post', { only: ['index', 'show'] });
+router.CRUD('default', 'post', {
+    only: ['index', 'show'],
+    serialize: { pick: ['title', 'content'] }, // 응답에 나갈 필드. id 는 언제나 나간다
+});
 export default router.build();
 ```
 
-**여는 액션은 반드시 적습니다.** `only` 도 `except` 도 없으면 타입 검사와 부팅이 실패합니다. 한 줄로 인증 없는 삭제까지 열리지 않게 하기 위해서입니다. 쓰기를 열 때는 [인증 가이드](./15-authentication.md)의 CRUD 보호를 함께 보세요.
+**여는 액션은 반드시 적습니다.** `only` 도 `except` 도 없으면 타입 검사와 부팅이 실패합니다. 한 줄로 인증 없는 삭제까지 열리지 않게 하기 위해서입니다. 읽기도 인증 없이 열리므로, 공개해도 되는 데이터가 아니거나 쓰기를 열 때는 [인증 가이드](./15-authentication.md)의 CRUD 보호를 함께 보세요.
 
-**적지 않은 것은 열리지 않습니다.** 응답에는 이 모델의 필드가 모두 나가지만, 다음은 적어야 열립니다.
+> ⚠️ **응답의 필드는 예외입니다. `serialize` 를 적지 않으면 이 모델의 필드가 모두 나갑니다.** `passwordHash` 같은 필드도 목록, 한 건 조회, 생성·수정의 응답에 실리고, 필터와 정렬에도 쓸 수 있습니다. 나중에 스키마에 더한 필드도 바로 공개됩니다. `serialize: { pick: [...] }` 으로 내보낼 필드를 적으세요. `omit` 은 나중에 더한 필드를 막지 못합니다.
+
+그 밖의 것은 **적지 않으면 열리지 않습니다.**
 
 | 열 것 | 적지 않으면 | 옵션 |
 |---|---|---|
@@ -90,15 +95,16 @@ router.CRUD('default', 'user', { allowedAttributes: ['name', 'email', 'posts'] }
 
 목록에 없는 속성과 관계는 400 입니다. `create` 나 `update` 를 열면 **반드시 적어야** 하고, 없으면 부팅이 실패합니다. `role` 처럼 클라이언트가 정하면 안 되는 필드가 모르는 사이에 열리지 않게 하기 위해서입니다. 관리자용처럼 정말 전부 받을 때만 `allowedAttributes: 'all'` 로 적으세요. 이때는 나중에 스키마에 더한 필드도 바로 열립니다. `'all'` 이어도 다음은 언제나 거부됩니다: `attributes` 안의 관계 이름, 스칼라 필드의 객체·배열 값(Prisma 중첩 쓰기), 수정 시 기본 키 변경, soft delete 필드 직접 설정. 훅이 만든 값은 검사하지 않습니다.
 
-### 응답에서 감추기 (`serialize`, `serializeIncludes`)
+### 응답에 내보낼 필드 (`serialize`, `serializeIncludes`)
 
 ```typescript
 router.CRUD('default', 'post', {
-    serialize: { omit: ['internalNote'] },
+    serialize: { pick: ['title', 'content', 'author'] },
     serializeIncludes: { author: { pick: ['name'] } },
 });
 ```
 
+- `pick` 은 적은 것만, `omit` 은 적은 것을 뺀 나머지를 내보냅니다. 관계를 열었다면 관계 이름도 `pick` 에 적어야 나옵니다.
 - `serializeIncludes` 의 키는 `?include=` 경로입니다. 같은 모델에 다른 경로(`comments.author`)로 닿아도 적용되고, 관계를 돌아 루트 모델로 오면 `serialize` 가 적용됩니다. 여러 항목이 겹치면 모두 적용됩니다. 다만 정확한 경로의 항목이 `pick` 이면 그것만 씁니다.
 - 감춘 필드는 필터와 정렬에도 쓸 수 없습니다. 결과 개수나 순서로 값을 알아낼 수 있기 때문입니다. 없는 필드와 같은 문장으로 거부합니다.
 - serializer 가 **함수**면 무엇을 감추는지 알 수 없으므로 `allowedFilters`/`allowedSorts` 를 적어야 필터·정렬을 쓸 수 있습니다.

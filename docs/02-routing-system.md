@@ -1157,7 +1157,8 @@ const router = new ExpressRouter();
 
 // CRUD 자동 생성 예시
 router.CRUD('user', 'user', {
-    only: ['index', 'show'] // 필수: 여는 액션. 쓰기를 열면 인증도 거세요
+    only: ['index', 'show'], // 필수: 여는 액션. 공개 데이터가 아니면 인증도 거세요
+    serialize: { pick: ['name'] } // 응답에 나갈 필드. 적지 않으면 모든 필드가 나갑니다
 });
 ```
 

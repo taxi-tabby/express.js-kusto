@@ -49,6 +49,7 @@ const router = new ExpressRouter();
 router.CRUD('default', 'user', {
   only: ['index', 'show', 'create', 'update'],
   allowedAttributes: ['email', 'name'],
+  serialize: { pick: ['email', 'name'] },
   softDelete: {
     enabled: true,
     field: 'deletedAt'

@@ -3099,6 +3099,7 @@ export class ExpressRouter {
 
             /**
              * 응답 정제(root 리소스). 기존 ResponseSerializer 재사용({pick}/{omit}/함수).
+             * NOTE: 적지 않으면 모델의 필드가 전부 나간다. 내보낼 필드를 `{ pick: [...] }` 으로 적는다.
              * primary 모델로 강타입. JSON:API 식별자(primaryKey)는 항상 보존된다.
              */
             serialize?: ResponseSerializer<ExtractModelType<T, M>>;

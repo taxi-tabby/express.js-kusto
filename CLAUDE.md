@@ -114,6 +114,7 @@ All managers are singletons.
 The framework is extensible **without modifying `src/core`**. An **extension** is a `KustoExtension` object shipped by a separate npm package and activated by a thin file under `src/app/extensions/` that `export default`s it. Extensions can:
 - **register `ExpressRouter` methods** (e.g. a `GET_REACT`) via `routerMethods` — applied to the prototype at boot, before routes load;
 - hook **`onInit`** (Core init, after Express setup / before routes — register middleware, static assets, services);
+- hook **`onShutdown`** (run by `app.shutdown()`, together with the draining requests and before the DB disconnects; extensions never handle signals themselves — `src/index.ts` has the only handler);
 - hook **`onBuild`** (run by `kusto extensions build` — participate in the build, e.g. bundling).
 
 IDE type visibility comes from the extension package's own `.d.ts` (TypeScript **declaration merging** into the `ExpressRouter` interface): methods appear in IntelliSense only when the package is installed, so an **unused extension adds zero dependencies and zero types**. Discovery is a runtime scan of `src/app/extensions/*.ts` (no codegen); an absent folder is a no-op. Both `CRUD()` and extension methods are driven through the shared `RouterContext` (single source of truth in `@lib/http/routing/expressRouter`). Author with `defineExtension(...)` from `@core`. Tier: `@lib/extensions/` (`extensionTypes`/`extensionRegistry`/`loadExtensions`). See `docs/10-extension-system.md`.

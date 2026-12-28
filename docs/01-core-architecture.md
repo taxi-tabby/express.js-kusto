@@ -235,21 +235,55 @@ const app = new Application({
 |---|---|---|
 | `KEEP_ALIVE_TIMEOUT_MS` | `65000` | 프록시 idle timeout 보다 길게 |
 | `HEADERS_TIMEOUT_MS` | keepAlive + `5000` | 반드시 keepAlive 보다 커야 함. keepAlive 가 `0`(제한 없음)이면 `70000` |
-| `SHUTDOWN_DRAIN_MS` | `25000` | 종료 드레인 유예. 0 이상의 정수가 아니면 기본값 |
+| `SHUTDOWN_DRAIN_MS` | `25000` | 종료할 때 요청과 확장의 일을 기다리는 유예. 0 이상의 정수가 아니면 기본값 |
 
 **재시작.** `Application.restart()` / `Core.restart()`, 그리고 `stop()` 뒤의 `start()` 는 DB 연결을 다시 만듭니다. 라우트, repository, 모듈은 다시 싣지 않습니다.
 
 **종료 드레인.** `Application.drain(graceMs?)` / `Core.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답이 끝나기를 유예까지 기다립니다. 모두 끝나면 `true`, 유예를 넘겨 남은 연결을 끊었으면 `false` 로 풀립니다(두 번 불러도 같은 Promise). 풀리는 시점에는 마지막 응답의 `res.on('close')` 리스너가 이미 돌았으므로, 그 안에서 일하는 코드(예: 응답 바이트 계량)의 결과를 호출자가 안전하게 밀어 낼 수 있습니다. 드레인 중 도착한 요청의 응답은 `Connection: close` 를 달아 풀링 프록시 앞에서도 수렴합니다. `stop()` 과 달리 **DB 연결을 건드리지 않습니다**. 유예는 플랫폼의 SIGTERM→SIGKILL 창보다 짧게 두세요.
 
-프레임워크 진입점(`src/index.ts`)은 SIGTERM 처리기를 설치하지 않습니다(앱 정책). 필요하면 앱이 직접 연결합니다.
+**종료.** `Application.shutdown(graceMs?)` 이 프로세스를 끝내기 전의 정리를 한 번에 합니다. 0.7.0 부터 새 프로젝트의 `src/index.ts` 는 SIGTERM 과 SIGINT 를 받으면 이것을 부르고 프로세스를 끝냅니다.
 
-```ts
-process.on('SIGTERM', async () => {
-    await app.drain(); // 진행 중 응답 대기 (유예: SHUTDOWN_DRAIN_MS)
-    await app.stop(); // 그 뒤 DB 연결 종료와 서버 정리, 외부로 보낼 로그 전송
-    process.exit(0);
-});
+1. 새 연결을 받지 않습니다.
+2. 처리 중인 요청(`drain()`)과 확장의 [`onShutdown`](./10-extension-system.md#종료-훅)을 **함께** 유예까지 기다립니다. 이때 DB 는 연결돼 있습니다.
+3. DB 를 끊고(최대 3초), 남은 로그를 보냅니다(최대 5초).
+
+```typescript
+// src/index.ts
+async function shutdown(): Promise<void> {
+    let exitCode = 0;
+    try {
+        await app.shutdown();
+        // DB 가 필요 없는 정리는 여기에
+    } catch (error) {
+        exitCode = 1;
+        log.Error('Shutdown failed', { error });
+    }
+    process.exit(exitCode);
+}
+
+let stoppingSince = 0;
+
+/** npm 으로 켜면 Ctrl+C 한 번이 신호 두 번으로 온다. 1초가 지나 다시 누르면 기다리지 않고 끝낸다. */
+function onStopSignal(signal: NodeJS.Signals): void {
+    if (stoppingSince === 0) {
+        stoppingSince = Date.now();
+        void shutdown();
+    } else if (signal === 'SIGINT' && Date.now() - stoppingSince > 1000) {
+        process.exit(1);
+    }
+}
+
+if (!EnvironmentLoader.isDevelopment()) {
+    process.on('SIGTERM', onStopSignal);
+    process.on('SIGINT', onStopSignal);
+}
 ```
+
+- **신호 처리기는 하나만 두세요.** 둘이면 먼저 끝난 쪽이 프로세스를 끝내 나머지가 잘립니다. 마지막 요청까지 끝난 뒤 DB 에 쓸 것이 있으면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 적으세요. `app.shutdown()` 바로 앞에 적으면 요청을 아직 받는 중에 실행됩니다. 이 순서에서는 요청과 확장의 일을 차례로 기다리므로 유예가 두 번 쓰일 수 있습니다.
+- **0.6 이하에서 만든 프로젝트**의 `src/index.ts` 에는 이 코드가 없습니다. 위 코드를 `app.start()` 앞에 넣고, `app.start()` 의 `.catch` 첫 줄에 `if (stoppingSince > 0) return;` 을 더하세요. 부팅 중에 신호를 받으면 `app.start()` 가 실패로 끝나기 때문입니다.
+- **개발 중에는**(`NODE_ENV=development`) 신호를 받는 즉시 끝납니다. 열린 연결을 기다리느라 재시작이 늦어지지 않게 하기 위해서입니다. 실행 중인 작업은 잘립니다.
+- 1초가 지나 Ctrl+C 를 다시 누르면 기다리지 않고 끝냅니다. Windows 에는 SIGTERM 이 없어, 다른 프로그램이 끝내면 기다리지 않습니다.
+- **걸리는 시간:** 대개 바로 끝나지만, 끝나지 않는 일이 있으면 유예(25초)에 최대 13초가 더 듭니다(확장의 정리 5초, DB 3초, 로그 5초). 플랫폼이 강제로 끝내는 시간보다 짧아야 합니다. Kubernetes 의 기본 30초에는 `SHUTDOWN_DRAIN_MS=15000` 이 맞습니다. `docker stop` 의 기본 10초는 모자라니 `docker stop -t 40` 처럼 늘리세요. 늘릴 수 없다면 `5000` 으로 두세요. 멈춘 일이 없을 때는 10초 안에 끝납니다.
 
 ## 핵심 특징
 

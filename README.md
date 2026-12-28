@@ -173,7 +173,7 @@ If the project installs the framework from npm:
 npm install @expressjs-kusto/core@latest
 ```
 
-Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier. Version 0.5.0 no longer installs `cors`, `dotenv`, `ejs`, `winston` and some other packages for you, and views follow EJS 7: see the [0.5.0 migration guide](./docs/19-migration-fewer-dependencies.md). Version 0.6.0 checks array elements against `items` and adds fields to the 422 response: see the [0.6.0 migration guide](./docs/22-migration-0.6.0.md). Version 0.7.0 makes every `CRUD()` that returns rows name its public fields: see the [0.7.0 migration guide](./docs/23-migration-0.7.0.md).
+Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier. Version 0.5.0 no longer installs `cors`, `dotenv`, `ejs`, `winston` and some other packages for you, and views follow EJS 7: see the [0.5.0 migration guide](./docs/19-migration-fewer-dependencies.md). Version 0.6.0 checks array elements against `items` and adds fields to the 422 response: see the [0.6.0 migration guide](./docs/22-migration-0.6.0.md). Version 0.7.0 makes every `CRUD()` that returns rows name its public fields and gives validated data exact types: see the [0.7.0 migration guide](./docs/23-migration-0.7.0.md).
 
 If the project has a `src/core` folder, [move it to the npm package](./docs/17-migration-npm-package.md):
 

@@ -51,6 +51,7 @@ export type {
     RouterContext,
     RouterMethodImpl,
     ExtensionInitContext,
+    ExtensionShutdownContext,
     ExtensionBuildContext,
     ExtensionRuntimeConfig,
 } from '@lib/extensions/extensionTypes';
@@ -77,6 +78,7 @@ export {
     RequestConfig,
     ResponseConfig,
     ResponseBody,
+    ValidatedData,
     ValidatedRequest,
     createValidatedHandler,
     withValidation,

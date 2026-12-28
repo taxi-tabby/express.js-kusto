@@ -125,7 +125,7 @@ TRUSTED_CLIENT_IP_HEADER=x-real-ip
 
 `KEEP_ALIVE_TIMEOUT_MS` / `HEADERS_TIMEOUT_MS` / `SHUTDOWN_DRAIN_MS` 는 **0 이상의 정수**만 받습니다. 빈 값·소수·음수·숫자 아님은 기본값으로 대체됩니다(예전에는 `''` 가 0, 오타가 `NaN` 으로 서버에 들어갔습니다).
 
-`Application.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답을 기다린 뒤 유예 초과 시 연결을 끊으며, DB 는 건드리지 않습니다. 진입점은 SIGTERM 처리기를 **설치하지 않으므로** 필요하면 직접 연결하세요.
+`Application.drain(graceMs?)` 는 새 연결을 받지 않고 진행 중 응답을 기다린 뒤 유예 초과 시 연결을 끊으며, DB 는 건드리지 않습니다. 진입점은 SIGTERM 처리기를 **설치하지 않으므로** 필요하면 직접 연결하세요. (0.7.0 부터는 아래 대신 [`app.shutdown()`](./01-core-architecture.md#서버-수명-keep-alive-와-종료-드레인)을 쓰세요.)
 
 ```typescript
 process.on('SIGTERM', async () => {

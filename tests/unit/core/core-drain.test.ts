@@ -150,6 +150,75 @@ describe('Core.drain — 종료 드레인', () => {
 
     const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+    it('shutdown 은 요청과 확장의 일을 함께 기다린 뒤에만 DB 를 끊는다', async () => {
+        const port = await bootCore();
+        const { extensionRegistry } = require('@lib/extensions/extensionRegistry');
+        const { prismaManager } = require('@lib/data/database/prismaManager');
+        const events: string[] = [];
+        prismaManager.disconnectAll.mockImplementation(async () => events.push('db'));
+        let finishJob!: () => void;
+        extensionRegistry.register({
+            name: 'jobs',
+            async onShutdown({ drained, graceMs }: any) {
+                events.push(`hook ${graceMs} listening=${core.server.listening}`);
+                void drained.then((all: boolean) => events.push(`drained ${all}`));
+                await new Promise<void>((resolve) => (finishJob = resolve));
+                events.push('job');
+            },
+        });
+        await extensionRegistry.runInit({});
+        const client = get(port, '/hold?id=s', keepAliveAgent());
+        await waitEntered('s');
+
+        const done = core.shutdown(10_000);
+        expect(core.shutdown()).toBe(done);
+        await tick(50);
+        expect(events).toEqual(['hook 10000 listening=false']);
+
+        holds.s.res.end('b');
+        expect((await client).body).toBe('ab');
+        await tick(50);
+        expect(events).toEqual(['hook 10000 listening=false', 'drained true']);
+
+        finishJob();
+        await done;
+        expect(events.slice(2)).toEqual(['job', 'db']);
+    });
+
+    it('shutdown 은 끊기지 않는 DB 를 끝없이 기다리지 않는다', async () => {
+        await bootCore();
+        const { prismaManager } = require('@lib/data/database/prismaManager');
+        prismaManager.disconnectAll.mockImplementation(() => new Promise(() => undefined));
+        const startedAt = Date.now();
+        await core.shutdown(50);
+        expect(Date.now() - startedAt).toBeLessThan(4500);
+    });
+
+    it('부팅 중에 shutdown 을 부르면 서버를 켜지 않는다', async () => {
+        mockManagers();
+        let finishRoutes!: () => void;
+        const loading = new Promise<void>((entered) => {
+            jest.doMock('@lib/http/routing/loadRoutes_V6_Clean', () => ({
+                __esModule: true,
+                default: () => {
+                    entered();
+                    return new Promise<void>((resolve) => (finishRoutes = resolve));
+                },
+            }));
+        });
+        const { Application } = require('@core/bootstrap/Application');
+        const app = new Application({ port: 0, host: '127.0.0.1' });
+        core = require('@core/bootstrap/Core').Core.getInstance();
+        const started = app.start();
+        await loading;
+        await app.shutdown(50);
+        finishRoutes();
+        await expect(started).rejects.toThrow('Shut down');
+        expect(core.server).toBeUndefined();
+        // 끝난 뒤에 다시 켜는 것은 막지 않는다.
+        expect((await app.start()).listening).toBe(true);
+    });
+
     it('진행 중 응답이 끝날 때까지 풀리지 않고, 풀릴 때는 그 응답의 close 리스너가 이미 돌았다', async () => {
         const port = await bootCore();
         const server: http.Server = core.server;

@@ -264,12 +264,31 @@ router
 | `number` · `boolean` | 문자열은 **전체가** 숫자(10진수) 또는 `true`/`false` 일 때만 변환해 `req.validatedData` 에 넣습니다. `'5abc'` · `'0x1F'` · 안전 범위를 넘는 정수는 422 입니다. |
 | `min` · `max` | 숫자는 값, 문자열·배열은 길이. `minLength` · `maxLength` 는 언제나 길이입니다. |
 | `pattern` | 변환 전 원래 문자열에 적용합니다. |
-| `enum` | 허용 값 목록. 배열 필드는 원소마다 검사합니다. |
+| `enum` | 허용 값 목록. 배열 필드는 원소마다 검사합니다. 문자열, 숫자, 불리언을 적습니다. |
 | `default` | 값이 없을 때만 채웁니다(`null` · `''` 는 보낸 값입니다). |
 | `properties` | `object` 의 하위 필드까지 검증합니다. 오류는 `address.zip` 처럼 점 경로로 나오고, 선언하지 않은 하위 필드는 버립니다. |
 | `items` | `array` 의 원소를 필드 하나처럼 검증합니다. `items` 가 없으면 원소는 보지 않습니다. 아래 "배열 원소" 를 보세요. |
 | `url` | http/https 만 받습니다. 다른 스킴은 `protocols: ['ftp']` 처럼 지정합니다. |
 | `sensitive` · `confidential` | 검증 오류에 값 대신 `[REDACTED]` 를 싣습니다. |
+
+**타입:** `req.validatedData` 의 타입은 스키마에서 나옵니다. `enum: ['admin', 'user']` 는 `'admin' | 'user'` 가 되고, `properties` 를 적은 객체는 하위 필드까지 타입이 붙습니다. `properties` 가 없는 객체는 `any` 입니다. 객체와 그 안의 선택 필드는 `null` 도 통과하므로 `null` 이 타입에 들어갑니다.
+
+서비스나 테스트에서 같은 타입을 쓰려면 스키마를 `satisfies Schema` 로 따로 적고 `ValidatedData` 로 꺼냅니다.
+
+```typescript
+import { ExpressRouter, type Schema, type ValidatedData } from '@core/index';
+
+const createUser = {
+    name: { type: 'string', required: true },
+    role: { type: 'string', enum: ['admin', 'user'], default: 'user' },
+} satisfies Schema;
+
+type CreateUser = ValidatedData<typeof createUser>; // { name: string; role: 'admin' | 'user' }
+
+router.POST_VALIDATED({ body: createUser }, response, async (req) => save(req.validatedData.body));
+```
+
+`const createUser: Schema = {...}` 로 적으면 필드의 종류를 알 수 없어 모두 `any` 가 됩니다.
 
 **배열 원소(`items`):**
 
@@ -303,7 +322,7 @@ rows: {
 }
 ```
 
-**선택 필드 비우기:** 필수가 아닌 필드는 `null` 과 빈 문자열 `''` 을 "이 필드를 비운다" 는 값으로 받아 `validatedData` 에 그대로 넣습니다. 단 `enum` · `pattern` 이 있거나 타입이 `email` · `uuid` · `url` · `number` · `boolean` 인 필드는 `''` 을 거절합니다(`null` 은 통과). 그러니 핸들러는 "안 보냄"(`undefined`)과 "비움"(`null` · `''`)을 구분해 처리하세요.
+**선택 필드 비우기:** 필수가 아닌 필드는 `null` 과 빈 문자열 `''` 을 "이 필드를 비운다" 는 값으로 받아 `validatedData` 에 그대로 넣습니다. 단 `enum` · `pattern` 이 있거나 타입이 `email` · `uuid` · `url` · `number` · `boolean` 인 필드, `properties` 를 적은 객체, `items` 를 적은 배열은 `''` 을 거절합니다(`null` 은 통과). 그러니 핸들러는 "안 보냄"(`undefined`)과 "비움"(`null` · `''`)을 구분해 처리하세요.
 
 **응답:** BigInt · Date · Decimal 은 문자열로, `Buffer` 는 base64 로 바뀐 **뒤에** 검증됩니다(스키마에는 `string` 으로 적습니다). 배열을 돌려주면 원소마다 스키마를 적용합니다. `number`·`boolean` 으로 적은 칸에 `"0.10"`·`"true"` 같은 문자열을 돌려주면 **바꾸지 않고 문자열 그대로** 보내며, 스키마와 다르다는 경고를 필드마다 한 번 남깁니다(요청 값은 스키마의 타입으로 바뀝니다). 봉투의 `success` 는 상태 코드가 400 미만일 때만 `true` 입니다. 최상위에 선언하지 않은 필드가 있으면 500, 중첩 객체의 그런 필드는 경고를 남기고 뺍니다. `properties` 가 없는 객체와 `items` 가 없는 배열은 안을 보지 않으므로 그대로 나갑니다.
 

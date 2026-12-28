@@ -221,6 +221,9 @@ export default {
             ctx.router.get(path, (_req: any, res: any) => res.send('pong'));
         },
     },
+    async onShutdown({ drained }: { drained: Promise<boolean> }) {
+        fs.writeFileSync('stopped.txt', 'requests ended: ' + (await drained));
+    },
     onBuild({ rootDir, isProduction }: { rootDir: string; isProduction: boolean }) {
         fs.writeFileSync(path.join(rootDir, 'extension-build.txt'), String(isProduction));
     },
@@ -245,6 +248,10 @@ import { ExpressRouter } from '@lib/http/routing/expressRouter';
 import '@app/extensions/ping';
 const router = new ExpressRouter();
 router.GET_PING('/ping');
+router.GET((_req, res) => {
+    res.write('started,');
+    setTimeout(() => res.end('finished'), 1500);
+}, { path: '/slow' });
 router.WITH('tag', { value: 'on' }).GET(async (_req, res, injected, repo) => {
     res.json({ hello: injected.greeter.hello('kusto'), users: await repo.getRepository('user').count() });
 });
@@ -347,6 +354,7 @@ async function serve(args, env, check) {
     const child = spawn(process.execPath, args, {
         cwd: project,
         env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), ...env },
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     children.add(child);
     let output = '';
@@ -363,7 +371,7 @@ async function serve(args, env, check) {
             if (ready) break;
             await new Promise((resolve) => setTimeout(resolve, 300));
         }
-        await check(url);
+        await check(url, child);
     } catch (error) {
         error.message += `\n--- server output ---\n${output}`;
         throw error;
@@ -433,6 +441,23 @@ export default router.build();
         if (process.platform !== 'win32') assert.equal(code, 0, output);
     }
     assert.equal(await fetched(), undefined, 'kusto dev left the server running');
+}
+
+/** Windows 에는 SIGTERM 이 없어 바로 죽는다. 거기서는 메시지를 받아 같은 이벤트를 낸다. */
+const SIGTERM_BY_MESSAGE = "process.once('message', () => process.emit('SIGTERM'));";
+
+/** 종료 신호를 받으면 처리 중인 응답과 확장의 일(`onShutdown`)을 마치고 끝나는지. */
+async function checkShutdown(url, child) {
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    const response = await fetch(`${url}/probe/slow`);
+    if (process.platform === 'win32') child.send('stop');
+    else child.kill('SIGTERM');
+    assert.equal(await response.text(), 'started,finished');
+    assert.equal(await exited, 0);
+    assert.equal(
+        fs.readFileSync(path.join(project, 'stopped.txt'), 'utf8'),
+        'requests ended: true',
+    );
 }
 
 /** `kusto monitor` 가 하위 폴더에서도 프로젝트 `.env` 의 포트를 읽어 이 서버의 화면을 그리는지. */
@@ -586,7 +611,10 @@ async function main() {
         await node([path.join(core, 'scripts/clean-tmp.js')]);
         // 코어가 번들 안에 있다면 설치된 사본 없이도 뜬다.
         fs.renameSync(core, `${core}-hidden`);
-        await serve(['dist/server.js'], { NODE_ENV: 'production' }, checkServer);
+        const production = { NODE_ENV: 'production' };
+        await serve(['dist/server.js'], production, checkServer);
+        const args = ['-e', `${SIGTERM_BY_MESSAGE} require('./dist/server.js')`];
+        await serve(args, production, checkShutdown);
     });
 }
 

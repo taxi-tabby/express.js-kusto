@@ -33,6 +33,7 @@ describe('src/index.ts — trustProxy 는 TRUST_PROXY 를 따른다', () => {
                 load: jest.fn(),
                 get: jest.fn((_k: string, d: string) => d),
                 isProduction: () => false,
+                isDevelopment: () => true,
             },
         }));
         jest.doMock('../../../src/core/bootstrap/Core', () => ({

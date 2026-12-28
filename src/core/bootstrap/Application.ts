@@ -33,12 +33,13 @@ export class Application {
     public async start(): Promise<Server> {
         try {
             log.Info('Starting application...');
+            const { shutdownCount } = this.core;
 
             // Initialize core with configuration (now async)
             await this.core.initialize(this.config);
 
             // Start server
-            const server = await this.core.start(this.config.port, this.config.host);
+            const server = await this.core.start(this.config.port, this.config.host, shutdownCount);
 
             return server;
         } catch (error) {
@@ -64,6 +65,17 @@ export class Application {
      */
     public drain(graceMs?: number): Promise<boolean> {
         return this.core.drain(graceMs);
+    }
+
+    /**
+     * 프로세스를 끝내기 전에 부른다: 진행 중인 요청과 확장의 일을 `graceMs`(기본 `SHUTDOWN_DRAIN_MS`,
+     * 25초)까지 기다리고, DB 를 끊고, 남은 로그를 보낸다. `process.exit()` 는 부르는 쪽이 한다.
+     */
+    public async shutdown(graceMs?: number): Promise<void> {
+        log.Info('Shutting down application...');
+        await this.core.shutdown(graceMs);
+        log.Info('Application shut down');
+        await log.drain();
     }
 
     /**

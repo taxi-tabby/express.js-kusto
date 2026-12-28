@@ -95,8 +95,8 @@ export function fieldToOpenApi(
 
     if (field.enum !== undefined) {
         // 배열 필드의 enum 은 원소마다 검사한다.
-        if (result.type === 'array') result.items = { ...result.items, enum: field.enum };
-        else result.enum = field.enum;
+        if (result.type === 'array') result.items = { ...result.items, enum: [...field.enum] };
+        else result.enum = [...field.enum];
     }
     if (field.description !== undefined) result.description = field.description;
     if (field.pattern !== undefined) result.pattern = field.pattern.source;

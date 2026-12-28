@@ -32,5 +32,6 @@ describe('extensionTypes', () => {
         expect(isKustoExtension({ name: 'x', routerMethods: { A: () => {}, B: 5 } })).toBe(false);
         expect(isKustoExtension({ name: 'x', onInit: 'no' })).toBe(false);
         expect(isKustoExtension({ name: 'x', onBuild: 1 })).toBe(false);
+        expect(isKustoExtension({ name: 'x', onShutdown: 1 })).toBe(false);
     });
 });

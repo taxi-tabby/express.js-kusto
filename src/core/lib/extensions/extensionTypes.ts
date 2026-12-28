@@ -36,6 +36,22 @@ export interface ExtensionInitContext {
     log: typeof log;
 }
 
+/** Context passed to {@link KustoExtension.onShutdown}. */
+export interface ExtensionShutdownContext {
+    /**
+     * How long running work may take, in ms: the same grace the HTTP server gives its requests.
+     * A hook that is still running a few seconds after it is left behind.
+     */
+    graceMs: number;
+    /**
+     * Resolves when no request is running any more. Wait for it before you close something that
+     * requests use, such as a connection. `false` if the grace expired and requests were cut.
+     */
+    drained: Promise<boolean>;
+    /** Framework logger. */
+    log: typeof log;
+}
+
 /**
  * Context passed to {@link KustoExtension.onBuild}. Runs from the `kusto` CLI
  * generate/build path so an extension can participate in the build (e.g. bundle assets).
@@ -64,6 +80,13 @@ export interface KustoExtension {
     routerMethods?: Record<string, RouterMethodImpl>;
     /** Lifecycle hook run during Core init (after Express setup, before routes). */
     onInit?(ctx: ExtensionInitContext): void | Promise<void>;
+    /**
+     * Finish the work that is running, called once by `Application.shutdown()`. All extensions and the
+     * HTTP server finish at the same time, and the databases stay connected until all are done. The server
+     * takes no new connections when this runs, but requests may still be running and use this extension.
+     * Never end the process here: other extensions may not be done.
+     */
+    onShutdown?(ctx: ExtensionShutdownContext): void | Promise<void>;
     /** Build hook run from the `kusto` CLI (e.g. bundle client assets). */
     onBuild?(ctx: ExtensionBuildContext): void | Promise<void>;
 }
@@ -83,6 +106,7 @@ export function isKustoExtension(value: unknown): value is KustoExtension {
         if (Object.values(e.routerMethods).some((v) => typeof v !== 'function')) return false;
     }
     if (e.onInit !== undefined && typeof e.onInit !== 'function') return false;
+    if (e.onShutdown !== undefined && typeof e.onShutdown !== 'function') return false;
     if (e.onBuild !== undefined && typeof e.onBuild !== 'function') return false;
     return true;
 }

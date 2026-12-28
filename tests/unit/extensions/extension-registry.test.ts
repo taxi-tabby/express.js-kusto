@@ -1,3 +1,4 @@
+import { log } from '@ext/winston';
 import { extensionRegistry } from '@lib/extensions/extensionRegistry';
 import type { KustoExtension } from '@lib/extensions/extensionTypes';
 
@@ -70,5 +71,75 @@ describe('extensionRegistry', () => {
         extensionRegistry.register({ name: 'a' } as KustoExtension);
         extensionRegistry.clear();
         expect(extensionRegistry.getAll().length).toBe(0);
+    });
+
+    describe('runShutdown', () => {
+        const ctx = (graceMs = 1000) => ({ graceMs, drained: Promise.resolve(true), log });
+        const add = async (...extensions: KustoExtension[]) => {
+            extensions.forEach((extension) => extensionRegistry.register(extension));
+            await extensionRegistry.runInit({} as any);
+        };
+        afterEach(() => jest.restoreAllMocks());
+
+        it('훅을 동시에 시작하고, 하나가 실패해도 나머지를 끝까지 기다린다', async () => {
+            const error = jest.spyOn(log, 'Error').mockImplementation(() => undefined as any);
+            const events: string[] = [];
+            await add(
+                {
+                    name: 'slow',
+                    async onShutdown() {
+                        events.push('slow start');
+                        await new Promise((resolve) => setTimeout(resolve, 50));
+                        events.push('slow end');
+                    },
+                },
+                {
+                    name: 'broken',
+                    onShutdown() {
+                        events.push('broken');
+                        throw new Error('boom');
+                    },
+                },
+                { name: 'none' },
+            );
+            await extensionRegistry.runShutdown(ctx());
+            expect(events).toEqual(['slow start', 'broken', 'slow end']);
+            expect(error.mock.calls[0]?.[0]).toContain("'broken' onShutdown failed");
+        });
+
+        it('끝나지 않는 훅은 유예가 지나면 이름을 남기고 넘어간다', async () => {
+            jest.useFakeTimers();
+            try {
+                const warn = jest.spyOn(log, 'Warn').mockImplementation(() => undefined as any);
+                await add(
+                    { name: 'stuck', onShutdown: () => new Promise<void>(() => undefined) },
+                    { name: 'fine', onShutdown: () => undefined },
+                );
+                let ended = false;
+                const done = extensionRegistry.runShutdown(ctx(1000)).then(() => (ended = true));
+                await jest.advanceTimersByTimeAsync(5900);
+                expect(ended).toBe(false);
+                await jest.advanceTimersByTimeAsync(200);
+                await done;
+                expect(warn).toHaveBeenCalledWith(expect.any(String), { extensions: ['stuck'] });
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        it('onInit 을 마치지 않은 확장의 훅은 부르지 않는다', async () => {
+            jest.spyOn(log, 'Error').mockImplementation(() => undefined as any);
+            const onShutdown = jest.fn();
+            const failing = {
+                name: 'a',
+                onInit: () => {
+                    throw new Error('no');
+                },
+                onShutdown,
+            };
+            await expect(add(failing, { name: 'b', onShutdown })).rejects.toThrow('no');
+            await extensionRegistry.runShutdown(ctx());
+            expect(onShutdown).not.toHaveBeenCalled();
+        });
     });
 });

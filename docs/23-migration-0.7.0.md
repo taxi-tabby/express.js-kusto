@@ -3,7 +3,7 @@
 > **0.6.x → 0.7.0.** 고칠 수 있는 곳은 셋입니다.
 >
 > 1. **`CRUD()`** 가 응답에 내보낼 필드를 반드시 적어야 합니다. 적지 않은 앱은 부팅되지 않습니다. (1~4)
-> 2. **`_VALIDATED` 라우트의 타입**이 정확해져 타입 검사에서 새 오류가 나올 수 있습니다. 실행은 전과 같습니다. (5)
+> 2. **`_VALIDATED` 라우트의 타입**이 정확해져 타입 검사에서 새 오류가 나올 수 있습니다. 실행은 거의 같습니다. (5)
 > 3. **종료 처리**를 `app.shutdown()` 하나로 바꾸는 것을 권합니다. 그대로 둬도 전처럼 동작합니다. (6)
 
 전에는 `serialize` 를 적지 않으면 모델의 모든 필드가 나갔습니다. `passwordHash` 가 있는 모델을 읽기만 열어도 해시가 공개되고, 나중에 스키마에 더한 필드도 바로 공개됐습니다.
@@ -78,12 +78,15 @@ router.CRUD('default', 'post', options);
 |---|---|---|
 | `type: 'string', enum: ['a', 'b']` | `string` | `'a' \| 'b'` |
 | `type: 'array', enum: ['a', 'b']` | `any[]` | `('a' \| 'b')[]` |
-| `type: 'object', properties: {...}` | `any` | 적은 하위 필드. 선택 필드는 `null` 도 포함 |
+| `type: 'object', properties: {...}` | `any` | 적은 하위 필드. 선택 필드와 선택 객체는 `null` 도 포함 |
 
 - **없는 값과 비교한 곳**(`role === 'guest'`)과 **선언하지 않은 하위 필드를 읽은 곳**은 실제로 늘 거짓이거나 `undefined` 였습니다. 코드나 스키마를 고치세요.
 - **하위 필드가 `null` 일 수 있다는 오류**는 선택 필드에서 나옵니다. 꼭 있어야 하면 스키마에 `required: true` 를 적고, 아니면 `null` 을 처리하세요.
-- `enum` 에는 문자열, 숫자, 불리언, `null` 만 적을 수 있습니다. 다른 값은 비교가 되지 않았습니다.
+- **공유하는 필드 조각**(`const zip = { type: 'string' as const, required: true }`)이나 함수가 만든 필드는 `required` 가 `boolean` 으로 넓어져 `null` 일 수 있는 것으로 나옵니다. 조각에 `satisfies FieldSchema` 나 `as const` 를 붙이세요.
+- **기본값**은 검사하지 않고 넣으므로, 목록이나 하위 필드에 맞지 않으면 그 타입도 더해집니다(`enum: ['asc'], default: 'none'` → `'asc' | 'none'`).
+- `enum` 에는 문자열, 숫자, 불리언, `null` 만 적을 수 있습니다. `unknown[]` 처럼 종류를 알 수 없는 목록은 타입을 좁히세요. 스키마의 `enum` 을 읽는 코드는 `readonly` 배열로 받습니다.
 - 응답 스키마의 `enum` 도 `ResponseBody` 가 검사합니다. `string` 변수를 돌려주던 곳은 변수의 타입을 좁히세요.
+- **실행도 하나 바뀝니다:** `properties` 를 적은 선택 객체에 빈 문자열 `''` 을 보내면 이제 422 입니다. 전에는 객체 대신 `''` 이 핸들러에 갔습니다. `null` 은 그대로 통과합니다.
 - 스키마에서 타입을 꺼내는 `ValidatedData` 가 생겼습니다. [요청 검증](./02-routing-system.md)의 "타입" 을 보세요.
 
 ## 6. 종료 처리
@@ -96,7 +99,9 @@ router.CRUD('default', 'post', options);
 npm install @expressjs-kusto/socket@latest @expressjs-kusto/schedule@latest @expressjs-kusto/queue@latest
 ```
 
-종료 함수가 여러 확장의 `stop()` 을 부르고 있었다면 모두 지워도 됩니다. 확장이 `onShutdown` 으로 스스로 정리합니다.
+종료 함수가 여러 확장의 `stop()` 을 부르고 있었다면 모두 지워도 됩니다. 확장이 `onShutdown` 으로 스스로 정리합니다. 단 `jobs.stop(120_000)` 처럼 **시간을 적었다면** 가장 긴 것을 `app.shutdown(120_000)` 이나 `SHUTDOWN_DRAIN_MS` 에 옮기세요. 옮기지 않으면 25초 뒤에 잘립니다. 이 시간은 요청과 모든 확장에 함께 적용됩니다.
+
+`app.drain()` 과 `app.stop()` 사이에서 DB 에 쓰던 것이 있다면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 두세요.
 
 ## Node.js 버전
 

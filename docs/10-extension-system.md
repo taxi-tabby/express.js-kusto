@@ -29,7 +29,7 @@
 
 설정 방법은 각 저장소의 README 에 있습니다.
 
-> socket·schedule·queue 는 0.2.0 부터 [`onShutdown`](#종료-훅)으로 스스로 정리합니다. `src/index.ts` 가 `app.shutdown()` 을 부르면(0.7.0 부터 새 프로젝트의 기본) 몇 개를 함께 써도 확장마다 종료 코드를 더할 필요가 없습니다. 0.1.0 은 각 README 의 종료 함수가 필요합니다.
+> socket·schedule·queue 는 0.2.0 부터 [`onShutdown`](#종료-훅)으로 스스로 정리합니다. `src/index.ts` 가 `app.shutdown()` 을 부르면(0.7.0 부터 새 프로젝트의 기본) 몇 개를 함께 써도 확장마다 종료 코드를 더할 필요가 없습니다. 0.1.0 은 `onShutdown` 이 없어 [종료 함수](https://github.com/taxi-tabby/express.js-kusto-ext-queue#older-versions)가 따로 필요합니다.
 
 ### 활성화 파일
 

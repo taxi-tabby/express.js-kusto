@@ -298,10 +298,18 @@ export class Core {
         log.Debug('Documentation routes enabled at /docs');
     }
 
+    /** `shutdown()` 이 불린 횟수. 부팅 중에 바뀌면 `start()` 가 서버를 켜지 않는다. */
+    public shutdownCount = 0;
+
     /**
      * Start the server
+     * @param since 부팅을 시작할 때의 `shutdownCount`. `initialize()` 를 따로 부른 쪽이 그 전의 값을 넘긴다.
      */
-    public async start(port?: number, host?: string): Promise<Server> {
+    public async start(
+        port?: number,
+        host?: string,
+        since: number = this.shutdownCount,
+    ): Promise<Server> {
         if (this._server) {
             log.Debug('Server is already running');
             return this._server;
@@ -315,6 +323,7 @@ export class Core {
             // stop() 이 DB 연결을 끊었다 — 라우트와 repository 는 남아 있으므로 연결만 다시 만든다.
             await this.initializePrismaManager();
         }
+        if (since !== this.shutdownCount) throw new Error('Shut down before the server started');
 
         const serverPort = port || this._config.port;
         const serverHost = host || this._config.host;
@@ -529,6 +538,7 @@ export class Core {
      * 나머지가 잘리므로, 기다릴 것은 모두 여기에 모은다. 도는 동안 다시 불러도 같은 Promise 다.
      */
     public shutdown(graceMs: number = resolveShutdownDrainMs()): Promise<void> {
+        this.shutdownCount += 1;
         this._shutdownPromise ??= this.finishAndStop(graceMs).finally(() => {
             this._shutdownPromise = undefined;
         });
@@ -539,7 +549,16 @@ export class Core {
         // 드레인을 먼저 시작한다. 확장의 훅은 새 연결을 받지 않는 상태에서 돈다.
         const drained = this.drain(graceMs);
         await Promise.all([drained, extensionRegistry.runShutdown({ graceMs, drained, log })]);
-        await this.stop();
+        // 답이 없는 쿼리가 연결을 쥐고 있으면 DB 연결은 끝내 닫히지 않는다.
+        let timer: NodeJS.Timeout | undefined;
+        const limit = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+                log.Warn('The databases did not disconnect in time', { waitedMs: STOP_LIMIT_MS });
+                resolve();
+            }, STOP_LIMIT_MS);
+        });
+        await Promise.race([this.stop(), limit]);
+        clearTimeout(timer);
     }
 
     /**
@@ -769,6 +788,9 @@ function countRoutesInStack(stack: RouterLike['stack']): number {
 }
 
 // ── 종료 드레인의 유예 ───────────────────────────────────────────
+
+/** 종료할 때 DB 연결이 닫히기를 기다리는 상한. */
+const STOP_LIMIT_MS = 3_000;
 
 /** `SHUTDOWN_DRAIN_MS` 가 없거나 읽을 수 없을 때의 유예. */
 const DEFAULT_SHUTDOWN_DRAIN_MS = 25_000;

@@ -85,13 +85,39 @@ export interface ValidatedRequest<TConfig extends RequestConfig = RequestConfig>
  * 요청 스키마로 검증한 데이터의 타입. 핸들러 밖(서비스, 테스트)에서 쓸 때 스키마를
  * `const createUser = { ... } satisfies Schema` 로 따로 적고 `ValidatedData<typeof createUser>` 로 꺼낸다.
  */
-export type ValidatedData<T extends Schema> = {
-    -readonly [K in keyof T]: T[K] extends { required: true } | { default: unknown }
-        ? ExtractFieldType<T[K]>
-        : T[K] extends { required: false }
-          ? ExtractFieldType<T[K]> | undefined
-          : ExtractFieldType<T[K]> | undefined;
-};
+export type ValidatedData<T extends Schema> = Flatten<
+    {
+        -readonly [K in keyof T as IsFilled<T[K]> extends true ? K : never]:
+            FilledType<T[K]> | NullIfCleared<T[K]>;
+    } & {
+        -readonly [K in keyof T as IsFilled<T[K]> extends true ? never : K]?:
+            ExtractFieldType<T[K]> | NullIfCleared<T[K]> | undefined;
+    }
+>;
+
+type Flatten<T> = { [K in keyof T]: T[K] };
+
+/** 보내지 않아도 결과에 값이 있는 필드. */
+type IsFilled<F extends FieldSchema> = F extends { required: true } | { default: unknown }
+    ? true
+    : false;
+
+/** 기본값은 검사하지 않고 넣으므로, 필드의 타입에 맞지 않으면 그 타입도 더한다. */
+type FilledType<F extends FieldSchema> = F extends { default: infer D }
+    ? [D] extends [ExtractFieldType<F>]
+        ? ExtractFieldType<F>
+        : ExtractFieldType<F> | D
+    : ExtractFieldType<F>;
+
+/**
+ * 선택 필드는 `null` 도 통과하지만, 맨 바깥에서는 하위 필드를 적은 객체에만 적는다.
+ * 다른 타입에도 적으면 `string | undefined` 로 쓰던 기존 코드가 모두 오류가 된다.
+ */
+type NullIfCleared<F extends FieldSchema> = F extends { required: true }
+    ? never
+    : F extends { type: 'object'; properties: Schema }
+      ? null
+      : never;
 
 /** `enum` 에 적은 값 가운데 `Base` 인 것. 목록이 없거나 값을 알 수 없으면 `Base` 그대로. */
 type EnumOf<T extends FieldSchema, Base> = T extends { enum: readonly (infer E)[] }
@@ -137,13 +163,15 @@ type ItemType<T extends FieldSchema> = T extends { required: false }
     : ExtractFieldType<T>;
 
 /** 객체의 하위 필드. 선택 필드는 `null` 도 통과하므로 타입에 적는다. */
-type NestedFields<P extends Schema> = {
-    -readonly [K in keyof P]: P[K] extends { required: true }
-        ? ExtractFieldType<P[K]>
-        : P[K] extends { default: unknown }
-          ? ExtractFieldType<P[K]> | null
-          : ExtractFieldType<P[K]> | null | undefined;
-};
+type NestedFields<P extends Schema> = Flatten<
+    {
+        -readonly [K in keyof P as IsFilled<P[K]> extends true ? K : never]:
+            FilledType<P[K]> | (P[K] extends { required: true } ? never : null);
+    } & {
+        -readonly [K in keyof P as IsFilled<P[K]> extends true ? never : K]?:
+            ExtractFieldType<P[K]> | null | undefined;
+    }
+>;
 
 /** 검증 전에 문자열로 바뀌는 값: BigInt, Date, Decimal, 바이트. */
 type Stringable = string | bigint | Uint8Array | { toJSON(): string };

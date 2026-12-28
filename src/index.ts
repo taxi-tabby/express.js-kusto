@@ -60,10 +60,22 @@ async function shutdown(): Promise<void> {
     process.exit(exitCode);
 }
 
-// 개발 중에는 신호를 받는 즉시 끝나 다시 시작한다. 두 번째 신호는 기다리지 않고 끝낸다.
+let stoppingSince = 0;
+
+/** npm 으로 켜면 Ctrl+C 한 번이 신호 두 번으로 온다. 1초가 지나 다시 누르면 기다리지 않고 끝낸다. */
+function onStopSignal(signal: NodeJS.Signals): void {
+    if (stoppingSince === 0) {
+        stoppingSince = Date.now();
+        void shutdown();
+    } else if (signal === 'SIGINT' && Date.now() - stoppingSince > 1000) {
+        process.exit(1);
+    }
+}
+
+// 개발 중에는 신호를 받는 즉시 끝나 다시 시작한다.
 if (!EnvironmentLoader.isDevelopment()) {
-    process.once('SIGTERM', () => void shutdown());
-    process.once('SIGINT', () => void shutdown());
+    process.on('SIGTERM', onStopSignal);
+    process.on('SIGINT', onStopSignal);
 }
 
 // 애플리케이션 시작
@@ -72,6 +84,7 @@ app.start()
         log.Info('API Service started successfully!');
     })
     .catch((error: any) => {
+        if (stoppingSince > 0) return; // 부팅 중에 종료 신호를 받았다. shutdown() 이 끝낸다.
         if (error instanceof BootFailure) {
             // Boot loaders (repository/module/middleware/route) collect every failed item, then refuse boot.
             log.Error('BOOT REFUSED', {

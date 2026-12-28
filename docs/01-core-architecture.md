@@ -245,7 +245,7 @@ const app = new Application({
 
 1. 새 연결을 받지 않습니다.
 2. 처리 중인 요청(`drain()`)과 확장의 [`onShutdown`](./10-extension-system.md#종료-훅)을 **함께** 유예까지 기다립니다. 이때 DB 는 연결돼 있습니다.
-3. DB 를 끊고, 남은 로그를 최대 5초 동안 보냅니다.
+3. DB 를 끊고(최대 3초), 남은 로그를 보냅니다(최대 5초).
 
 ```typescript
 // src/index.ts
@@ -253,7 +253,7 @@ async function shutdown(): Promise<void> {
     let exitCode = 0;
     try {
         await app.shutdown();
-        // 직접 정리할 것은 여기에
+        // DB 가 필요 없는 정리는 여기에
     } catch (error) {
         exitCode = 1;
         log.Error('Shutdown failed', { error });
@@ -261,17 +261,29 @@ async function shutdown(): Promise<void> {
     process.exit(exitCode);
 }
 
+let stoppingSince = 0;
+
+/** npm 으로 켜면 Ctrl+C 한 번이 신호 두 번으로 온다. 1초가 지나 다시 누르면 기다리지 않고 끝낸다. */
+function onStopSignal(signal: NodeJS.Signals): void {
+    if (stoppingSince === 0) {
+        stoppingSince = Date.now();
+        void shutdown();
+    } else if (signal === 'SIGINT' && Date.now() - stoppingSince > 1000) {
+        process.exit(1);
+    }
+}
+
 if (!EnvironmentLoader.isDevelopment()) {
-    process.once('SIGTERM', () => void shutdown());
-    process.once('SIGINT', () => void shutdown());
+    process.on('SIGTERM', onStopSignal);
+    process.on('SIGINT', onStopSignal);
 }
 ```
 
-- **신호 처리기는 하나만 두세요.** 둘이면 먼저 끝난 쪽이 프로세스를 끝내 나머지가 잘립니다. DB 가 필요한 정리는 `app.shutdown()` 앞에 적습니다.
-- **0.6 이하에서 만든 프로젝트**의 `src/index.ts` 에는 이 코드가 없습니다. 위 코드를 `app.start()` 앞에 넣으세요.
+- **신호 처리기는 하나만 두세요.** 둘이면 먼저 끝난 쪽이 프로세스를 끝내 나머지가 잘립니다. 마지막 요청까지 끝난 뒤 DB 에 쓸 것이 있으면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 적으세요. `app.shutdown()` 바로 앞에 적으면 요청을 아직 받는 중에 실행됩니다.
+- **0.6 이하에서 만든 프로젝트**의 `src/index.ts` 에는 이 코드가 없습니다. 위 코드를 `app.start()` 앞에 넣고, `app.start()` 의 `.catch` 첫 줄에 `if (stoppingSince > 0) return;` 을 더하세요. 부팅 중에 신호를 받으면 `app.start()` 가 실패로 끝나기 때문입니다.
 - **개발 중에는**(`NODE_ENV=development`) 신호를 받는 즉시 끝납니다. 열린 연결을 기다리느라 재시작이 늦어지지 않게 하기 위해서입니다. 실행 중인 작업은 잘립니다.
-- 두 번째 Ctrl+C 는 기다리지 않고 끝냅니다. Windows 에는 SIGTERM 이 없어, 다른 프로그램이 끝내면 기다리지 않습니다.
-- **걸리는 시간:** 대개 바로 끝나지만, 끝나지 않는 일이 있으면 유예(25초)에 최대 5초, 로그 전송에 최대 5초가 더 듭니다. 플랫폼이 강제로 끝내는 시간에 맞춰 `SHUTDOWN_DRAIN_MS` 를 줄이거나 그 시간을 늘리세요. Kubernetes 의 기본 30초에는 `20000`, `docker stop` 의 기본 10초에는 `5000` 이나 `docker stop -t 40` 이 맞습니다.
+- 1초가 지나 Ctrl+C 를 다시 누르면 기다리지 않고 끝냅니다. Windows 에는 SIGTERM 이 없어, 다른 프로그램이 끝내면 기다리지 않습니다.
+- **걸리는 시간:** 대개 바로 끝나지만, 끝나지 않는 일이 있으면 유예(25초)에 최대 13초가 더 듭니다(확장의 정리 5초, DB 3초, 로그 5초). 플랫폼이 강제로 끝내는 시간보다 짧아야 합니다. Kubernetes 의 기본 30초에는 `SHUTDOWN_DRAIN_MS=15000` 이 맞습니다. `docker stop` 의 기본 10초는 모자라니 `docker stop -t 40` 처럼 늘리세요. 늘릴 수 없다면 `5000` 으로 두세요. 멈춘 일이 없을 때는 10초 안에 끝납니다.
 
 ## 핵심 특징
 

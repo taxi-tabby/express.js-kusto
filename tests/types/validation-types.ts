@@ -19,6 +19,8 @@ const createUser = {
     age: { type: 'number' },
 } satisfies Schema;
 type CreateUser = ValidatedData<typeof createUser>;
+// 보내지 않은 선택 필드는 결과에 없으므로 빼고 만들 수 있다.
+const _created: CreateUser = { name: 'kim', role: 'user', color: Color.Red };
 type _Role = Expect<Equal<CreateUser['role'], 'admin' | 'user'>>;
 type _Age = Expect<Equal<CreateUser['age'], number | undefined>>;
 // TypeScript 는 enum 전체와 그 멤버의 합집합을 서로 대입할 수 있어도 같은 타입으로 보지 않는다.
@@ -65,6 +67,15 @@ function _requestTypes() {
                     },
                 },
                 meta: { type: 'object', required: true },
+                // null 은 "비운다" 는 값으로 통과한다.
+                place: { type: 'object', properties: { zip: { type: 'string', required: true } } },
+                sort: { type: 'string', enum: ['asc', 'desc'], default: 'none' },
+                sizes: { type: 'array', items: { type: 'number' }, default: [] },
+                opts: {
+                    type: 'object',
+                    default: {},
+                    properties: { size: { type: 'number', required: true } },
+                },
                 role: { type: 'string', required: true, enum: ['admin', 'user'] },
                 level: { type: 'number', enum: [1, 2] },
                 labels: { type: 'array', required: true, enum: ['a', 'b'] },
@@ -92,9 +103,15 @@ function _requestTypes() {
             type _Lat = Expect<
                 Equal<
                     typeof body.address.geo,
-                    { lat: number | null | undefined } | null | undefined
+                    { lat?: number | null | undefined } | null | undefined
                 >
             >;
+            type _Place = Expect<Equal<typeof body.place, { zip: string } | null | undefined>>;
+            // 기본값은 검사하지 않고 넣으므로 목록에 없으면 타입에 더한다.
+            type _Sort = Expect<Equal<typeof body.sort, 'asc' | 'desc' | 'none'>>;
+            type _Sizes = Expect<Equal<typeof body.sizes, number[]>>;
+            // @ts-expect-error 기본값 {} 에는 size 가 없다
+            void body.opts.size;
             // 하위 필드를 적지 않은 객체는 무엇이 들었는지 알 수 없다.
             type _Meta = Expect<Equal<typeof body.meta, any>>;
             type _Role = Expect<Equal<typeof body.role, 'admin' | 'user'>>;

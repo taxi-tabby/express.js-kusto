@@ -33,12 +33,13 @@ export class Application {
     public async start(): Promise<Server> {
         try {
             log.Info('Starting application...');
+            const { shutdownCount } = this.core;
 
             // Initialize core with configuration (now async)
             await this.core.initialize(this.config);
 
             // Start server
-            const server = await this.core.start(this.config.port, this.config.host);
+            const server = await this.core.start(this.config.port, this.config.host, shutdownCount);
 
             return server;
         } catch (error) {

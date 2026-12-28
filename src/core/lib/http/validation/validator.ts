@@ -34,7 +34,7 @@ export type ValidatorType =
 export type ValidationMode = 'request' | 'response';
 
 /**
- * `enum` 에 적을 수 있는 값. 넓은 타입 옆의 `''` 와 `0` 은 값의 제한이 아니다: 문맥에 리터럴 타입이
+ * `enum` 과 `default` 에 적는 값. 넓은 타입 옆의 `''` 와 `0` 은 값의 제한이 아니다: 문맥에 리터럴 타입이
  * 있어야 TypeScript 가 `enum: ['a', 'b']` 를 `string[]` 로 넓히지 않고 `'a' | 'b'` 로 기억한다.
  */
 export type EnumValue = '' | (string & {}) | 0 | (number & {}) | boolean | null | undefined;
@@ -51,7 +51,7 @@ export interface FieldSchema {
     /** 문자열·배열 길이의 상한. */
     maxLength?: number;
     /** 값이 없을 때(undefined) 채울 값. `null` 과 빈 문자열은 보낸 값이므로 채우지 않는다. */
-    default?: any;
+    default?: EnumValue | bigint | object;
     /** 변환 전 원래 값(문자열)에 적용한다. */
     pattern?: RegExp;
     /** 허용 값 목록. 배열 필드는 원소마다 검사한다. */
@@ -99,7 +99,8 @@ function rejectsEmpty(schema: FieldSchema): boolean {
     return (
         TYPES_REJECTING_EMPTY.has(schema.type) ||
         schema.enum !== undefined ||
-        schema.pattern !== undefined
+        schema.pattern !== undefined ||
+        schema.properties !== undefined
     );
 }
 

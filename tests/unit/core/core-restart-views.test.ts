@@ -23,7 +23,10 @@ afterEach(async () => {
     jest.resetModules();
 });
 
-async function boot(routes: (app: any) => void = () => {}): Promise<void> {
+async function boot(
+    routes: (app: any) => void = () => {},
+    config: Record<string, unknown> = {},
+): Promise<void> {
     let initialized = false;
     let connected = false;
     const check = async () => {
@@ -63,7 +66,12 @@ async function boot(routes: (app: any) => void = () => {}): Promise<void> {
     }));
     const { Core } = require('@core/bootstrap/Core');
     core = Core.getInstance();
-    await core.initialize({ port: 0, host: '127.0.0.1', viewsPath: './src/app/views' });
+    await core.initialize({
+        port: 0,
+        host: '127.0.0.1',
+        viewsPath: './src/app/views',
+        ...config,
+    });
 }
 
 const get = (url: string) => require('supertest')(core.app).get(url);
@@ -142,6 +150,37 @@ describe('라우트보다 먼저 등록되는 개발용 엔드포인트', () => 
             expect((await get('/docs/openapi.json')).text).toBe('app 404');
         },
     );
+});
+
+describe('public 폴더의 정적 파일', () => {
+    const cacheControl = async () => {
+        const res = await get('/robots.txt');
+        expect(res.status).toBe(200);
+        return res.headers['cache-control'];
+    };
+
+    it.each([{}, { publicOptions: undefined }])(
+        '옵션이 없으면 캐시하지 않게 한다 (%j)',
+        async (config) => {
+            await boot(undefined, config);
+
+            expect(await cacheControl()).toBe('public, max-age=0');
+        },
+    );
+
+    it('publicOptions 를 express.static 에 넘긴다', async () => {
+        await boot(undefined, { publicOptions: { maxAge: '1y', immutable: true } });
+
+        expect(await cacheControl()).toBe('public, max-age=31536000, immutable');
+    });
+
+    it('setHeaders 로 파일마다 정한 값이 maxAge 보다 우선한다', async () => {
+        const setHeaders = jest.fn((res: any) => res.setHeader('Cache-Control', 'no-cache'));
+        await boot(undefined, { publicOptions: { maxAge: '1y', setHeaders } });
+
+        expect(await cacheControl()).toBe('no-cache');
+        expect(setHeaders.mock.calls[0]).toContain(path.resolve('public/robots.txt'));
+    });
 });
 
 describe('뷰 경로', () => {

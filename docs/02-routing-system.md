@@ -1125,7 +1125,7 @@ router.STATIC('./public');
 router.STATIC('./public', { path: '/assets', maxAge: '1d' });
 ```
 
-- **`STATIC`** - `path`(기본 루트) 아래에서 정적 파일을 제공합니다.
+- **`STATIC`** - `path`(기본 루트) 아래에서 정적 파일을 제공합니다. 프로젝트의 `public/` 은 코어가 이미 루트에서 제공하며, 그 캐시 기간은 [`publicOptions`](./01-core-architecture.md#public-폴더의-캐시-기간) 로 정합니다.
 - **`STATIC_SLUG`** - 슬러그 경로에서 정적 파일을 제공합니다. 슬러그는 **경로 파라미터**입니다(`['assets']` → `/:assets`).
 
 ### 검증된 요청 메서드

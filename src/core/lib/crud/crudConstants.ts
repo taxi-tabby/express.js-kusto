@@ -1,3 +1,5 @@
+import type { ResponseSerializer } from '@lib/http/serialization/serializer';
+
 /**
  * CRUD 엔진 기본값/액션 어휘 단일 출처 (SSOT).
  *
@@ -40,25 +42,50 @@ export const ATTRIBUTE_ACTIONS = ['create', 'update'] as const;
 
 type AttributeAction = (typeof ATTRIBUTE_ACTIONS)[number];
 
+/** 응답에 행을 싣는 액션. 켜려면 `serialize` 를 적어야 한다. */
+export const ROW_ACTIONS = ['index', 'show', 'create', 'update', 'recover'] as const;
+
+type RowAction = (typeof ROW_ACTIONS)[number];
+
+/** 응답에 내보낼 필드. 전부 내보내려면 `'all'` 이라고 적는다. */
+export type FieldChoice<T = any> = ResponseSerializer<T> | typeof ALLOW_ALL;
+
+/** 내보낼 필드를 실제로 정한 값인가. `{}` 나 오타는 아무것도 감추지 않으므로 정한 것이 아니다. */
+export function isFieldChoice(value: unknown): value is FieldChoice {
+    if (value === ALLOW_ALL || typeof value === 'function') return true;
+    const { pick, omit } = (value ?? {}) as { pick?: unknown; omit?: unknown };
+    return Array.isArray(pick) || Array.isArray(omit);
+}
+
 /**
- * 여는 액션과 받을 속성.
+ * 여는 액션, 받을 속성, 내보낼 필드.
  * `only`/`except` 중 하나는 반드시 적는다 — 적지 않은 `CRUD()` 가 삭제까지 열지 않게.
  * 생성·수정을 열면 `allowedAttributes` 도 적는다 — `role` 같은 필드를 클라이언트가 정하지 않게.
- * `except` 로 연 경우의 누락은 타입으로 알 수 없어 부팅할 때 막는다.
+ * 행을 돌려주는 액션을 열면 `serialize` 도 적는다 — `passwordHash` 같은 필드가 말없이 나가지 않게.
+ * `except` 로 연 쓰기의 `allowedAttributes` 누락은 타입으로 알 수 없어 부팅할 때 막는다.
  */
-export type CrudActionChoice =
+export type CrudActionChoice<TSerialize = FieldChoice> =
+    | {
+          only: readonly Exclude<CrudAction, RowAction>[];
+          except?: readonly CrudAction[];
+          allowedAttributes?: AllowList;
+          serialize?: TSerialize;
+      }
     | {
           only: readonly Exclude<CrudAction, AttributeAction>[];
           except?: readonly CrudAction[];
           allowedAttributes?: AllowList;
+          serialize: TSerialize;
       }
     | {
           only: readonly CrudAction[];
           except?: readonly CrudAction[];
           allowedAttributes: AllowList;
+          serialize: TSerialize;
       }
     | {
           only?: undefined;
           except: readonly CrudAction[];
           allowedAttributes?: AllowList;
+          serialize: TSerialize;
       };

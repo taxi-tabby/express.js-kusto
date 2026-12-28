@@ -112,6 +112,8 @@ describe('CRUD 관계 라우트 보호 (통합)', () => {
                 except: [],
                 allowedIncludes: 'all',
                 allowedAttributes: 'all',
+                serialize: 'all',
+                serializeIncludes: 'all',
             });
             router.GET((_req: any, res: any) => res.json({ custom: true }), {
                 path: '/:id/manifest',

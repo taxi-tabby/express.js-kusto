@@ -90,15 +90,26 @@ describe('@core/register', () => {
             // @ts-expect-error
             router.WITH('authJwt', { secret: 1 });
             // @ts-expect-error
-            router.CRUD('missing', 'item', { only: ['index'] });
-            router.CRUD('shop', 'item', { only: ['index', 'show', 'destroy'] });
-            router.CRUD('shop', 'item', { only: ['index', 'create'], allowedAttributes: ['title'] });
-            router.CRUD('shop', 'item', { only: ['update'], allowedAttributes: 'all', allowedIncludes: 'all' });
+            router.CRUD('missing', 'item', { only: ['index'], serialize: 'all' });
+            router.CRUD('shop', 'item', { only: ['destroy'] });
+            router.CRUD('shop', 'item', { only: ['index', 'show', 'destroy'], serialize: { pick: ['title'] } });
+            router.CRUD('shop', 'item', { only: ['index'], serialize: (row, req) => ({ title: row.title, ip: req.ip }) });
+            router.CRUD('shop', 'item', { only: ['index', 'create'], serialize: 'all', allowedAttributes: ['title'] });
+            router.CRUD('shop', 'item', { only: ['update'], serialize: 'all', allowedAttributes: 'all', allowedIncludes: 'all', serializeIncludes: 'all' });
+            router.CRUD('shop', 'item', { only: ['show'], serialize: 'all', serializeIncludes: { a: 'all', b: { omit: ['c'] } } });
+            router.CRUD('shop', 'item', { except: ['create', 'update'], serialize: { omit: ['title'] } });
+            // @ts-expect-error
+            router.CRUD('shop', 'item', { only: ['index', 'create'], serialize: 'all' });
+            // @ts-expect-error
+            router.CRUD('shop', 'item', { only: ['update'], serialize: 'all', allowedAttributes: 'title' });
+            // @ts-expect-error
+            router.CRUD('shop', 'item', { only: ['index'] });
+            // @ts-expect-error
+            router.CRUD('shop', 'item', { only: ['create'], allowedAttributes: 'all' });
+            // @ts-expect-error
             router.CRUD('shop', 'item', { except: ['create', 'update'] });
             // @ts-expect-error
-            router.CRUD('shop', 'item', { only: ['index', 'create'] });
-            // @ts-expect-error
-            router.CRUD('shop', 'item', { only: ['update'], allowedAttributes: 'title' });
+            router.CRUD('shop', 'item', { only: ['index'], serialize: 'title' });
             // @ts-expect-error
             abstract class Bad extends BaseRepository<'missing'> {}
             export const client = prismaManager.getClient('shop').then((shop) => shop.item.findMany());

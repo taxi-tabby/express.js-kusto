@@ -234,6 +234,7 @@ router.WITH('authJwtRequired').CRUD('default', 'post', {
     only: ['index', 'show', 'create', 'update', 'destroy'],
     scope: (req) => ({ authorId: userIdOf(req) }),
     allowedAttributes: ['title'],
+    serialize: { pick: ['title', 'authorId'] },
     hooks: {
         beforeCreate: ({ title }, req) => ({ title, authorId: userIdOf(req) }),
     },
@@ -245,7 +246,8 @@ export default router.build();
 - `WITH()` 는 이 `CRUD()` 가 만드는 모든 라우트(`/atomic` 과 관계 라우트 포함)에 걸립니다.
 - `scope` 밖의 행은 읽기와 쓰기 모두에서 없는 것과 같습니다(404).
 - 소유자는 클라이언트가 보낸 값이 아니라 훅에서 정합니다.
-- 관계는 `allowedIncludes` 에 적어야 열립니다. `author` 를 열면 `passwordHash` 까지 나가므로 `serializeIncludes: { author: { pick: ['name'] } }` 를 함께 적으세요.
+- `serialize` 에 적은 필드만 나갑니다. 이 가이드의 `User` 를 `CRUD()` 로 열 때 `'all'` 로 적으면 `passwordHash` 가 나가므로 `{ pick: ['email'] }` 처럼 적으세요.
+- 관계는 `allowedIncludes` 에 적어야 열리고, 내보낼 필드는 `serializeIncludes: { author: { pick: ['email'] } }` 처럼 고릅니다. 여기서도 `User` 에 `'all'` 을 쓰지 마세요.
 
 ## 7. 확인할 것
 

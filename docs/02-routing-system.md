@@ -1157,11 +1157,12 @@ const router = new ExpressRouter();
 
 // CRUD 자동 생성 예시
 router.CRUD('user', 'user', {
-    only: ['index', 'show'] // 필수: 여는 액션. 쓰기를 열면 인증도 거세요
+    only: ['index', 'show'], // 필수: 여는 액션. 공개 데이터가 아니면 인증도 거세요
+    serialize: { pick: ['name'] } // 필수: 응답에 나갈 필드
 });
 ```
 
-- **`CRUD`** - CRUD 엔드포인트를 자동으로 생성합니다. `only` 나 `except` 로 여는 액션을 적어야 하고, 생성·수정을 열면 받을 속성(`allowedAttributes`)도 적어야 합니다([CRUD 라우터 가이드](./06-crud-router.md)).
+- **`CRUD`** - CRUD 엔드포인트를 자동으로 생성합니다. `only` 나 `except` 로 여는 액션을, `serialize` 로 내보낼 필드를 적어야 하고, 생성·수정을 열면 받을 속성(`allowedAttributes`)도 적어야 합니다([CRUD 라우터 가이드](./06-crud-router.md)).
 
 
 

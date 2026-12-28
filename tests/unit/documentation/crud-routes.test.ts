@@ -44,6 +44,7 @@ describe('두 데이터베이스에 같은 이름의 모델이 있을 때 CRUD()
             router.CRUD(database as any, 'user' as any, {
                 except: [],
                 allowedAttributes: 'all',
+                serialize: 'all',
                 softDelete: { enabled: true, field: 'deletedAt' },
             });
             router.build();

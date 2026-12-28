@@ -199,10 +199,42 @@ describe('스키마를 읽지 못했을 때의 정책', () => {
         expect(enforce({ filter }, options)).toThrow(/not allowed/);
     });
 
-    it("serializer 가 없으면 'all' 일 때만 관계를 연다", () => {
-        expect(enforce({ include: ['comments.author'] }, OPEN)).not.toThrow();
+    it("감추는 항목이 있으면 'all' 로 연 관계를 믿지 않는다 — 같은 모델로 돌아와도 알 수 없다", () => {
+        const pick = { pick: ['title', 'author'] };
+        const include = ['author.posts'];
+        const all = { ...OPEN, serialize: pick, serializeIncludes: 'all' } as const;
+        expect(enforce({ include }, all)).toThrow(/not allowed/);
+        expect(enforce({ select: ['title', 'author'] }, all)).toThrow(/cannot be selected/);
+        const byPath = (choice: any) =>
+            ({ ...OPEN, serialize: pick, serializeIncludes: choice }) as CrudFieldPolicyOptions;
+        const kept = { author: { pick: ['name', 'posts'] } };
+        expect(enforce({ include }, byPath({ ...kept, 'author.posts': 'all' }))).toThrow(
+            /not allowed/,
+        );
+        expect(enforce({ include }, byPath({ ...kept, 'author.posts': pick }))).not.toThrow();
+
+        // 언제나 싣는 관계는 요청할 때 막을 수 없으므로 부팅에서 막는다.
+        const graph = new CrudModelGraph('default');
+        jest.spyOn(graph, 'fields').mockReturnValue(undefined);
+        const unchosen = (options: CrudFieldPolicyOptions) =>
+            new CrudFieldPolicy(graph, 'post', 'id', options).unchosenRelations();
+        const options = { defaultIncludes: ['author'], serializeIncludes: 'all' as const };
+        expect(unchosen({ ...options, serialize: pick })).toEqual(['author']);
+        expect(unchosen({ ...options, serialize: 'all' })).toEqual([]);
+    });
+
+    it("serializeIncludes 가 'all' 일 때만 적지 않은 관계도 연다", () => {
+        const all = { ...OPEN, serializeIncludes: 'all' } as const;
+        expect(enforce({ include: ['comments.author'] }, all)).not.toThrow();
+        expect(enforce({ include: ['comments.author'] }, OPEN)).toThrow(/not allowed/);
+        expect(enforce({ include: ['comments.author'] }, { ...OPEN, serialize: 'all' })).toThrow(
+            /not allowed/,
+        );
         expect(enforce({ include: ['comments.author'] }, {})).toThrow(/not allowed/);
         expect(enforce({ select: ['title', 'author'] }, {})).toThrow(/cannot be selected/);
+        // 관계인지 알 수 없는 이름으로 고르지 않은 관계를 부르지 못한다.
+        expect(enforce({ select: ['title', 'author'] }, OPEN)).toThrow(/cannot be selected/);
+        expect(enforce({ select: ['title', 'author'] }, all)).not.toThrow();
     });
 });
 

@@ -256,6 +256,7 @@ const router = new ExpressRouter();
 router.CRUD('default', 'user', {
     only: ['index', 'show', 'create', 'update', 'destroy'],
     allowedAttributes: ['name'],
+    serialize: { pick: ['name'] },
 });
 export default router.build();
 `,
@@ -281,9 +282,13 @@ router.WITH('missing');
 // @ts-expect-error 잘못된 파라미터
 router.WITH('tag', { value: 1 });
 // @ts-expect-error 없는 모델
-router.CRUD('default', 'missing', { only: ['index'] });
+router.CRUD('default', 'missing', { only: ['index'], serialize: 'all' });
 // @ts-expect-error 받을 속성을 적지 않은 쓰기
-router.CRUD('default', 'user', { only: ['create'] });
+router.CRUD('default', 'user', { only: ['create'], serialize: 'all' });
+// @ts-expect-error 내보낼 필드를 적지 않은 읽기
+router.CRUD('default', 'user', { only: ['index'] });
+// @ts-expect-error 없는 필드
+router.CRUD('default', 'user', { only: ['index'], serialize: { pick: ['missing'] } });
 // @ts-expect-error 없는 DB
 export abstract class Wrong extends BaseRepository<'missing'> {}
 `,

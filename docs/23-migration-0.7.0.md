@@ -86,7 +86,7 @@ router.CRUD('default', 'post', options);
 - **기본값**은 검사하지 않고 넣으므로, 목록이나 하위 필드에 맞지 않으면 그 타입도 더해집니다(`enum: ['asc'], default: 'none'` → `'asc' | 'none'`).
 - `enum` 에는 문자열, 숫자, 불리언, `null` 만 적을 수 있습니다. `unknown[]` 처럼 종류를 알 수 없는 목록은 타입을 좁히세요. 스키마의 `enum` 을 읽는 코드는 `readonly` 배열로 받습니다.
 - 응답 스키마의 `enum` 도 `ResponseBody` 가 검사합니다. `string` 변수를 돌려주던 곳은 변수의 타입을 좁히세요.
-- **실행도 하나 바뀝니다:** `properties` 를 적은 선택 객체에 빈 문자열 `''` 을 보내면 이제 422 입니다. 전에는 객체 대신 `''` 이 핸들러에 갔습니다. `null` 은 그대로 통과합니다.
+- **실행도 하나 바뀝니다:** `properties` 를 적은 선택 객체나 `items` 를 적은 선택 배열에 빈 문자열 `''` 을 보내면 이제 422 입니다. 전에는 객체나 배열 대신 `''` 이 핸들러에 갔습니다. `null` 은 그대로 통과합니다.
 - 스키마에서 타입을 꺼내는 `ValidatedData` 가 생겼습니다. [요청 검증](./02-routing-system.md)의 "타입" 을 보세요.
 
 ## 6. 종료 처리
@@ -101,7 +101,7 @@ npm install @expressjs-kusto/socket@latest @expressjs-kusto/schedule@latest @exp
 
 종료 함수가 여러 확장의 `stop()` 을 부르고 있었다면 모두 지워도 됩니다. 확장이 `onShutdown` 으로 스스로 정리합니다. 단 `jobs.stop(120_000)` 처럼 **시간을 적었다면** 가장 긴 것을 `app.shutdown(120_000)` 이나 `SHUTDOWN_DRAIN_MS` 에 옮기세요. 옮기지 않으면 25초 뒤에 잘립니다. 이 시간은 요청과 모든 확장에 함께 적용됩니다.
 
-`app.drain()` 과 `app.stop()` 사이에서 DB 에 쓰던 것이 있다면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 두세요.
+`app.drain()` 과 `app.stop()` 사이에서 DB 에 쓰던 것이 있다면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 두세요. 이때는 유예가 두 번 쓰일 수 있습니다: 요청을 기다리는 데 한 번, 확장의 일을 기다리는 데 한 번. 플랫폼의 제한 시간이 짧으면 유예를 절반으로 줄이세요.
 
 ## Node.js 버전
 

@@ -85,15 +85,13 @@ export interface ValidatedRequest<TConfig extends RequestConfig = RequestConfig>
  * 요청 스키마로 검증한 데이터의 타입. 핸들러 밖(서비스, 테스트)에서 쓸 때 스키마를
  * `const createUser = { ... } satisfies Schema` 로 따로 적고 `ValidatedData<typeof createUser>` 로 꺼낸다.
  */
-export type ValidatedData<T extends Schema> = Flatten<
-    {
-        -readonly [K in keyof T as IsFilled<T[K]> extends true ? K : never]:
-            FilledType<T[K]> | NullIfCleared<T[K]>;
-    } & {
-        -readonly [K in keyof T as IsFilled<T[K]> extends true ? never : K]?:
-            ExtractFieldType<T[K]> | NullIfCleared<T[K]> | undefined;
-    }
->;
+// 앞쪽에 모든 키를 두어야 스키마가 타입 매개변수인 도우미 함수에서도 필드를 읽을 수 있다.
+export type ValidatedData<T extends Schema> = {
+    -readonly [K in keyof T]?: FilledType<T[K]> | NullIfCleared<T[K]> | undefined;
+} & {
+    -readonly [K in keyof T as IsFilled<T[K]> extends true ? K : never]:
+        FilledType<T[K]> | NullIfCleared<T[K]>;
+};
 
 type Flatten<T> = { [K in keyof T]: T[K] };
 
@@ -102,12 +100,27 @@ type IsFilled<F extends FieldSchema> = F extends { required: true } | { default:
     ? true
     : false;
 
-/** 기본값은 검사하지 않고 넣으므로, 필드의 타입에 맞지 않으면 그 타입도 더한다. */
+/**
+ * 기본값은 검사하지 않고 넣으므로, 필드의 타입에 맞지 않으면 그 타입도 더한다. 배열과 객체 안의 문자열은
+ * TypeScript 가 `string` 으로 넓혀 기억하므로 목록과 비교하지 않는다.
+ */
 type FilledType<F extends FieldSchema> = F extends { default: infer D }
-    ? [D] extends [ExtractFieldType<F>]
+    ? [D] extends [D extends object ? Widened<ExtractFieldType<F>> : ExtractFieldType<F>]
         ? ExtractFieldType<F>
         : ExtractFieldType<F> | D
     : ExtractFieldType<F>;
+
+type Widened<T> = T extends string
+    ? string
+    : T extends number
+      ? number
+      : T extends boolean
+        ? boolean
+        : T extends readonly (infer E)[]
+          ? readonly Widened<E>[]
+          : T extends object
+            ? { readonly [K in keyof T]: Widened<T[K]> }
+            : T;
 
 /**
  * 선택 필드는 `null` 도 통과하지만, 맨 바깥에서는 하위 필드를 적은 객체에만 적는다.

@@ -100,7 +100,8 @@ function rejectsEmpty(schema: FieldSchema): boolean {
         TYPES_REJECTING_EMPTY.has(schema.type) ||
         schema.enum !== undefined ||
         schema.pattern !== undefined ||
-        schema.properties !== undefined
+        schema.properties !== undefined ||
+        schema.items !== undefined
     );
 }
 

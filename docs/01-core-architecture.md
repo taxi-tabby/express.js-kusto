@@ -279,7 +279,7 @@ if (!EnvironmentLoader.isDevelopment()) {
 }
 ```
 
-- **신호 처리기는 하나만 두세요.** 둘이면 먼저 끝난 쪽이 프로세스를 끝내 나머지가 잘립니다. 마지막 요청까지 끝난 뒤 DB 에 쓸 것이 있으면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 적으세요. `app.shutdown()` 바로 앞에 적으면 요청을 아직 받는 중에 실행됩니다.
+- **신호 처리기는 하나만 두세요.** 둘이면 먼저 끝난 쪽이 프로세스를 끝내 나머지가 잘립니다. 마지막 요청까지 끝난 뒤 DB 에 쓸 것이 있으면 `await app.drain(); await 저장(); await app.shutdown();` 순서로 적으세요. `app.shutdown()` 바로 앞에 적으면 요청을 아직 받는 중에 실행됩니다. 이 순서에서는 요청과 확장의 일을 차례로 기다리므로 유예가 두 번 쓰일 수 있습니다.
 - **0.6 이하에서 만든 프로젝트**의 `src/index.ts` 에는 이 코드가 없습니다. 위 코드를 `app.start()` 앞에 넣고, `app.start()` 의 `.catch` 첫 줄에 `if (stoppingSince > 0) return;` 을 더하세요. 부팅 중에 신호를 받으면 `app.start()` 가 실패로 끝나기 때문입니다.
 - **개발 중에는**(`NODE_ENV=development`) 신호를 받는 즉시 끝납니다. 열린 연결을 기다리느라 재시작이 늦어지지 않게 하기 위해서입니다. 실행 중인 작업은 잘립니다.
 - 1초가 지나 Ctrl+C 를 다시 누르면 기다리지 않고 끝냅니다. Windows 에는 SIGTERM 이 없어, 다른 프로그램이 끝내면 기다리지 않습니다.

@@ -27,7 +27,45 @@ type _Age = Expect<Equal<CreateUser['age'], number | undefined>>;
 type _Color = Expect<CreateUser['color'] extends Color ? true : false>;
 type _ColorBack = Expect<Color extends CreateUser['color'] ? true : false>;
 const frozen = { role: { type: 'string', required: true, enum: ['a', 'b'] } } as const;
-type _Frozen = Expect<Equal<ValidatedData<typeof frozen>, { role: 'a' | 'b' }>>;
+type Frozen = ValidatedData<typeof frozen>;
+type _Frozen = Expect<Equal<Frozen['role'], 'a' | 'b'>>;
+// 스키마가 `as const` 여도 결과의 필드는 고칠 수 있다.
+type _FrozenMutable = Expect<Equal<Pick<Frozen, 'role'>, { role: 'a' | 'b' }>>;
+
+// 목록에 맞는 배열·객체 기본값은 타입을 넓히지 않고, `as const` 여도 결과는 고칠 수 있는 배열이다.
+const defaults = {
+    picks: { type: 'array', enum: ['a', 'b'], default: ['a'] },
+    items: { type: 'array', items: { type: 'string', enum: ['a', 'b'] }, default: ['a'] },
+    mode: {
+        type: 'object',
+        required: true,
+        properties: { m: { type: 'string', enum: ['x', 'y'], required: true } },
+        default: { m: 'x' },
+    },
+} satisfies Schema;
+type Defaults = ValidatedData<typeof defaults>;
+type _Picks = Expect<Equal<Defaults['picks'], ('a' | 'b')[]>>;
+type _Items = Expect<Equal<Defaults['items'], ('a' | 'b')[]>>;
+type _Mode = Expect<Equal<Defaults['mode'], { m: 'x' | 'y' }>>;
+const constDefaults = {
+    tags: { type: 'array', items: { type: 'string' }, default: [] },
+    names: { type: 'array', items: { type: 'string' }, default: ['x'] },
+    any: { type: 'array', default: [] },
+} as const;
+type ConstDefaults = ValidatedData<typeof constDefaults>;
+type _Tags = Expect<Equal<ConstDefaults['tags'], string[]>>;
+type _Names = Expect<Equal<ConstDefaults['names'], string[]>>;
+type _AnyItems = Expect<Equal<ConstDefaults['any'], any[]>>;
+
+function _generic<T extends Schema & { name: { type: 'string'; required: true } }>(
+    body: T,
+    key: keyof T,
+) {
+    new ExpressRouter().POST_VALIDATED({ body }, { 200: {} }, async (req) => {
+        void req.validatedData.body[key];
+        void req.validatedData.body.name;
+    });
+}
 
 function _requestTypes() {
     // 따로 적은 스키마를 그대로 넘긴다.
@@ -193,6 +231,9 @@ function _responseTypes(row: { id: bigint; count: number; at: Date | null }) {
 
 void response;
 void createUser;
+void defaults;
+void constDefaults;
+void _generic;
 void frozen;
 void loose;
 void shared;

@@ -454,7 +454,10 @@ async function checkShutdown(url, child) {
     else child.kill('SIGTERM');
     assert.equal(await response.text(), 'started,finished');
     assert.equal(await exited, 0);
-    assert.equal(fs.readFileSync(path.join(project, 'stopped.txt'), 'utf8'), 'requests ended: true');
+    assert.equal(
+        fs.readFileSync(path.join(project, 'stopped.txt'), 'utf8'),
+        'requests ended: true',
+    );
 }
 
 /** `kusto monitor` 가 하위 폴더에서도 프로젝트 `.env` 의 포트를 읽어 이 서버의 화면을 그리는지. */

@@ -118,6 +118,8 @@ describe('선택 필드의 빈 문자열과 null ("비우기" 값)', () => {
         // 하위 필드가 정해진 객체는 빈 문자열일 수 없다.
         expect(check({ type: 'object', properties: {} }, '')[0]).toBe(false);
         expect(check({ type: 'object', properties: {} }, null)).toEqual([true, null]);
+        expect(check({ type: 'array' }, '')).toEqual([true, '']);
+        expect(check({ type: 'array', items: { type: 'string' } }, '')[0]).toBe(false);
     });
 
     it.each<[string, Schema[string]]>([

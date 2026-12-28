@@ -26,10 +26,10 @@
         "format:check": "prettier --check ."
     },
     "engines": {
-        "node": ">=20.19"
+        "node": "^20.19 || ^22.12 || >=24"
     },
     "dependencies": {
-        "@expressjs-kusto/core": "^0.6.0",
+        "@expressjs-kusto/core": "^0.7.0",
         "@expressjs-kusto/react": "^0.12.0",
         "lucide-react": "^1.21.0",
         "react": "^19.2.7",

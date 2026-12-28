@@ -13,7 +13,7 @@ jobs:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
               with:
-                  node-version: '20'
+                  node-version: '22'
                   cache: 'npm'
             - name: Install dependencies
               run: npm ci
@@ -23,14 +23,22 @@ jobs:
               run: npm run format:check
 
     test-sqlite:
-        name: tests (sqlite default)
+        name: ${{ matrix.name }}
         runs-on: ubuntu-latest
         timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            # package.json 의 engines 가 받는 버전. main 의 보호 규칙이 첫 줄의 이름을 요구하므로 바꾸지 않는다.
+            matrix:
+                include:
+                    - { node: '22', name: tests (sqlite default) }
+                    - { node: '20.19', name: 'tests (sqlite, node 20.19)' }
+                    - { node: '24', name: 'tests (sqlite, node 24)' }
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
               with:
-                  node-version: '20'
+                  node-version: ${{ matrix.node }}
                   cache: 'npm'
             - name: Install dependencies
               run: npm ci
@@ -57,7 +65,7 @@ jobs:
               if: always()
               uses: actions/upload-artifact@v4
               with:
-                  name: coverage-sqlite
+                  name: coverage-sqlite-node-${{ matrix.node }}
                   path: coverage/
                   retention-days: 7
 
@@ -70,7 +78,7 @@ jobs:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
               with:
-                  node-version: '20'
+                  node-version: '22'
                   cache: 'npm'
             - name: Install dependencies
               run: npm ci
@@ -117,7 +125,7 @@ jobs:
             - uses: actions/checkout@v4
             - uses: actions/setup-node@v4
               with:
-                  node-version: '20'
+                  node-version: '22'
                   cache: 'npm'
             - name: Install dependencies
               run: npm ci

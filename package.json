@@ -38,7 +38,7 @@
     "author": "rkdmf0000@gmail.com",
     "license": "MIT",
     "engines": {
-        "node": ">=20.19"
+        "node": "^20.19 || ^22.12 || >=24"
     },
     "dependencies": {
         "commander": "^14.0.0",

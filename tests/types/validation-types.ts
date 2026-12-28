@@ -1,11 +1,39 @@
-import type { FieldSchema, ResponseBody, ResponseConfig } from '@core/index';
+import type { FieldSchema, ResponseBody, ResponseConfig, Schema, ValidatedData } from '@core/index';
 import { ExpressRouter } from '@lib/http/routing/expressRouter';
 
 type Equal<X, Y> =
     (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
 type Expect<T extends true> = T;
 
+declare const names: string[];
+declare const anything: any[];
+enum Color {
+    Red = 'red',
+    Blue = 'blue',
+}
+
+const createUser = {
+    name: { type: 'string', required: true },
+    role: { type: 'string', enum: ['admin', 'user'], default: 'user' },
+    color: { type: 'string', required: true, enum: Object.values(Color) },
+    age: { type: 'number' },
+} satisfies Schema;
+type CreateUser = ValidatedData<typeof createUser>;
+type _Role = Expect<Equal<CreateUser['role'], 'admin' | 'user'>>;
+type _Age = Expect<Equal<CreateUser['age'], number | undefined>>;
+// TypeScript 는 enum 전체와 그 멤버의 합집합을 서로 대입할 수 있어도 같은 타입으로 보지 않는다.
+type _Color = Expect<CreateUser['color'] extends Color ? true : false>;
+type _ColorBack = Expect<Color extends CreateUser['color'] ? true : false>;
+const frozen = { role: { type: 'string', required: true, enum: ['a', 'b'] } } as const;
+type _Frozen = Expect<Equal<ValidatedData<typeof frozen>, { role: 'a' | 'b' }>>;
+
 function _requestTypes() {
+    // 따로 적은 스키마를 그대로 넘긴다.
+    new ExpressRouter().POST_VALIDATED({ body: createUser }, { 200: {} }, async (req) => {
+        const _body = req.validatedData.body;
+        type _Body = Expect<Equal<typeof _body, ValidatedData<typeof createUser>>>;
+    });
+
     new ExpressRouter().POST_VALIDATED(
         {
             body: {
@@ -28,8 +56,25 @@ function _requestTypes() {
                     },
                 },
                 anything: { type: 'array', required: true },
-                // items 밖의 객체는 기존 코드가 깨지지 않게 any 로 둔다.
-                address: { type: 'object', properties: { zip: { type: 'string' } } },
+                address: {
+                    type: 'object',
+                    required: true,
+                    properties: {
+                        zip: { type: 'string', required: true },
+                        geo: { type: 'object', properties: { lat: { type: 'number' } } },
+                    },
+                },
+                meta: { type: 'object', required: true },
+                role: { type: 'string', required: true, enum: ['admin', 'user'] },
+                level: { type: 'number', enum: [1, 2] },
+                labels: { type: 'array', required: true, enum: ['a', 'b'] },
+                kinds: {
+                    type: 'array',
+                    required: true,
+                    items: { type: 'string', enum: ['x', 'y'] },
+                },
+                wide: { type: 'string', required: true, enum: names },
+                loose: { type: 'string', required: true, enum: anything },
             },
         },
         { 200: {} },
@@ -43,7 +88,26 @@ function _requestTypes() {
                 Equal<(typeof body.rows)[number]['note'], string | null | undefined>
             >;
             type _Any = Expect<Equal<typeof body.anything, any[]>>;
-            type _Address = Expect<Equal<typeof body.address, any>>;
+            type _Zip = Expect<Equal<typeof body.address.zip, string>>;
+            type _Lat = Expect<
+                Equal<
+                    typeof body.address.geo,
+                    { lat: number | null | undefined } | null | undefined
+                >
+            >;
+            // 하위 필드를 적지 않은 객체는 무엇이 들었는지 알 수 없다.
+            type _Meta = Expect<Equal<typeof body.meta, any>>;
+            type _Role = Expect<Equal<typeof body.role, 'admin' | 'user'>>;
+            type _Level = Expect<Equal<typeof body.level, 1 | 2 | undefined>>;
+            type _Labels = Expect<Equal<typeof body.labels, ('a' | 'b')[]>>;
+            type _Kinds = Expect<Equal<typeof body.kinds, ('x' | 'y')[]>>;
+            type _Wide = Expect<Equal<typeof body.wide, string>>;
+            type _Loose = Expect<Equal<typeof body.loose, string>>;
+            // @ts-expect-error 선언하지 않은 하위 필드
+            void body.address.missing;
+            // @ts-expect-error 목록에 없는 값
+            void (body.role === 'guest');
+            body.role = 'user';
             // @ts-expect-error 선언하지 않은 필드
             void body.rows[0]?.missing;
         },
@@ -58,6 +122,7 @@ const response = {
         tags: { type: 'array', items: { type: 'string' } },
         owner: { type: 'object', properties: { name: { type: 'string', required: true } } },
         page: { type: 'number', required: true, default: 1 },
+        state: { type: 'string', enum: ['open', 'closed'] },
     },
     204: {},
     404: { error: { type: 'string', required: true } },
@@ -90,6 +155,9 @@ function _responseTypes(row: { id: bigint; count: number; at: Date | null }) {
     // 타입을 넓게 적은 필드는 무엇인지 알 수 없으므로 막지 않는다.
     void ({ total: 1 } satisfies ResponseBody<typeof shared, 200>);
 
+    void ({ id: 'a', count: 1, state: 'open' } satisfies Ok);
+    // @ts-expect-error 목록에 없는 값
+    void ({ id: 'a', count: 1, state: 'gone' } satisfies Ok);
     // @ts-expect-error 선언하지 않은 필드
     void ({ id: 'a', count: 1, extra: 1 } satisfies Ok);
     // @ts-expect-error 선언하지 않은 하위 필드
@@ -107,6 +175,8 @@ function _responseTypes(row: { id: bigint; count: number; at: Date | null }) {
 }
 
 void response;
+void createUser;
+void frozen;
 void loose;
 void shared;
 void _requestTypes;

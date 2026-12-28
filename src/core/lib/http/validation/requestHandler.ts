@@ -75,38 +75,52 @@ export interface HandlerConfig {
 
 export interface ValidatedRequest<TConfig extends RequestConfig = RequestConfig> extends Request {
     validatedData: {
-        body: TConfig['body'] extends Schema ? InferValidatedData<TConfig['body']> : any;
-        query: TConfig['query'] extends Schema ? InferValidatedData<TConfig['query']> : any;
-        params: TConfig['params'] extends Schema ? InferValidatedData<TConfig['params']> : any;
+        body: TConfig['body'] extends Schema ? ValidatedData<TConfig['body']> : any;
+        query: TConfig['query'] extends Schema ? ValidatedData<TConfig['query']> : any;
+        params: TConfig['params'] extends Schema ? ValidatedData<TConfig['params']> : any;
     };
 }
 
-// Type to infer validated data structure from schema
-type InferValidatedData<T extends Schema> = {
-    [K in keyof T]: T[K] extends { required: true } | { default: unknown }
+/**
+ * 요청 스키마로 검증한 데이터의 타입. 핸들러 밖(서비스, 테스트)에서 쓸 때 스키마를
+ * `const createUser = { ... } satisfies Schema` 로 따로 적고 `ValidatedData<typeof createUser>` 로 꺼낸다.
+ */
+export type ValidatedData<T extends Schema> = {
+    -readonly [K in keyof T]: T[K] extends { required: true } | { default: unknown }
         ? ExtractFieldType<T[K]>
         : T[K] extends { required: false }
           ? ExtractFieldType<T[K]> | undefined
           : ExtractFieldType<T[K]> | undefined;
 };
 
+/** `enum` 에 적은 값 가운데 `Base` 인 것. 목록이 없거나 값을 알 수 없으면 `Base` 그대로. */
+type EnumOf<T extends FieldSchema, Base> = T extends { enum: readonly (infer E)[] }
+    ? 0 extends 1 & E
+        ? Base
+        : [Extract<E, Base>] extends [never]
+          ? Base
+          : Extract<E, Base>
+    : Base;
+
 // Helper type to extract field types based on FieldSchema
 export type ExtractFieldType<T extends FieldSchema> = T['type'] extends 'string'
-    ? string
+    ? EnumOf<T, string>
     : T['type'] extends 'number'
-      ? number
+      ? EnumOf<T, number>
       : T['type'] extends 'boolean'
-        ? boolean
+        ? EnumOf<T, boolean>
         : T['type'] extends 'array'
           ? T extends { items: infer I extends FieldSchema }
               ? ItemType<I>[]
-              : any[]
+              : ArrayElement<T>[]
           : T['type'] extends 'object'
-            ? any
+            ? T extends { properties: infer P extends Schema }
+                ? NestedFields<P>
+                : any
             : T['type'] extends 'email'
-              ? string
+              ? EnumOf<T, string>
               : T['type'] extends 'url' | 'uuid'
-                ? string
+                ? EnumOf<T, string>
                 : T['type'] extends 'file'
                   ? any
                   : T['type'] extends 'binary'
@@ -115,26 +129,21 @@ export type ExtractFieldType<T extends FieldSchema> = T['type'] extends 'string'
                       ? Buffer
                       : any;
 
-/**
- * 배열 원소와 그 안의 필드. 원소 밖의 `object` 는 기존 코드의 컴파일이 깨지지 않게 `any` 로 두지만,
- * `items` 는 새로 생긴 것이라 하위 필드와 `null` 까지 정확히 적는다.
- */
-type ItemType<T extends FieldSchema> = T extends { required: false }
-    ? NestedType<T> | null
-    : NestedType<T>;
+/** `items` 없이 `enum` 만 적은 배열은 원소마다 그 목록과 비교한다. */
+type ArrayElement<T extends FieldSchema> = T extends { enum: readonly (infer E)[] } ? E : any;
 
-type NestedType<T extends FieldSchema> = T extends {
-    type: 'object';
-    properties: infer P extends Schema;
-}
-    ? {
-          [K in keyof P]: P[K] extends { required: true }
-              ? NestedType<P[K]>
-              : P[K] extends { default: unknown }
-                ? NestedType<P[K]> | null
-                : NestedType<P[K]> | null | undefined;
-      }
+type ItemType<T extends FieldSchema> = T extends { required: false }
+    ? ExtractFieldType<T> | null
     : ExtractFieldType<T>;
+
+/** 객체의 하위 필드. 선택 필드는 `null` 도 통과하므로 타입에 적는다. */
+type NestedFields<P extends Schema> = {
+    -readonly [K in keyof P]: P[K] extends { required: true }
+        ? ExtractFieldType<P[K]>
+        : P[K] extends { default: unknown }
+          ? ExtractFieldType<P[K]> | null
+          : ExtractFieldType<P[K]> | null | undefined;
+};
 
 /** 검증 전에 문자열로 바뀌는 값: BigInt, Date, Decimal, 바이트. */
 type Stringable = string | bigint | Uint8Array | { toJSON(): string };
@@ -149,9 +158,9 @@ type PlainObject = object & {
 type ResponseValue<T extends FieldSchema> = ValidatorType extends T['type']
     ? any
     : T['type'] extends 'number'
-      ? number
+      ? EnumOf<T, number>
       : T['type'] extends 'boolean'
-        ? boolean
+        ? EnumOf<T, boolean>
         : T['type'] extends 'array'
           ? T extends { items: infer I extends FieldSchema }
               ? readonly (I extends { required: false }
@@ -162,7 +171,7 @@ type ResponseValue<T extends FieldSchema> = ValidatorType extends T['type']
             ? T extends { properties: infer P extends Schema }
                 ? ResponseFields<P>
                 : PlainObject
-            : Stringable;
+            : EnumOf<T, Stringable>;
 
 type AlwaysSent<F> = F extends { default: unknown }
     ? false

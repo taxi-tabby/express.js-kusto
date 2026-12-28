@@ -264,12 +264,31 @@ router
 | `number` · `boolean` | 문자열은 **전체가** 숫자(10진수) 또는 `true`/`false` 일 때만 변환해 `req.validatedData` 에 넣습니다. `'5abc'` · `'0x1F'` · 안전 범위를 넘는 정수는 422 입니다. |
 | `min` · `max` | 숫자는 값, 문자열·배열은 길이. `minLength` · `maxLength` 는 언제나 길이입니다. |
 | `pattern` | 변환 전 원래 문자열에 적용합니다. |
-| `enum` | 허용 값 목록. 배열 필드는 원소마다 검사합니다. |
+| `enum` | 허용 값 목록. 배열 필드는 원소마다 검사합니다. 문자열, 숫자, 불리언을 적습니다. |
 | `default` | 값이 없을 때만 채웁니다(`null` · `''` 는 보낸 값입니다). |
 | `properties` | `object` 의 하위 필드까지 검증합니다. 오류는 `address.zip` 처럼 점 경로로 나오고, 선언하지 않은 하위 필드는 버립니다. |
 | `items` | `array` 의 원소를 필드 하나처럼 검증합니다. `items` 가 없으면 원소는 보지 않습니다. 아래 "배열 원소" 를 보세요. |
 | `url` | http/https 만 받습니다. 다른 스킴은 `protocols: ['ftp']` 처럼 지정합니다. |
 | `sensitive` · `confidential` | 검증 오류에 값 대신 `[REDACTED]` 를 싣습니다. |
+
+**타입:** `req.validatedData` 의 타입은 스키마에서 나옵니다. `enum: ['admin', 'user']` 는 `'admin' | 'user'` 가 되고, `properties` 를 적은 객체는 하위 필드까지 타입이 붙습니다. `properties` 가 없는 객체는 `any` 입니다. 객체의 선택 필드는 `null` 도 통과하므로 `string | null | undefined` 입니다.
+
+서비스나 테스트에서 같은 타입을 쓰려면 스키마를 `satisfies Schema` 로 따로 적고 `ValidatedData` 로 꺼냅니다.
+
+```typescript
+import { ExpressRouter, type Schema, type ValidatedData } from '@core/index';
+
+const createUser = {
+    name: { type: 'string', required: true },
+    role: { type: 'string', enum: ['admin', 'user'], default: 'user' },
+} satisfies Schema;
+
+type CreateUser = ValidatedData<typeof createUser>; // { name: string; role: 'admin' | 'user' }
+
+router.POST_VALIDATED({ body: createUser }, response, async (req) => save(req.validatedData.body));
+```
+
+`const createUser: Schema = {...}` 로 적으면 필드의 종류를 알 수 없어 모두 `any` 가 됩니다.
 
 **배열 원소(`items`):**
 

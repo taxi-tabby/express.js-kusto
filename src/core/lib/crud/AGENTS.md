@@ -57,7 +57,7 @@ crud/
 - `unchosenRelations()` lists opened paths whose fields nobody chose (boot error; with `allowedIncludes: 'all'` it walks every model the schema connects, hidden or too deep ones included, since visibility differs per path), `unreachableIncludes()` the listed paths that a `pick`/`omit` or a wrong name keeps out of responses (boot warning).
 - `rootSerializer`/`includeSerializers` are the options without `'all'`, which filters nothing: use these, never `options.serialize`. An `'all'` entry does not bring back what another entry for the same model hides.
 - Every `serializeIncludes` entry for the same model applies, plus the root serializer when the path returns to the root model, then the exact entry. An exact `pick` stands alone.
-- Without a schema, only relation paths with their own entry are open, and `select` is refused because a name may be a relation, unless `serializeIncludes` is `'all'`.
+- Without a schema, only relation paths with their own entry are open, and `select` is refused because a name may be a relation, unless `serializeIncludes` is `'all'`. Any `'all'` for relations counts only while no serializer hides anything (`trustsAll`): a path may lead back to a model another entry protects, and without a schema nobody can tell.
 - A relation that only a before hook adds is unknown at boot. With `includeMerge` it is returned unfiltered unless a serializer covers its model or the root `pick` drops it.
 - Function serializers are opaque: filter/sort then requires `allowedFilters`/`allowedSorts`.
 

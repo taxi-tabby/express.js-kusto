@@ -318,7 +318,7 @@ filter[or][0][title_eq]=A&filter[or][1][title_eq]=B
 
 ## 6. 스키마를 읽지 못할 때
 
-필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. 이름이 필드인지 관계인지 알 수 없으므로 `allowedIncludes` 와 `serializeIncludes` 가 둘 다 `'all'` 이 아니면 `select` 도 거부합니다. `serializeIncludes` 가 `'all'` 이 아니면 거기에 적힌 관계 경로만 열립니다. 두 경로가 같은 모델인지도 알 수 없으므로, `allowedIncludes` 와 `defaultIncludes` 의 경로가 `serializeIncludes` 에 모두 적혀 있지 않으면 부팅이 실패합니다.
+필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. 이름이 필드인지 관계인지 알 수 없으므로 `allowedIncludes` 와 `serializeIncludes` 가 둘 다 `'all'` 이 아니면 `select` 도 거부합니다. `serializeIncludes` 가 `'all'` 이 아니면 거기에 적힌 관계 경로만 열립니다. `serialize` 나 다른 항목이 필드를 감추고 있으면 관계에 적은 `'all'` 도 인정하지 않습니다. 관계를 돌아 같은 모델로 왔을 때 감춘 필드가 나갈 수 있기 때문입니다. 두 경로가 같은 모델인지도 알 수 없으므로, `allowedIncludes` 와 `defaultIncludes` 의 경로가 `serializeIncludes` 에 모두 적혀 있지 않으면 부팅이 실패합니다.
 
 ## 7. 에러 처리
 

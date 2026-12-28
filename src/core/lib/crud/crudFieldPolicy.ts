@@ -145,11 +145,32 @@ export class CrudFieldPolicy {
 
     /**
      * 스키마 없이는 관계가 어느 모델로 가는지 몰라, 적히지 않은 경로에서 무엇이 새는지 알 수 없다.
-     * `serializeIncludes` 가 `'all'` 이 아니면 항목이 적힌 경로만 연다.
+     * 감추는 것 없이 전부 연 라우터가 아니면 항목이 적힌 경로만 연다.
      */
     private isUnguarded(path: string): boolean {
-        if (this.hasSchema || this.options.serializeIncludes === ALLOW_ALL) return false;
-        return withPrefixes(path).some((prefix) => !this.chosenPaths.has(prefix));
+        if (this.hasSchema || this.opensEveryRelation) return false;
+        return withPrefixes(path).some((prefix) => !this.isChosenPath(prefix));
+    }
+
+    /**
+     * `'all'` 을 그대로 믿어도 되는가. 다른 항목이 감춘 필드는 같은 모델인 경로에서도 감춰야 하는데,
+     * 스키마가 없으면 같은 모델인지 알 수 없다. 감추는 항목이 하나라도 있으면 `'all'` 로는 열지 않는다.
+     */
+    private get trustsAll(): boolean {
+        if (this.hasSchema) return true;
+        return !this.rootSerializer && Object.keys(this.includeSerializers).length === 0;
+    }
+
+    private get opensEveryRelation(): boolean {
+        return this.options.serializeIncludes === ALLOW_ALL && this.trustsAll;
+    }
+
+    /** 이 경로 자체에 내보낼 필드를 골랐는가 */
+    private isChosenPath(path: string): boolean {
+        if (!this.chosenPaths.has(path)) return false;
+        return (
+            this.trustsAll || Object.prototype.hasOwnProperty.call(this.includeSerializers, path)
+        );
     }
 
     /**
@@ -158,13 +179,13 @@ export class CrudFieldPolicy {
      * 스키마 없이 전부(`'all'`) 연 라우터는 경로를 셀 수 없지만, 고르지 않은 경로는 요청할 때 닫힌다.
      */
     unchosenRelations(): string[] {
-        if (this.options.serializeIncludes === ALLOW_ALL) return [];
+        if (this.opensEveryRelation) return [];
         const chosenModels = [
             this.modelAt(''),
             ...[...this.chosenPaths].map((p) => this.modelAt(p)),
         ];
         const isChosen = (path: string): boolean => {
-            if (this.chosenPaths.has(path)) return true;
+            if (this.isChosenPath(path)) return true;
             const model = this.modelAt(path);
             return (
                 model !== undefined &&
@@ -315,8 +336,7 @@ export class CrudFieldPolicy {
                 { parameter: 'select' },
             );
         // 스키마 없이는 이름이 관계인지 알 수 없다. 관계와 그 필드를 전부 연 것이 아니면 우회로를 열지 않는다.
-        const choosesAll = this.options.serializeIncludes === ALLOW_ALL;
-        if (!this.hasSchema && (limited !== undefined || !choosesAll)) {
+        if (!this.hasSchema && (limited !== undefined || !this.opensEveryRelation)) {
             throw reject(select.join(','));
         }
         this.checkIncludes(this.selectedRelations(select));

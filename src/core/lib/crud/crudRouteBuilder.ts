@@ -32,6 +32,8 @@ import {
     ATTRIBUTE_ACTIONS,
     CRUD_ACTIONS_WITH_RECOVER,
     DEFAULT_MAX_PAGE_SIZE,
+    ROW_ACTIONS,
+    isFieldChoice,
 } from '@lib/crud/crudConstants';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import {
@@ -111,6 +113,8 @@ export class CrudRouteBuilder {
         const target = `${databaseName}.${modelName}`;
         const actions = this.getEnabledActions(target, options);
         this.assertAttributesChosen(target, actions, options);
+        const rowActions = this.getRowActions(actions, options);
+        this.assertFieldsChosen(target, rowActions, options);
         // Schema API 등록. 켜졌는지는 레지스트리가 판단한다. 경로는 build() 뒤에 정해지므로 함수로 준다.
         this.ctx.schemaRegistry.registerSchema(
             databaseName,
@@ -131,6 +135,7 @@ export class CrudRouteBuilder {
             );
         }
         const enabled = (action: string) => actions.includes(action);
+        if (rowActions.length > 0) this.checkRelations(target, rt);
 
         if (enabled('index')) this.setupIndexRoute(rt);
         if (enabled('show')) this.setupShowRoute(rt);
@@ -174,6 +179,43 @@ export class CrudRouteBuilder {
                 `속성과 관계를 적어야 합니다. { allowedAttributes: ['title', 'author'] } 처럼 적으세요. ` +
                 `전부 받으려면 { allowedAttributes: '${ALLOW_ALL}' } 입니다.`,
         );
+    }
+
+    /** 켜진 액션 가운데 행을 돌려주는 것. 복구 라우트는 soft delete 가 켜져 있을 때만 생긴다. */
+    private getRowActions(actions: string[], options?: CrudOptions): string[] {
+        return ROW_ACTIONS.filter(
+            (action) =>
+                actions.includes(action) && (action !== 'recover' || options?.softDelete?.enabled),
+        );
+    }
+
+    /** 행을 돌려주면서 내보낼 필드를 적지 않으면 `passwordHash` 같은 필드까지 나가므로 부팅을 막는다. */
+    private assertFieldsChosen(target: string, rows: string[], options?: CrudOptions): void {
+        if (rows.length === 0 || isFieldChoice(options?.serialize)) return;
+        throw new Error(
+            `[kusto] CRUD ${target}: ${rows.join(', ')} 을(를) 열려면 응답에 내보낼 필드를 적어야 합니다. ` +
+                `{ serialize: { pick: ['title'] } } 처럼 적으세요. ` +
+                `나중에 더할 필드까지 전부 내보내려면 { serialize: '${ALLOW_ALL}' } 입니다.`,
+        );
+    }
+
+    /** 열린 관계마다 내보낼 필드를 골랐는지 본다. 가려져서 나가지 않는 관계는 알려만 준다. */
+    private checkRelations(target: string, rt: CrudRuntime): void {
+        const unchosen = rt.policy.unchosenRelations();
+        if (unchosen.length > 0) {
+            const paths = unchosen.map((path) => `'${path}'`).join(', ');
+            throw new Error(
+                `[kusto] CRUD ${target}: 연 관계 ${paths} 에서 내보낼 필드를 적어야 합니다. ` +
+                    `{ serializeIncludes: { '${unchosen[0]}': { pick: ['name'] } } } 처럼 적으세요. ` +
+                    `연 관계의 필드를 전부 내보내려면 { serializeIncludes: '${ALLOW_ALL}' } 입니다.`,
+            );
+        }
+        const unreachable = rt.policy.unreachableIncludes();
+        if (unreachable.length > 0) {
+            log.Warn(
+                `CRUD ${target}: relations ${unreachable.join(', ')} are listed in allowedIncludes or defaultIncludes but never returned; add them to the parent's pick or fix the name`,
+            );
+        }
     }
 
     /** 본문 없는 쓰기의 응답. 저장 뒤의 일이 실패했으면 알릴 본문이 필요하므로 204 대신 200 이다. */

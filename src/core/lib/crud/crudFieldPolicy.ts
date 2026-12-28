@@ -1,15 +1,21 @@
 import type { ResponseSerializer } from '@lib/http/serialization/serializer';
 import { ERROR_CODES } from '@lib/http/errors/errorCodes';
 import { CrudClientError } from '@lib/crud/crudClientError';
-import { ALLOW_ALL, type AllowList } from '@lib/crud/crudConstants';
+import {
+    ALLOW_ALL,
+    isFieldChoice,
+    type AllowList,
+    type FieldChoice,
+} from '@lib/crud/crudConstants';
 import { CrudQueryParser, type CrudQueryParams } from '@lib/crud/crudHelpers';
 import type { CrudModelGraph } from '@lib/crud/crudModelGraph';
 import type { FieldTypeInfo } from '@lib/data/database/fieldTypeMap';
 
 /** 정책을 정하는 CRUD 옵션 (전체 옵션 타입은 `ExpressRouter.CRUD`) */
 export interface CrudFieldPolicyOptions {
-    serialize?: ResponseSerializer<any>;
-    serializeIncludes?: Record<string, ResponseSerializer<any>>;
+    serialize?: FieldChoice;
+    /** `'all'` 은 열린 관계 모두를 거르지 않고 내보낸다. */
+    serializeIncludes?: Record<string, FieldChoice> | typeof ALLOW_ALL;
     /** 적은 관계만 연다. 적지 않으면 `defaultIncludes` 만 열린다. */
     allowedIncludes?: AllowList;
     defaultIncludes?: string[];
@@ -22,6 +28,12 @@ export interface CrudFieldPolicyOptions {
 }
 
 type Condition = 'filter' | 'sort';
+
+/** `a.b.c` → `a`, `a.b`, `a.b.c` */
+function withPrefixes(path: string): string[] {
+    const segments = path.split('.');
+    return segments.map((_name, index) => segments.slice(0, index + 1).join('.'));
+}
 
 /** 어떤 위치에 적용할 serializer 하나 */
 export interface AppliedSerializer {
@@ -39,12 +51,36 @@ export interface AppliedSerializer {
  * 적었다면 그 목록만으로 판단한다.
  */
 export class CrudFieldPolicy {
+    /** 루트를 거르는 serializer. `'all'` 이면 거르지 않으므로 없다. */
+    readonly rootSerializer: ResponseSerializer<any> | undefined;
+    /** 관계 경로별 serializer. `'all'` 인 경로는 거르지 않으므로 없다. */
+    readonly includeSerializers: Record<string, ResponseSerializer<any>>;
+    /** 서버가 필드를 고른 관계 경로 (`'all'` 포함) */
+    private readonly chosenPaths: ReadonlySet<string>;
+    /** 적었지만 `{}` 나 오타라 아무것도 고르지 않은 경로 */
+    private readonly invalidPaths: readonly string[];
+
     constructor(
         readonly graph: CrudModelGraph,
         readonly modelName: string,
         readonly primaryKey: string,
         private readonly options: CrudFieldPolicyOptions,
-    ) {}
+    ) {
+        const { serialize, serializeIncludes } = options;
+        this.rootSerializer = serialize === ALLOW_ALL ? undefined : serialize;
+        const entries =
+            typeof serializeIncludes === 'object' ? Object.entries(serializeIncludes) : [];
+        this.chosenPaths = new Set(
+            entries.filter(([, choice]) => isFieldChoice(choice)).map(([path]) => path),
+        );
+        this.invalidPaths = entries.map(([path]) => path).filter((p) => !this.chosenPaths.has(p));
+        this.includeSerializers = Object.fromEntries(
+            entries.filter(
+                (entry): entry is [string, ResponseSerializer<any>] =>
+                    entry[1] !== ALLOW_ALL && isFieldChoice(entry[1]),
+            ),
+        );
+    }
 
     /** 스키마를 읽었는가. 못 읽었으면 존재 여부를 확인할 수 없다. */
     get hasSchema(): boolean {
@@ -74,20 +110,20 @@ export class CrudFieldPolicy {
      * 그 위치의 리소스를 거르는 serializer 들.
      * 같은 모델에 걸린 모든 항목을 쓰고(한 경로에서 감춘 필드가 다른 경로로 새지 않게),
      * 정확한 경로의 항목은 마지막에 더한다. 그 항목이 `pick` 이면 보일 필드를 남김없이 적은
-     * 것이므로 그것만 쓴다.
+     * 것이므로 그것만 쓴다. `'all'` 은 아무것도 거르지 않을 뿐, 다른 항목이 감춘 것을 되살리지 않는다.
      */
     serializersFor(path: string): AppliedSerializer[] {
-        const { serialize, serializeIncludes = {} } = this.options;
-        const root = serialize ? [{ serializer: serialize, takesList: false }] : [];
+        const { rootSerializer, includeSerializers } = this;
+        const root = rootSerializer ? [{ serializer: rootSerializer, takesList: false }] : [];
         if (path === '') return root;
-        const exact = Object.prototype.hasOwnProperty.call(serializeIncludes, path)
-            ? serializeIncludes[path]
+        const exact = Object.prototype.hasOwnProperty.call(includeSerializers, path)
+            ? includeSerializers[path]
             : undefined;
         const own = exact ? [{ serializer: exact, takesList: this.isListRelation(path) }] : [];
         if (exact && typeof exact !== 'function' && 'pick' in exact) return own;
         const target = this.modelAt(path);
         if (!target) return own;
-        const sameModel = Object.entries(serializeIncludes)
+        const sameModel = Object.entries(includeSerializers)
             .filter(([key]) => {
                 const other = key === path ? undefined : this.modelAt(key);
                 return other !== undefined && this.graph.sameModel(other, target);
@@ -109,16 +145,65 @@ export class CrudFieldPolicy {
 
     /**
      * 스키마 없이는 관계가 어느 모델로 가는지 몰라, 적히지 않은 경로에서 무엇이 새는지 알 수 없다.
-     * serializer 를 쓰는 라우터라면 항목이 적힌 경로만 연다.
+     * `serializeIncludes` 가 `'all'` 이 아니면 항목이 적힌 경로만 연다.
      */
     private isUnguarded(path: string): boolean {
-        const { serialize, serializeIncludes } = this.options;
-        if (this.hasSchema || (!serialize && !serializeIncludes)) return false;
-        const segments = path.split('.');
-        return segments.some((_name, index) => {
-            const prefix = segments.slice(0, index + 1).join('.');
-            return !Object.prototype.hasOwnProperty.call(serializeIncludes ?? {}, prefix);
-        });
+        if (this.hasSchema || this.options.serializeIncludes === ALLOW_ALL) return false;
+        return withPrefixes(path).some((prefix) => !this.chosenPaths.has(prefix));
+    }
+
+    /**
+     * 열렸는데 내보낼 필드를 고르지 않은 관계 경로. 하나라도 있으면 부팅을 막는다.
+     * 같은 모델을 다른 경로에서 골랐거나 루트로 돌아오면 이미 고른 것이다.
+     * 스키마 없이 전부(`'all'`) 연 라우터는 경로를 셀 수 없지만, 고르지 않은 경로는 요청할 때 닫힌다.
+     */
+    unchosenRelations(): string[] {
+        if (this.options.serializeIncludes === ALLOW_ALL) return [];
+        const chosenModels = [
+            this.modelAt(''),
+            ...[...this.chosenPaths].map((p) => this.modelAt(p)),
+        ];
+        const isChosen = (path: string): boolean => {
+            if (this.chosenPaths.has(path)) return true;
+            const model = this.modelAt(path);
+            return (
+                model !== undefined &&
+                chosenModels.some((chosen) => chosen && this.graph.sameModel(chosen, model))
+            );
+        };
+        const unchosen = this.openPaths().filter((path) => !isChosen(path));
+        return [...new Set([...this.invalidPaths, ...unchosen])];
+    }
+
+    /** 서버가 열겠다고 적었지만 이름이 틀렸거나 `pick`/`omit` 에 가려 나가지 않는 관계 경로 */
+    unreachableIncludes(): string[] {
+        if (!this.hasSchema) return [];
+        return (this.openIncludes ?? []).filter((path) =>
+            withPrefixes(path).some((prefix) => !this.isRelationExposed(prefix)),
+        );
+    }
+
+    /** 열린 관계 경로와 그 앞부분. 전부 열었으면 닿을 수 있는 모델마다 가장 짧은 경로 하나. */
+    private openPaths(): string[] {
+        const open = this.openIncludes;
+        if (open) {
+            const paths = new Set(open.flatMap(withPrefixes));
+            // 없는 관계는 나갈 것도 없다. 스키마가 없으면 구별할 수 없으므로 남긴다.
+            return [...paths].filter((path) => !this.hasSchema || this.modelAt(path));
+        }
+        const paths: string[] = [];
+        const seen = new Set<string>();
+        const queue = [''];
+        for (const parent of queue) {
+            for (const [name, field] of this.graph.fields(this.modelAt(parent) ?? '') ?? []) {
+                if (field.kind !== 'object' || seen.has(field.type)) continue;
+                seen.add(field.type);
+                const path = parent ? `${parent}.${name}` : name;
+                paths.push(path);
+                queue.push(path);
+            }
+        }
+        return paths;
     }
 
     /** 이 경로들 가운데 함수형 serializer 가 걸린 곳이 있는가. 함수에는 온전한 행을 줘야 한다. */
@@ -229,8 +314,11 @@ export class CrudFieldPolicy {
                 ERROR_CODES.INVALID_QUERY_PARAMS,
                 { parameter: 'select' },
             );
-        // 스키마 없이는 이름이 관계인지 알 수 없다. 관계를 전부 연 것이 아니면 우회로를 열지 않는다.
-        if (!this.hasSchema && limited !== undefined) throw reject(select.join(','));
+        // 스키마 없이는 이름이 관계인지 알 수 없다. 관계와 그 필드를 전부 연 것이 아니면 우회로를 열지 않는다.
+        const choosesAll = this.options.serializeIncludes === ALLOW_ALL;
+        if (!this.hasSchema && (limited !== undefined || !choosesAll)) {
+            throw reject(select.join(','));
+        }
         this.checkIncludes(this.selectedRelations(select));
         for (const path of select) {
             const segments = path.split('.');

@@ -24,7 +24,7 @@ crud/
 
 ## Rules this tier must keep
 
-- **Nothing opens unasked.** `CRUD()` without `only` or `except` throws at boot (`getEnabledActions`) and fails type checking (`CrudActionChoice`). So does opening `create`/`update` without `allowedAttributes` (`assertAttributesChosen`; with `except` only the boot check sees it). Relations are closed unless `allowedIncludes` or `defaultIncludes` names them, and `include_deleted` unless `allowIncludeDeleted` allows it. `'all'` (`ALLOW_ALL`) is the only way to open everything: compare with it before calling `.includes()`, which also exists on strings.
+- **Nothing opens unasked.** `CRUD()` without `only` or `except` throws at boot (`getEnabledActions`) and fails type checking (`CrudActionChoice`). So does opening `create`/`update` without `allowedAttributes` (`assertAttributesChosen`; with `except` only the boot check sees it), and an action that returns rows (`ROW_ACTIONS`) without a valid `serialize` (`assertFieldsChosen`). Every relation opened by `allowedIncludes`/`defaultIncludes`, prefixes included, needs its fields chosen in `serializeIncludes` (`checkRelations` at boot; one entry per model is enough and the root model is covered by `serialize`). Relations are closed unless `allowedIncludes` or `defaultIncludes` names them, and `include_deleted` unless `allowIncludeDeleted` allows it. `'all'` (`ALLOW_ALL`) is the only way to open everything: compare with it before calling `.includes()`, which also exists on strings.
 - **A committed write is a success.** Nothing after the commit may turn the answer into an error: after hooks go through `finishWrite` and building the response through `savedDocument`, both of which log a failure instead of throwing. The answer then keeps its status and carries only the identifier (or, for writes that normally answer 204, becomes 200 with `meta` only: `sendEmpty`), since the hook or serializer that failed may have been the one to hide fields.
 - **One rule, every entrance.** Relation reads are `show`; relationship writes are `update`; `/atomic` runs each operation as its own action. All go through `CrudRuntime` and `crudWrites`, so never call the model directly from a new route.
 - **Relations are not a side door.** Soft-deleted rows disappear from list relations and `scope` applies wherever a path returns to the root model (`guarded` puts `relationGuard` in Prisma `where` after the before hook, since a hook may replace `include`; `hideOutOfScope` for to-one).
@@ -54,8 +54,11 @@ crud/
 
 ### crudFieldPolicy.ts
 - `class CrudFieldPolicy` — `enforce(params)`, `serializersFor(path)`, `isRelationExposed(path)`, `modelAt(path)`, `selectedRelations(select)`, `hasSchema`, `isKeyedRoot(model)`, `identityFields(model)`.
+- `unchosenRelations()` lists opened paths whose fields nobody chose (boot error; with `allowedIncludes: 'all'` it walks every model the schema connects, hidden or too deep ones included, since visibility differs per path), `unreachableIncludes()` the listed paths that a `pick`/`omit` or a wrong name keeps out of responses (boot warning).
+- `rootSerializer`/`includeSerializers` are the options without `'all'`, which filters nothing: use these, never `options.serialize`. An `'all'` entry does not bring back what another entry for the same model hides.
 - Every `serializeIncludes` entry for the same model applies, plus the root serializer when the path returns to the root model, then the exact entry. An exact `pick` stands alone.
-- Without a schema, a router that uses serializers opens only relation paths that have their own entry.
+- Without a schema, only relation paths with their own entry are open, and `select` is refused because a name may be a relation, unless `serializeIncludes` is `'all'`.
+- A relation that only a before hook adds is unknown at boot. With `includeMerge` it is returned unfiltered unless a serializer covers its model or the root `pick` drops it.
 - Function serializers are opaque: filter/sort then requires `allowedFilters`/`allowedSorts`.
 
 ### crudWrites.ts
@@ -98,7 +101,7 @@ crud/
 - `parseUuid`, `parseString`, `parseInt_` and `parseBigInt` (whole integers only; `parseBigInt` also rejects values outside 64 bits), `parseIdSmart` (guess), `isUuid`, `UUID_REGEX`, `getSmartPrimaryKeyParser(primaryKey, field?)` (by schema type; guesses only without one).
 
 ### crudConstants.ts, jsonApiConstants.ts
-- Leaf constants: default primary key, soft-delete field, page sizes, atomic limit, action list (`CrudAction`, `CrudActionChoice`, `ATTRIBUTE_ACTIONS`), `AllowList`/`ALLOW_ALL`; media types and JSON:API version.
+- Leaf constants: default primary key, soft-delete field, page sizes, atomic limit, action list (`CrudAction`, `CrudActionChoice`, `ATTRIBUTE_ACTIONS`, `ROW_ACTIONS`), `AllowList`/`ALLOW_ALL`, `FieldChoice`/`isFieldChoice` (a serializer or `'all'`; `{}` and typos are not a choice); media types and JSON:API version.
 
 ## Dependency direction
 

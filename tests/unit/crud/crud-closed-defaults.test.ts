@@ -52,7 +52,10 @@ import { log } from '@ext/winston';
 const JSON_API = 'application/vnd.api+json';
 const PAGE = 'page[number]=1&page[size]=10';
 
-function app(options: any) {
+/** 응답 필드를 보지 않는 테스트는 전부 내보낸다. 고르지 않은 경우는 `boot` 로 본다. */
+const app = (options: any) => boot({ serialize: 'all', serializeIncludes: 'all', ...options });
+
+function boot(options: any) {
     const server = express();
     server.set('query parser', 'extended');
     server.use(express.json({ type: ['application/json', JSON_API] }));
@@ -103,6 +106,136 @@ describe('CRUD 의 닫힌 기본값', () => {
             expect(await include({ allowedIncludes: 'all' }, 'comments')).toBe(200);
             expect(await include({ defaultIncludes: ['author'] }, 'author')).toBe(200);
             expect(await include({ defaultIncludes: ['author'] }, 'comments')).toBe(400);
+        });
+    });
+
+    describe('행을 돌려주는 액션을 열면 응답에 나갈 필드를 적어야 한다', () => {
+        const all = { serialize: 'all', allowedAttributes: 'all' };
+        const softDelete = { enabled: true, field: 'deletedAt' };
+
+        it.each([
+            ['only', { only: ['index', 'show'] }, /default\.Post: index, show .*serialize/],
+            [
+                'except',
+                { except: ['destroy'], allowedAttributes: 'all' },
+                /default\.Post: index, show, create, update 을.*serialize/,
+            ],
+            ['create', { only: ['create'], allowedAttributes: 'all' }, /create .*serialize/],
+            ['recover', { only: ['recover'], softDelete }, /recover .*serialize/],
+            ['빈 객체', { only: ['show'], serialize: {} }, /serialize/],
+            ['값이 없는 pick', { only: ['show'], serialize: { pick: undefined } }, /serialize/],
+            ['이름 하나', { only: ['show'], serialize: 'title' }, /serialize/],
+        ])('%s: 모델과 고칠 방법을 알리며 던진다', (_name, options, message) => {
+            expect(() => boot(options)).toThrow(message);
+        });
+
+        it.each([
+            { only: ['destroy'] },
+            // softDelete 가 없으면 복구 라우트가 없다.
+            { except: ['index', 'show', 'create', 'update'] },
+            { only: ['index'], serialize: 'all' },
+            { only: ['index'], serialize: { pick: [] } },
+            { only: ['index'], serialize: { omit: ['content'] } },
+        ])('%j 는 부팅된다', (options) => {
+            expect(() => boot(options)).not.toThrow();
+        });
+
+        it('열린 관계의 필드도 적어야 한다', () => {
+            const open = (options: object) => () => boot({ only: ['show'], ...all, ...options });
+            expect(open({ allowedIncludes: ['author'] })).toThrow(/author.*serializeIncludes/);
+            expect(open({ defaultIncludes: ['author'] })).toThrow(/author.*serializeIncludes/);
+            // 허용한 경로의 앞부분도 열린다.
+            expect(
+                open({
+                    allowedIncludes: ['comments.author'],
+                    serializeIncludes: { 'comments.author': 'all' },
+                }),
+            ).toThrow(/'comments'/);
+            expect(open({ allowedIncludes: 'all' })).toThrow(/serializeIncludes/);
+            expect(open({ allowedIncludes: 'all', serializeIncludes: { author: 'all' } })).toThrow(
+                /'comments'/,
+            );
+            expect(
+                open({ allowedIncludes: ['author'], serializeIncludes: { author: {} } }),
+            ).toThrow(/author.*serializeIncludes/);
+            expect(open({ allowedIncludes: ['author'], serializeIncludes: 'author' })).toThrow(
+                /serializeIncludes/,
+            );
+        });
+
+        it.each([
+            { allowedIncludes: ['author'], serializeIncludes: { author: { pick: ['name'] } } },
+            { allowedIncludes: 'all', serializeIncludes: 'all' },
+            // 같은 모델은 한 번만, 루트로 돌아오는 경로는 serialize 로 이미 정했다.
+            {
+                allowedIncludes: ['comments.author', 'author.posts'],
+                serializeIncludes: { comments: 'all', author: { pick: ['name'] } },
+            },
+        ])('%j 는 부팅된다', (options) => {
+            expect(() => boot({ only: ['show'], serialize: 'all', ...options })).not.toThrow();
+        });
+
+        it('본문을 돌려주지 않는 액션만 열면 관계의 필드를 묻지 않는다', () => {
+            expect(() => boot({ only: ['destroy'], allowedIncludes: ['author'] })).not.toThrow();
+        });
+
+        it('고르지 않은 필드는 응답에 없고, 필터와 정렬로도 알아낼 수 없다', async () => {
+            const server = boot({ only: ['index', 'show'], serialize: { pick: ['title'] } });
+            const res = await request(server).get('/posts/p1');
+            expect(res.body.data.attributes).toEqual({ title: 'Hello' });
+            for (const query of ['filter[authorId_start]=u', 'sort=authorId']) {
+                expect((await request(server).get(`/posts?${PAGE}&${query}`)).status).toBe(400);
+            }
+        });
+
+        it("'all' 이면 모든 필드가 나가고 필터와 정렬도 된다", async () => {
+            const server = boot({ only: ['index', 'show'], serialize: 'all' });
+            const res = await request(server).get('/posts/p1');
+            expect(res.body.data.attributes).toMatchObject({ title: 'Hello', authorId: 'u1' });
+            const url = `/posts?${PAGE}&filter[authorId_start]=u&sort=authorId`;
+            expect((await request(server).get(url)).status).toBe(200);
+        });
+
+        it("관계의 'all' 은 같은 모델의 다른 항목이 감춘 필드를 되살리지 않는다", async () => {
+            const filter = async (serializeIncludes: unknown) => {
+                const server = boot({
+                    only: ['index'],
+                    serialize: 'all',
+                    allowedIncludes: ['author', 'comments.author'],
+                    serializeIncludes,
+                });
+                const url = `/posts?${PAGE}&filter[author.email_start]=a`;
+                return (await request(server).get(url)).status;
+            };
+            expect(await filter('all')).toBe(200);
+            expect(await filter({ comments: 'all', author: 'all' })).toBe(200);
+            const hidden = { 'comments.author': { omit: ['email'] }, comments: 'all' };
+            expect(await filter({ ...hidden, author: 'all' })).toBe(400);
+        });
+
+        it('열었지만 pick 에 없어 나가지 않는 관계는 경고한다', () => {
+            const warn = jest.spyOn(log, 'Warn').mockImplementation(() => undefined as any);
+            const options = {
+                only: ['show'],
+                allowedIncludes: ['author'],
+                serializeIncludes: 'all',
+            };
+            boot({ ...options, serialize: { pick: ['title', 'author'] } });
+            // 0.7.0 이전 안내의 예제
+            boot({
+                only: ['index', 'show'],
+                allowedIncludes: ['author', 'comments.author'],
+                serialize: { pick: ['title', 'author', 'comments'] },
+                serializeIncludes: {
+                    author: { pick: ['name'] },
+                    comments: { pick: ['body', 'author'] },
+                },
+            });
+            expect(warn).not.toHaveBeenCalled();
+            boot({ ...options, serialize: { pick: ['title'] } });
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0]?.[0]).toContain('author');
+            warn.mockRestore();
         });
     });
 

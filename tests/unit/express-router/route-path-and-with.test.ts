@@ -299,6 +299,7 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
         router.WITH('mwA' as any).CRUD('default' as any, 'User' as any, {
             except: [],
             allowedAttributes: 'all',
+            serialize: 'all',
         });
         const app = express();
         app.use(express.json());
@@ -322,6 +323,7 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
             .CRUD('default' as any, 'User' as any, {
                 except: [],
                 allowedAttributes: 'all',
+                serialize: 'all',
             })
             .GET(ok, { path: '/x' });
         expect(() => router.build()).toThrow(/GET \/x/);
@@ -340,6 +342,7 @@ describe('WITH() + CRUD() (sqlite fixture)', () => {
         router.CRUD('default' as any, 'User' as any, {
             except: [],
             allowedAttributes: 'all',
+            serialize: 'all',
             primaryKey: 'email',
         });
         const app = express();

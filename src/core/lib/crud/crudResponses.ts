@@ -30,7 +30,8 @@ async function sanitize<D>(
     if (rt.policy.hasSchema) {
         return applyPolicySerializers(data, rt.policy, req, rt.primaryKey, includeMerge);
     }
-    return applyCrudSerializers(data, rt.options.serialize, rt.options.serializeIncludes, req, {
+    const { rootSerializer, includeSerializers } = rt.policy;
+    return applyCrudSerializers(data, rootSerializer, includeSerializers, req, {
         primaryKey: rt.primaryKey,
     });
 }

@@ -59,4 +59,4 @@ npm install @expressjs-kusto/core@latest
 
 ## 📖 문서 네비게이션
 
-**◀️ 이전**: [🧪 테스트](./21-testing.md)
+**◀️ 이전**: [🧪 테스트](./21-testing.md) | **다음 ▶️**: [⬆️ 0.7.0 마이그레이션](./23-migration-0.7.0.md)

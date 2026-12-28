@@ -127,7 +127,7 @@ These steps need a running PostgreSQL server. For another database, first change
     export default router.build();
     ```
 
-This adds `GET /users` and `GET /users/:id`. **Without `serialize`, every field of the model is public**, including a `passwordHash` you add later, so list the fields you want to show. Relations stay closed until you name them in `allowedIncludes`. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
+This adds `GET /users` and `GET /users/:id`. `serialize` is required: it names the fields clients can read, so a `passwordHash` you add later stays private. Relations stay closed until you name them in `allowedIncludes`, and you choose their fields in `serializeIncludes`. The list requires pagination, for example `GET /users?page[number]=1&page[size]=10`.
 
 You always choose which actions to open with `only` or `except`. If you open `create` or `update`, you also list the fields clients may set in `allowedAttributes`. CRUD endpoints have no authentication of their own: anyone can call `index` and `show` too. Read the [authentication guide](./docs/15-authentication.md) before you open data that is not public, or any of `create`, `update` and `destroy`.
 
@@ -173,7 +173,7 @@ If the project installs the framework from npm:
 npm install @expressjs-kusto/core@latest
 ```
 
-Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier. Version 0.5.0 no longer installs `cors`, `dotenv`, `ejs`, `winston` and some other packages for you, and views follow EJS 7: see the [0.5.0 migration guide](./docs/19-migration-fewer-dependencies.md). Version 0.6.0 checks array elements against `items` and adds fields to the 422 response: see the [0.6.0 migration guide](./docs/22-migration-0.6.0.md).
+Version 0.4.0 changes the defaults of `CRUD()`. Read the [0.4.0 migration guide](./docs/18-migration-0.4.0.md) before you upgrade from 0.3 or earlier. Version 0.5.0 no longer installs `cors`, `dotenv`, `ejs`, `winston` and some other packages for you, and views follow EJS 7: see the [0.5.0 migration guide](./docs/19-migration-fewer-dependencies.md). Version 0.6.0 checks array elements against `items` and adds fields to the 422 response: see the [0.6.0 migration guide](./docs/22-migration-0.6.0.md). Version 0.7.0 makes every `CRUD()` that returns rows name its public fields: see the [0.7.0 migration guide](./docs/23-migration-0.7.0.md).
 
 If the project has a `src/core` folder, [move it to the npm package](./docs/17-migration-npm-package.md):
 
@@ -203,7 +203,7 @@ The detailed documentation is in Korean. Start with the [index](./docs/00-docume
 | [Extensions](./docs/10-extension-system.md) | Published extensions and writing your own |
 | [Zip updates](./docs/07-update-system.md) | `kusto update` for projects with `src/core` |
 
-Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md), [0.5.0](./docs/19-migration-fewer-dependencies.md), [0.6.0](./docs/22-migration-0.6.0.md).
+Migration guides: [0.2.9](./docs/11-migration-0.2.9.md), [0.2.11](./docs/12-migration-0.2.11.md), [0.2.12](./docs/13-migration-0.2.12.md), [0.2.13](./docs/14-migration-0.2.13.md), [0.3.0](./docs/16-migration-core-register.md), [npm package](./docs/17-migration-npm-package.md), [0.4.0](./docs/18-migration-0.4.0.md), [0.5.0](./docs/19-migration-fewer-dependencies.md), [0.6.0](./docs/22-migration-0.6.0.md), [0.7.0](./docs/23-migration-0.7.0.md).
 
 ## Working on the framework
 

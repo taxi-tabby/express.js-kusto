@@ -1,6 +1,6 @@
 # CRUD 라우터 가이드
 
-`router.CRUD(db, model, options)` 한 줄로 JSON:API v1.1 REST 엔드포인트를 만드는 방법입니다. 0.3 이하에서 올리는 경우 [0.4.0 마이그레이션](./18-migration-0.4.0.md)을 먼저 보세요.
+`router.CRUD(db, model, options)` 한 줄로 JSON:API v1.1 REST 엔드포인트를 만드는 방법입니다. 0.6 이하에서 올리는 경우 [0.7.0 마이그레이션](./23-migration-0.7.0.md)을, 0.3 이하라면 [0.4.0 마이그레이션](./18-migration-0.4.0.md)도 먼저 보세요.
 
 ## 1. 기본 사용법
 
@@ -18,18 +18,18 @@ export default router.build();
 
 **여는 액션은 반드시 적습니다.** `only` 도 `except` 도 없으면 타입 검사와 부팅이 실패합니다. 한 줄로 인증 없는 삭제까지 열리지 않게 하기 위해서입니다. 읽기도 인증 없이 열리므로, 공개해도 되는 데이터가 아니거나 쓰기를 열 때는 [인증 가이드](./15-authentication.md)의 CRUD 보호를 함께 보세요.
 
-> ⚠️ **응답의 필드는 예외입니다. `serialize` 를 적지 않으면 이 모델의 필드가 모두 나갑니다.** `passwordHash` 같은 필드도 목록, 한 건 조회, 생성·수정의 응답에 실리고, 필터와 정렬에도 쓸 수 있습니다. 나중에 스키마에 더한 필드도 바로 공개됩니다. `serialize: { pick: [...] }` 으로 내보낼 필드를 적으세요. `omit` 은 나중에 더한 필드를 막지 못합니다.
-
-그 밖의 것은 **적지 않으면 열리지 않습니다.**
+**적지 않은 것은 열리지 않습니다.** 나중에 스키마에 `passwordHash` 를 더해도 `pick` 에 없으면 나가지 않습니다.
 
 | 열 것 | 적지 않으면 | 옵션 |
 |---|---|---|
 | 액션 | 부팅 실패 | `only` / `except` |
+| 응답에 내보낼 필드 | 부팅 실패 | `serialize` |
 | 생성·수정으로 받을 속성과 관계 | 부팅 실패 | `allowedAttributes` |
 | 다른 모델의 행 보기 | 관계가 없는 것처럼 동작 | `allowedIncludes` |
+| 연 관계에서 내보낼 필드 | 부팅 실패 | `serializeIncludes` |
 | 삭제된 행 보기 | 403 | `softDelete.allowIncludeDeleted` |
 
-이 문서의 나머지 예제는 설명하는 옵션만 보이려고 액션을 생략합니다.
+이 문서의 나머지 예제는 설명하는 옵션만 보이려고 액션과 `serialize` 를 생략합니다.
 
 ### 만들어지는 엔드포인트
 
@@ -104,7 +104,18 @@ router.CRUD('default', 'post', {
 });
 ```
 
-- `pick` 은 적은 것만, `omit` 은 적은 것을 뺀 나머지를 내보냅니다. 관계를 열었다면 관계 이름도 `pick` 에 적어야 나옵니다.
+행을 돌려주는 액션(`index`, `show`, `create`, `update`, `recover`)을 열면 `serialize` 를 **반드시 적어야** 하고, 없으면 부팅이 실패합니다. `only: ['destroy']` 는 행을 돌려주지 않으므로 적지 않아도 됩니다.
+
+| 값 | 내보내는 것 | 나중에 스키마에 더한 필드 |
+|---|---|---|
+| `{ pick: [...] }` | 적은 것만 | 나가지 않음 |
+| `{ omit: [...] }` | 적은 것을 뺀 나머지 | **나감** |
+| `(row, req) => ...` | 함수가 돌려준 것 | 함수에 달림 |
+| `'all'` | 전부 | **나감** |
+
+- 관계를 열었다면 관계 이름도 `pick` 에 적어야 나옵니다. 빠뜨리면 부팅할 때 경고합니다.
+- 연 관계도 **모델마다** 내보낼 필드를 골라야 부팅됩니다. `comments.author` 를 열면 그 앞부분인 `comments` 도 열리므로 둘 다 고릅니다. 같은 모델을 다른 경로에서 이미 골랐거나 루트 모델로 돌아오는 경로는 다시 적지 않아도 됩니다.
+- 관계의 필드를 전부 내보내려면 `{ author: 'all' }`, 모든 관계에 그렇게 하려면 `serializeIncludes: 'all'` 입니다. `{ author: 'all' }` 은 같은 모델의 다른 항목이 감춘 필드를 되살리지 않습니다.
 - `serializeIncludes` 의 키는 `?include=` 경로입니다. 같은 모델에 다른 경로(`comments.author`)로 닿아도 적용되고, 관계를 돌아 루트 모델로 오면 `serialize` 가 적용됩니다. 여러 항목이 겹치면 모두 적용됩니다. 다만 정확한 경로의 항목이 `pick` 이면 그것만 씁니다.
 - 감춘 필드는 필터와 정렬에도 쓸 수 없습니다. 결과 개수나 순서로 값을 알아낼 수 있기 때문입니다. 없는 필드와 같은 문장으로 거부합니다.
 - serializer 가 **함수**면 무엇을 감추는지 알 수 없으므로 `allowedFilters`/`allowedSorts` 를 적어야 필터·정렬을 쓸 수 있습니다.
@@ -132,7 +143,7 @@ router.CRUD('default', 'post', {
 });
 ```
 
-**`allowedIncludes` 를 적지 않으면 관계를 볼 수 없습니다**(`defaultIncludes` 에 적은 것은 이미 응답에 실리므로 열려 있습니다). 관계를 열면 그 모델의 필드가 모두 나갑니다. `author` 를 열면서 `passwordHash` 를 감추려면 `serializeIncludes: { author: { pick: ['name'] } }` 를 함께 적으세요. 모든 관계를 깊이 제한 없이 열려면 `allowedIncludes: 'all'` 입니다.
+**`allowedIncludes` 를 적지 않으면 관계를 볼 수 없습니다**(`defaultIncludes` 에 적은 것은 이미 응답에 실리므로 열려 있습니다). 관계를 열면 `serializeIncludes: { author: { pick: ['name'] } }` 처럼 그 모델에서 내보낼 필드도 적습니다. 모든 관계를 깊이 제한 없이 열려면 `allowedIncludes: 'all'` 입니다. 이때는 스키마에서 관계로 이어지는 모델마다(`pick` 으로 감추거나 `maxIncludeDepth` 보다 깊은 것도) 필드를 고르거나 `serializeIncludes: 'all'` 로 적습니다. 일부만 필요하면 이름을 적는 쪽이 짧습니다.
 
 위반은 400 `INCLUDE_LIMIT_EXCEEDED` / `INCLUDE_DEPTH_EXCEEDED` / `INCLUDE_NOT_ALLOWED` 입니다. 이 정책은 `select`, 관계 필터·정렬에도 적용되고, 관계 조회 라우트는 열지 않은 관계에 404 로 답합니다.
 
@@ -208,6 +219,8 @@ router.CRUD('default', 'user', {
 | `beforeCreate` / `beforeUpdate` | 저장할 data | 그 값으로 저장 |
 | `afterCreate` / `afterUpdate` / `afterRecover` | 저장된 행 | 그 값으로 응답 |
 | `beforeDestroy` / `afterDestroy` / `beforeRecover` | id | (무시) |
+
+`beforeIndex`/`beforeShow` 에서 `allowedIncludes` 에 없는 관계를 `include` 로 더하면 부팅 검사가 알 수 없습니다. `includeMerge` 를 쓴다면 그 관계의 필드가 모두 나갈 수 있으니 `serializeIncludes` 에도 적으세요.
 
 아무것도 돌려주지 않으면 원래 값(훅이 직접 고쳤다면 고친 값)을 씁니다. `before` 훅에서 `HttpRejection` 을 던지면 그 상태와 코드로 답하고 저장하지 않습니다. `/atomic` 에서는 모든 `before` 훅이 저장 전에, `after` 훅은 커밋된 뒤에 돕니다. 범위 밖이거나 이미 삭제된 행에 대해서는 `before` 훅을 부르지 않습니다.
 
@@ -305,7 +318,7 @@ filter[or][0][title_eq]=A&filter[or][1][title_eq]=B
 
 ## 6. 스키마를 읽지 못할 때
 
-필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. 이름이 필드인지 관계인지 알 수 없으므로 `allowedIncludes: 'all'` 이 아니면 `select` 도 거부합니다. serializer 를 쓰는 라우터에서는 `serializeIncludes` 에 적힌 관계 경로만 열립니다.
+필드 규칙은 실행 시 `src/app/db/<name>/schema.prisma` 를 읽어 정합니다(빌드 결과물에도 복사됩니다). 읽지 못하면 부팅 로그에 경고가 남고, 필드 존재 검사 없이 `serialize` 와 허용 목록으로만 판단합니다. 이름이 필드인지 관계인지 알 수 없으므로 `allowedIncludes` 와 `serializeIncludes` 가 둘 다 `'all'` 이 아니면 `select` 도 거부합니다. `serializeIncludes` 가 `'all'` 이 아니면 거기에 적힌 관계 경로만 열립니다. 두 경로가 같은 모델인지도 알 수 없으므로, `allowedIncludes` 와 `defaultIncludes` 의 경로가 `serializeIncludes` 에 모두 적혀 있지 않으면 부팅이 실패합니다.
 
 ## 7. 에러 처리
 

@@ -199,10 +199,18 @@ describe('스키마를 읽지 못했을 때의 정책', () => {
         expect(enforce({ filter }, options)).toThrow(/not allowed/);
     });
 
-    it("serializer 가 없으면 'all' 일 때만 관계를 연다", () => {
-        expect(enforce({ include: ['comments.author'] }, OPEN)).not.toThrow();
+    it("serializeIncludes 가 'all' 일 때만 적지 않은 관계도 연다", () => {
+        const all = { ...OPEN, serializeIncludes: 'all' } as const;
+        expect(enforce({ include: ['comments.author'] }, all)).not.toThrow();
+        expect(enforce({ include: ['comments.author'] }, OPEN)).toThrow(/not allowed/);
+        expect(enforce({ include: ['comments.author'] }, { ...OPEN, serialize: 'all' })).toThrow(
+            /not allowed/,
+        );
         expect(enforce({ include: ['comments.author'] }, {})).toThrow(/not allowed/);
         expect(enforce({ select: ['title', 'author'] }, {})).toThrow(/cannot be selected/);
+        // 관계인지 알 수 없는 이름으로 고르지 않은 관계를 부르지 못한다.
+        expect(enforce({ select: ['title', 'author'] }, OPEN)).toThrow(/cannot be selected/);
+        expect(enforce({ select: ['title', 'author'] }, all)).not.toThrow();
     });
 });
 

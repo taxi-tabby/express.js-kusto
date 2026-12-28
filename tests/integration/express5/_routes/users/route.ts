@@ -6,6 +6,8 @@ router.CRUD('default' as any, 'User' as any, {
     except: [],
     allowedIncludes: 'all',
     allowedAttributes: 'all',
+    serialize: 'all',
+    serializeIncludes: 'all',
 });
 
 export default router.build();

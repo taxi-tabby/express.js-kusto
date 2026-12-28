@@ -213,7 +213,7 @@ export {
 // 내부 위임용 value import (P1-10b: private wrapMiddleware 가 단일 출처에 위임)
 import { reasonOrError, wrapMiddleware } from '@lib/http/routing/middlewareHelpers';
 
-import type { AllowList, CrudActionChoice } from '@lib/crud/crudConstants';
+import type { AllowList, CrudActionChoice, FieldChoice } from '@lib/crud/crudConstants';
 import { CrudRouteBuilder } from '@lib/crud/crudRouteBuilder';
 
 /**
@@ -2911,12 +2911,13 @@ export class ExpressRouter {
      *
      * @param databaseName 사용할 데이터베이스 이름
      * @param modelName 대상 모델 이름 (복수형 변환을 위해 단수형 사용)
-     * @param options CRUD 옵션 설정. 여는 액션(`only` 또는 `except`)은 반드시 적는다.
+     * @param options CRUD 옵션 설정. 여는 액션(`only` 또는 `except`)과 응답에 내보낼 필드(`serialize`)는
+     *   반드시 적는다. 생성·수정을 열면 `allowedAttributes`, 관계를 열면 `serializeIncludes` 도 적는다.
      */
     public CRUD<T extends DatabaseNamesUnion, M extends ModelNamesFor<T> = ModelNamesFor<T>>(
         databaseName: T,
         modelName: M,
-        options: CrudActionChoice & {
+        options: CrudActionChoice<FieldChoice<ExtractModelType<T, M>>> & {
             /** Primary key 필드명 지정(기본값: 'id') */
             primaryKey?: string;
 
@@ -2951,7 +2952,7 @@ export class ExpressRouter {
              * {@link defaultIncludes} 만 열린다. 전부 열려면 `'all'`.
              * 정확 일치 또는 허용 경로의 얕은 부분 경로(prefix)가 허용된다.
              * include · select · 관계 필터와 정렬 · 관계 조회 라우트에 모두 적용된다.
-             * NOTE: 관계 모델의 필드는 전부 나간다. 감출 필드는 {@link serializeIncludes} 로 뺀다.
+             * 연 관계마다 내보낼 필드를 {@link serializeIncludes} 에 적는다(없으면 부팅 실패).
              */
             allowedIncludes?: AllowList;
 
@@ -3098,18 +3099,20 @@ export class ExpressRouter {
             };
 
             /**
-             * 응답 정제(root 리소스). 기존 ResponseSerializer 재사용({pick}/{omit}/함수).
-             * NOTE: 적지 않으면 모델의 필드가 전부 나간다. 내보낼 필드를 `{ pick: [...] }` 으로 적는다.
+             * 응답에 내보낼 필드(root 리소스). `{ pick: [...] }`, `{ omit: [...] }`, 함수, 또는 전부를
+             * 뜻하는 `'all'`. 행을 돌려주는 액션을 열면 반드시 적는다(없으면 부팅 실패).
+             * `pick` 만이 나중에 스키마에 더한 필드를 막는다.
              * primary 모델로 강타입. JSON:API 식별자(primaryKey)는 항상 보존된다.
              */
-            serialize?: ResponseSerializer<ExtractModelType<T, M>>;
+            serialize?: FieldChoice<ExtractModelType<T, M>>;
 
             /**
-             * 관계 리소스 정제. 키 = ?include= 경로(예: 'posts', 'posts.author').
+             * 관계 리소스에서 내보낼 필드. 연 관계의 모델마다 하나는 적는다(없으면 부팅 실패).
+             * 전부 내보내려면 경로의 값이나 이 옵션 자체를 `'all'` 로 적는다. 키 = ?include= 경로(예: 'posts', 'posts.author').
              * raw 데이터 전처리로 적용되어 includeMerge 양 모드에서 동일하게 동작한다.
              * 어떤 serializer 결과든 included 리소스의 식별자(id)는 보존된다.
              */
-            serializeIncludes?: Record<string, ResponseSerializer<any>>;
+            serializeIncludes?: Record<string, FieldChoice> | 'all';
         },
     ): ExpressRouter {
         // CRUD 엔진은 CrudRouteBuilder 로 분리됨(Step 3). ExpressRouter 는 컨텍스트로 위임만 한다.

@@ -23,6 +23,8 @@ export function buildTestApp(
     // Late require so the doMock applied before this call takes effect.
 
     const { ExpressRouter } = require('@lib/http/routing/expressRouter');
+    const { CrudFieldPolicy } = require('@lib/crud/crudFieldPolicy');
+    const { CrudModelGraph } = require('@lib/crud/crudModelGraph');
 
     const app = express();
     // Core 와 같은 query parser. Express 5 기본값('simple')으로 두면 `filter[a][b]=c` 가 평면 키로 들어와
@@ -32,14 +34,24 @@ export function buildTestApp(
     app.use(express.json({ type: 'application/vnd.api+json' }));
 
     const router = new ExpressRouter();
-    // 적지 않은 테스트는 액션 · 관계 · 속성을 전부 연다. 닫힌 기본값은 explicit-actions 와
+    // 적지 않은 테스트는 액션 · 관계 · 속성 · 응답 필드를 전부 연다. 닫힌 기본값은 explicit-actions 와
     // tests/unit/crud/crud-closed-defaults 테스트가 본다.
     const open = {
         ...(options.only || options.except ? {} : { except: [] }),
         allowedIncludes: 'all',
         allowedAttributes: 'all',
+        serialize: 'all',
+        serializeIncludes: 'all',
     };
-    router.CRUD('default' as any, modelName as any, { ...open, ...options });
+    const chosen = { ...open, ...options };
+    // 관계 일부만 적은 테스트는 나머지를 'all' 로 채운다. 'all' 은 아무것도 거르지 않아 결과가 같다.
+    const key = chosen.primaryKey ?? 'id';
+    const policy = new CrudFieldPolicy(new CrudModelGraph('default'), modelName, key, chosen);
+    const rest = policy.unchosenRelations().map((path: string) => [path, 'all']);
+    if (rest.length > 0) {
+        chosen.serializeIncludes = { ...chosen.serializeIncludes, ...Object.fromEntries(rest) };
+    }
+    router.CRUD('default' as any, modelName as any, chosen);
     app.use(mountPath, router.build());
 
     // 통합 테스트용 fallback error handler — handler 내부에서 next(err) 로 빠져나온

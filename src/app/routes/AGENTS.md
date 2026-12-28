@@ -64,19 +64,21 @@ async (req: ValidatedRequest, res: Response, injected: Injectable, repo: Reposit
 
 Five parameters are injected automatically, and `req.validatedData` holds the validated body/query/params.
 
-## CRUD: nothing opens unasked, except response fields
+## CRUD: nothing opens unasked
 
-**Without `serialize`, every field of the model is returned** by `index`, `show`, `create` and `update`, and can be filtered and sorted on, including `passwordHash` and fields added later. Always write `serialize: { pick: [...] }` with the fields clients may see (`omit` does not cover fields added later). `index` and `show` need authentication too unless the data is public.
+Any action that returns rows (`index`, `show`, `create`, `update`, `recover`) needs `serialize`, the fields clients may see; otherwise the app does not boot. Prefer `{ pick: [...] }`: `omit` and `'all'` also publish fields added later. Never use `'all'` on a model with a secret such as `passwordHash`. A field left out cannot be filtered or sorted on either. `index` and `show` need authentication too unless the data is public.
 
 `router.CRUD()` needs `only` or `except`. If it opens `create` or `update` it also needs `allowedAttributes`, the fields and relationships a client may set; otherwise the app does not boot. Never add fields such as `role` or an owner id there: set them in a `beforeCreate` hook. `?include_deleted=true` needs `softDelete.allowIncludeDeleted`. Use `'all'` for `allowedAttributes` or `allowedIncludes` only when every field of the models, including ones added later, may be public.
 
 ## CRUD include policy
 
-`router.CRUD()` converts the client's `?include=author,comments.author` into a Prisma `include` and loads relations in a single query (since Prisma itself does not support lazy loading, there is no structural N+1 risk). Relations are closed until `allowedIncludes` names them, because an opened relation returns every field of the related model: hide fields such as `passwordHash` with `serializeIncludes`. The following 4 options set the policy.
+`router.CRUD()` converts the client's `?include=author,comments.author` into a Prisma `include` and loads relations in a single query (since Prisma itself does not support lazy loading, there is no structural N+1 risk). Relations are closed until `allowedIncludes` names them, and every opened relation needs its fields chosen in `serializeIncludes` (one entry per model is enough, `'all'` = every field), otherwise the app does not boot. With a `pick` in `serialize`, name the relation there too or it is not returned. The following 4 options set the policy.
 
 ```typescript
 router.CRUD('default', 'post', {
     only: ['index', 'show'],           // required: the actions to open
+    serialize: { pick: ['title', 'author', 'comments'] },  // required: the fields to return
+    serializeIncludes: { author: { pick: ['name'] }, comments: { pick: ['body', 'author'] } },
     maxIncludeCount: 5,                // upper limit on the number of ?include= items
     maxIncludeDepth: 3,                // upper limit on dot-path depth (a.b.c → 3)
     allowedIncludes: ['author', 'comments.author'],  // whitelist

@@ -8,7 +8,7 @@
 확장 시스템은 `src/core`를 수정하지 않고 다음을 추가할 수 있게 합니다.
 
 1. **ExpressRouter 메서드** — 예: `router.GET_REACT('pages/Home')`
-2. **Core 라이프사이클 훅(`onInit`)** — 미들웨어·정적 라우트·서비스 등록
+2. **Core 라이프사이클 훅(`onInit`, `onShutdown`)** — 미들웨어·정적 라우트·서비스 등록, 끝나기 전의 정리
 3. **빌드 훅(`onBuild`)** — 에셋 번들 등 빌드 참여
 
 확장은 **별도 npm 패키지**로 배포되고, 소비 프로젝트의 `src/app/extensions/`에 둔 **얇은 활성화 파일** 하나로 켜집니다. 설치/활성화하지 않으면 의존성 트리·타입 그래프에 아무것도 추가되지 않습니다.
@@ -29,7 +29,7 @@
 
 설정 방법은 각 저장소의 README 에 있습니다.
 
-> socket·schedule·queue 가운데 둘 이상을 함께 쓰면 `src/index.ts` 의 종료 함수를 [하나로 합치세요](https://github.com/taxi-tabby/express.js-kusto-ext-queue#with-other-extensions). 쓰지 않는 확장의 줄은 빼면 됩니다. 따로 두면 먼저 끝난 쪽이 프로세스를 끝내 실행 중이던 작업이 잘립니다.
+> socket·schedule·queue 는 0.2.0 부터 [`onShutdown`](#종료-훅)으로 스스로 정리합니다. `src/index.ts` 가 `app.shutdown()` 을 부르면(0.7.0 부터 새 프로젝트의 기본) 몇 개를 함께 써도 확장마다 종료 코드를 더할 필요가 없습니다. 0.1.0 은 각 README 의 종료 함수가 필요합니다.
 
 ### 활성화 파일
 
@@ -99,7 +99,12 @@ export function react(options?: ReactExtensionOptions): KustoExtension {
       // 로그를 외부로 보내려면 ctx.log.addOutput({ name, send }) — docs/20-logging.md
     },
 
-    // 3) 빌드 훅 (`kusto extensions build`)
+    // 3) 종료 훅 (0.7.0 부터) — 실행 중인 일을 마친다. 아래 「종료 훅」
+    async onShutdown({ graceMs, drained, log }) {
+      // 예: await worker.finish(graceMs); await drained; await connection.close();
+    },
+
+    // 4) 빌드 훅 (`kusto extensions build`)
     onBuild(ctx) {
       // ctx: { rootDir, appDir, isProduction, log }
       // 예: TSX 번들
@@ -141,6 +146,17 @@ DI 초기화
 - `onInit` 도 라우트보다 먼저라 확장이 깐 미들웨어/정적이 라우트에 선행합니다.
 - 발견은 런타임 파일 스캔이며 **코드젠이 필요 없습니다**.
 
+## 종료 훅
+
+`app.shutdown()` 이 모든 확장의 `onShutdown` 을 한 번씩 부릅니다. 확장끼리, 그리고 처리 중인 요청과 **동시에** 정리하므로 서로를 기다리지 않습니다. DB 는 모두 끝난 뒤에 끊깁니다.
+
+- **`graceMs`:** 실행 중인 일을 기다릴 시간. 요청의 유예와 같습니다. 이보다 5초 넘게 끝나지 않는 훅은 경고를 남기고 두고 갑니다.
+- **`drained`:** 처리 중인 요청이 모두 끝나면 풀리는 Promise. 요청이 쓰는 연결은 `await drained` 뒤에 닫으세요. 훅이 불린 때에도 요청은 아직 돌고 있을 수 있습니다.
+- 훅이 실패하면 오류를 기록하고, 나머지 확장은 그대로 마칩니다. `onInit` 을 마치지 못한 확장은 부르지 않습니다.
+- **확장은 신호 처리기를 달거나 `process.exit()` 를 부르지 마세요.** 다른 확장의 일이 잘립니다.
+- `app.stop()` 과 `app.restart()` 는 이 훅을 부르지 않습니다.
+- 0.6 이하의 코어는 이 훅을 모릅니다. 그 버전도 지원하는 확장은 직접 부를 `stop()` 도 함께 내보내세요.
+
 ## 빌드 훅
 
 설치된 확장의 `onBuild` 를 실행합니다.
@@ -161,11 +177,11 @@ npx kusto extensions build --production
 | 심볼 | 설명 |
 |---|---|
 | `defineExtension(ext)` | 확장 작성 헬퍼(타입 추론 보존) |
-| `KustoExtension` | 확장 객체 형태(`name`, `routerMethods?`, `onInit?`, `onBuild?`) |
+| `KustoExtension` | 확장 객체 형태(`name`, `routerMethods?`, `onInit?`, `onShutdown?`, `onBuild?`) |
 | `RouterContext` | 라우터 메서드 impl 이 받는 안정 컨텍스트(= CRUD 가 쓰는 컨텍스트와 동일, SSOT) |
 | `RouterMethodImpl` | `(ctx, ...args) => void` |
-| `ExtensionInitContext` / `ExtensionBuildContext` | `onInit` / `onBuild` 가 받는 컨텍스트 |
-| `extensionRegistry` | 로드된 확장 레지스트리(`runInit`/`runBuild`/`clear`) |
+| `ExtensionInitContext` / `ExtensionShutdownContext` / `ExtensionBuildContext` | `onInit` / `onShutdown` / `onBuild` 가 받는 컨텍스트 |
+| `extensionRegistry` | 로드된 확장 레지스트리(`runInit`/`runShutdown`/`runBuild`/`clear`) |
 
 ## 구현 위치 (코어)
 

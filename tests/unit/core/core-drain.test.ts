@@ -150,6 +150,41 @@ describe('Core.drain — 종료 드레인', () => {
 
     const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+    it('shutdown 은 요청과 확장의 일을 함께 기다린 뒤에만 DB 를 끊는다', async () => {
+        const port = await bootCore();
+        const { extensionRegistry } = require('@lib/extensions/extensionRegistry');
+        const { prismaManager } = require('@lib/data/database/prismaManager');
+        const events: string[] = [];
+        prismaManager.disconnectAll.mockImplementation(async () => events.push('db'));
+        let finishJob!: () => void;
+        extensionRegistry.register({
+            name: 'jobs',
+            async onShutdown({ drained, graceMs }: any) {
+                events.push(`hook ${graceMs} listening=${core.server.listening}`);
+                void drained.then((all: boolean) => events.push(`drained ${all}`));
+                await new Promise<void>((resolve) => (finishJob = resolve));
+                events.push('job');
+            },
+        });
+        await extensionRegistry.runInit({});
+        const client = get(port, '/hold?id=s', keepAliveAgent());
+        await waitEntered('s');
+
+        const done = core.shutdown(10_000);
+        expect(core.shutdown()).toBe(done);
+        await tick(50);
+        expect(events).toEqual(['hook 10000 listening=false']);
+
+        holds.s.res.end('b');
+        expect((await client).body).toBe('ab');
+        await tick(50);
+        expect(events).toEqual(['hook 10000 listening=false', 'drained true']);
+
+        finishJob();
+        await done;
+        expect(events.slice(2)).toEqual(['job', 'db']);
+    });
+
     it('진행 중 응답이 끝날 때까지 풀리지 않고, 풀릴 때는 그 응답의 close 리스너가 이미 돌았다', async () => {
         const port = await bootCore();
         const server: http.Server = core.server;

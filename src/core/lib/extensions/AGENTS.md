@@ -11,7 +11,7 @@ extension dependencies, and an unused extension adds nothing to the project.
 ```
 extensions/
 ├── extensionTypes.ts     # contract types + defineExtension() + isKustoExtension()
-├── extensionRegistry.ts  # singleton store; runs onInit/onBuild hooks
+├── extensionRegistry.ts  # singleton store; runs onInit/onShutdown/onBuild hooks
 └── loadExtensions.ts     # CoC discovery of src/app/extensions/*.ts; applies router methods
 ```
 
@@ -21,16 +21,16 @@ extensions/
 Defines the extension contract and the context shapes hooks receive.
 
 - **Key exports**:
-  - `interface KustoExtension` — `name`, optional `version`, `routerMethods?` (name -> impl), `onInit?`, `onBuild?`.
+  - `interface KustoExtension` — `name`, optional `version`, `routerMethods?` (name -> impl), `onInit?`, `onShutdown?`, `onBuild?`.
   - `type RouterMethodImpl`, `interface RouterContext` (re-exported from `@lib/http/routing/expressRouter` — the single source of truth for the router context).
-  - `interface ExtensionInitContext` (`app`, `config`, `registerMiddleware`, `log`; external log outputs are added here with `log.addOutput`), `interface ExtensionBuildContext` (`rootDir`, `appDir`, `isProduction`, `log`), `interface ExtensionRuntimeConfig` (a structural subset of `CoreConfig`, declared locally to avoid a back-edge into the bootstrap tier).
+  - `interface ExtensionInitContext` (`app`, `config`, `registerMiddleware`, `log`; external log outputs are added here with `log.addOutput`), `interface ExtensionShutdownContext` (`graceMs`, `drained`: resolves when no request is running, `log`), `interface ExtensionBuildContext` (`rootDir`, `appDir`, `isProduction`, `log`), `interface ExtensionRuntimeConfig` (a structural subset of `CoreConfig`, declared locally to avoid a back-edge into the bootstrap tier).
   - `function defineExtension(ext)` (identity helper for authoring with full inference), `function isKustoExtension(value)` (runtime shape guard used by the loader).
 - **Dependencies**: type-only `express`, `@ext/winston` (for `typeof log`), and `@lib/http/routing/expressRouter` (`RouterContext`/`RouterMethodImpl`). No runtime imports.
 
 ### extensionRegistry.ts
 Singleton that stores loaded extensions and runs their hooks.
 
-- **Key exports**: `const extensionRegistry` (`register`, `getAll`, `runInit(ctx)`, `runBuild(ctx)`, `clear()` for tests). Hooks run in registration order and re-throw to fail-fast. Router methods are NOT stored here — the loader applies them directly to the `ExpressRouter` prototype.
+- **Key exports**: `const extensionRegistry` (`register`, `getAll`, `runInit(ctx)`, `runShutdown(ctx)`, `runBuild(ctx)`, `clear()` for tests). `onInit` and `onBuild` run in registration order and re-throw to fail-fast. `runShutdown` runs the hooks of all extensions whose `onInit` completed at the same time and never rejects: it logs a failed hook, and leaves behind one that takes 5s (`SHUTDOWN_SETTLE_MS`) longer than `graceMs`. Router methods are NOT stored here — the loader applies them directly to the `ExpressRouter` prototype.
 - **Dependencies**: `@ext/winston`, type-only `@lib/extensions/extensionTypes`.
 
 ### loadExtensions.ts
@@ -45,4 +45,4 @@ Discovers and applies extensions from the convention folder, in BOTH dev and the
 
 - Canonical import path: `@lib/extensions/<file>`.
 - **Outbound (one-way)**: extensions → `@lib/http/routing` (for `RouterContext`/`ExpressRouter.registerMethod`) and `@ext/winston`. It must NOT depend on the bootstrap tier (hence the local `ExtensionRuntimeConfig`).
-- **Inbound**: `src/core/bootstrap/Core.ts` calls `loadExtensions()` before route loading and runs `extensionRegistry.runInit()` after Express setup; the `kusto` CLI (`kusto extensions build`) runs `extensionRegistry.runBuild()`. `src/core/index.ts` re-exports `defineExtension` and the contract types as public API.
+- **Inbound**: `src/core/bootstrap/Core.ts` calls `loadExtensions()` before route loading and runs `extensionRegistry.runInit()` after Express setup and `runShutdown()` in `Core.shutdown()`; the `kusto` CLI (`kusto extensions build`) runs `extensionRegistry.runBuild()`. `src/core/index.ts` re-exports `defineExtension` and the contract types as public API.

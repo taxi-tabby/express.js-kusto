@@ -521,6 +521,27 @@ export class Core {
         return this._drainPromise;
     }
 
+    private _shutdownPromise?: Promise<void> | undefined;
+
+    /**
+     * 프로세스를 끝내기 전의 정리 전체: 진행 중인 요청과 확장의 일(`onShutdown`)이 끝나기를 함께 기다린
+     * 다음 `stop()` 으로 DB 를 끊는다. 확장마다 종료 함수를 따로 두면 먼저 끝난 쪽이 프로세스를 끝내
+     * 나머지가 잘리므로, 기다릴 것은 모두 여기에 모은다. 도는 동안 다시 불러도 같은 Promise 다.
+     */
+    public shutdown(graceMs: number = resolveShutdownDrainMs()): Promise<void> {
+        this._shutdownPromise ??= this.finishAndStop(graceMs).finally(() => {
+            this._shutdownPromise = undefined;
+        });
+        return this._shutdownPromise;
+    }
+
+    private async finishAndStop(graceMs: number): Promise<void> {
+        // 드레인을 먼저 시작한다. 확장의 훅은 새 연결을 받지 않는 상태에서 돈다.
+        const drained = this.drain(graceMs);
+        await Promise.all([drained, extensionRegistry.runShutdown({ graceMs, drained, log })]);
+        await this.stop();
+    }
+
     /**
      * Restart the server
      */

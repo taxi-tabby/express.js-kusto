@@ -45,6 +45,27 @@ const app = new Application({
 // 보안 헤더 설정
 app.express.disable('x-powered-by');
 
+/**
+ * 처리 중인 요청과 확장의 일(소켓, 예약 작업, 작업 큐)을 마친 뒤 끝낸다. 종료 신호는 여기 한 곳에서만 받는다.
+ * 처리기가 둘이면 먼저 끝난 쪽이 프로세스를 끝내 나머지가 잘린다. 정리할 것이 더 있으면 이 함수에 적는다.
+ */
+async function shutdown(): Promise<void> {
+    let exitCode = 0;
+    try {
+        await app.shutdown();
+    } catch (error) {
+        exitCode = 1;
+        log.Error('Shutdown failed', { error });
+    }
+    process.exit(exitCode);
+}
+
+// 개발 중에는 신호를 받는 즉시 끝나 다시 시작한다. 두 번째 신호는 기다리지 않고 끝낸다.
+if (!EnvironmentLoader.isDevelopment()) {
+    process.once('SIGTERM', () => void shutdown());
+    process.once('SIGINT', () => void shutdown());
+}
+
 // 애플리케이션 시작
 app.start()
     .then(() => {

@@ -67,6 +67,17 @@ export class Application {
     }
 
     /**
+     * 프로세스를 끝내기 전에 부른다: 진행 중인 요청과 확장의 일을 `graceMs`(기본 `SHUTDOWN_DRAIN_MS`,
+     * 25초)까지 기다리고, DB 를 끊고, 남은 로그를 보낸다. `process.exit()` 는 부르는 쪽이 한다.
+     */
+    public async shutdown(graceMs?: number): Promise<void> {
+        log.Info('Shutting down application...');
+        await this.core.shutdown(graceMs);
+        log.Info('Application shut down');
+        await log.drain();
+    }
+
+    /**
      * Restart the application
      */
     public async restart(): Promise<Server> {

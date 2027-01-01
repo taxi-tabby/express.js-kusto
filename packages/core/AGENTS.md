@@ -5,7 +5,7 @@ Builds `src/core` into the npm package `@expressjs-kusto/core`. The source stays
 ## Files
 
 ### manifest.js
-- **Responsibility**: what the package contains. `PUBLIC_PATHS` (supported import paths, become `exports`), `DEPENDENCIES`, `PEERS`, `OPTIONAL_PEERS`, `EXTRA_RANGES`. Version ranges come from the root `package.json`.
+- **Responsibility**: what the package contains. `PUBLIC_PATHS` (supported import paths, become `exports`), `DEPENDENCIES`, `PEERS`, `OPTIONAL_PEERS`, `EXTRA_RANGES`. Version ranges come from the root `package.json`. Its `"private": true` is not copied: it only keeps `npm publish` in the repository root from publishing the whole repository (`tests/unit/core-package/root-not-publishable.test.ts`).
 - When you document a new `@core/`, `@lib/` or `@ext/` import path, add it to `PUBLIC_PATHS` (`tests/unit/core-package/public-paths.test.ts`).
 
 ### build.js

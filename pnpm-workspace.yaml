@@ -3,10 +3,10 @@
 publicHoistPattern: ['@prisma/client-runtime-utils']
 # 하위 패키지의 보안 수정. package.json 의 overrides 는 npm 만 읽는다.
 overrides:
-    glob: ^14.0.9
+    glob: ^15.0.14
     '@prisma/config>effect': ^3.22.1
     'prisma>mysql2': ^3.24.7
-    'test-exclude>minimatch': ^11.0.8
+    'test-exclude>minimatch': ^11.0.25
 # 설치할 때 스크립트를 실행해야 동작하는 패키지.
 allowBuilds:
     '@parcel/watcher': true

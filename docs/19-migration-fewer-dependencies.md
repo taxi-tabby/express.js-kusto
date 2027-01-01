@@ -75,17 +75,17 @@ npm uninstall nodemon
 2. `package.json` 의 `overrides` 에 추가하고 `npm install`
 
    ```json
-   "@jest/reporters": { "glob": "^14.0.9" },
-   "jest-config": { "glob": "^14.0.9" },
-   "jest-runtime": { "glob": "^14.0.9" },
-   "test-exclude": { "glob": "^14.0.9", "minimatch": "^11.0.8" }
+   "@jest/reporters": { "glob": "^15.0.14" },
+   "jest-config": { "glob": "^15.0.14" },
+   "jest-runtime": { "glob": "^15.0.14" },
+   "test-exclude": { "glob": "^15.0.14", "minimatch": "^11.0.25" }
    ```
 
    `"jest": { "glob": ... }` 로 줄여 쓰지 마세요. npm 10 과 11 이 다르게 풀어, 한쪽에서 만든 `package-lock.json` 을 다른 쪽의 `npm ci` 가 거부합니다.
 
 3. `jest.config.ts` 를 `jest.config.js` 로 바꿉니다. jest 30 은 새 Node 에서 `.ts` 설정을 ESM 으로 읽어 `__dirname` 이 없습니다.
 
-`npm ls glob` 이 `invalid: "^14.0.9"` 로 실패하면 `node_modules` 가 `package.json` 보다 오래된 것입니다. `npm install` 을 다시 실행하면 됩니다.
+`npm ls glob` 이 `invalid: "^15.0.14"` 로 실패하면 `node_modules` 가 `package.json` 보다 오래된 것입니다. `npm install` 을 다시 실행하면 됩니다.
 
 ## 5. zip 업데이터 삭제
 

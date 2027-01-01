@@ -1,6 +1,7 @@
 {
     "name": "kusto-server",
     "version": "0.7.1",
+    "private": true,
     "description": "Express based custom server for simple backend service",
     "main": "index.js",
     "bin": {
